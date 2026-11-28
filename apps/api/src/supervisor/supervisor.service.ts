@@ -133,7 +133,8 @@ export class SupervisorService {
     }
   }
 
-  async liveBoard(supervisorId: string) {
+  async liveBoard(supervisorId: string, siteId?: string) {
+    if (siteId) await this.ensureAssignedSite(siteId, supervisorId);
     const rows = await this.tenantContext.manager.query<Array<{
       id: string;
       site_id: string;
@@ -184,10 +185,11 @@ export class SupervisorService {
          ORDER BY pt.recorded_at_device DESC LIMIT 1
        ) posicion ON true
        WHERE p.status IN ('pendiente', 'en_curso')
+         AND ($2::uuid IS NULL OR p.site_id = $2)
          AND p.scheduled_end_at >= now() - interval '12 hours'
        ORDER BY CASE p.status WHEN 'en_curso' THEN 0 ELSE 1 END, p.scheduled_start_at
        LIMIT 100`,
-      [supervisorId],
+      [supervisorId, siteId ?? null],
     );
 
     const rulesBySite = new Map<string, Awaited<ReturnType<RulesService['effective']>>>();

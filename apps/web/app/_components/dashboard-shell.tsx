@@ -28,6 +28,7 @@ export function DashboardShell({
   streamlined = false,
   marca,
   activeView = 'resumen',
+  overviewScope,
   siteId,
 }: {
   role: string;
@@ -37,10 +38,11 @@ export function DashboardShell({
   streamlined?: boolean;
   marca?: MarcaDelShell;
   activeView?: string;
+  overviewScope?: string;
   siteId?: string;
 }) {
   if (role === 'ADMIN' || role === 'SUPERVISOR' || role === 'SUPERADMIN') {
-    return <PanelShell role={role} title={title} subtitle={subtitle} marca={marca} activeView={activeView} siteId={siteId}>
+    return <PanelShell role={role} title={title} subtitle={subtitle} marca={marca} activeView={activeView} siteId={siteId} overviewScope={overviewScope}>
       {children}
     </PanelShell>;
   }

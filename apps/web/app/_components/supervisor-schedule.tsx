@@ -23,7 +23,7 @@ type Assignment = {
 
 const DAY_NAMES = ['Lun', 'Mar', 'Mié', 'Jue', 'Vie', 'Sáb', 'Dom'];
 
-export function SupervisorSchedule({ apiUrl }: { apiUrl: string }) {
+export function SupervisorSchedule({ apiUrl, selectedSiteId }: { apiUrl: string; selectedSiteId?: string }) {
   const [sites, setSites] = useState<Site[]>([]);
   const [siteId, setSiteId] = useState('');
   const [monday, setMonday] = useState(() => mondayOf(new Date()));
@@ -96,8 +96,9 @@ export function SupervisorSchedule({ apiUrl }: { apiUrl: string }) {
       try {
         const data = await request<Site[]>(apiUrl, '/supervisor/sites');
         if (!alive) return;
-        setSites(data);
-        setSiteId((current) => current || data[0]?.id || '');
+        const visible = selectedSiteId ? data.filter(site => site.id === selectedSiteId) : data;
+        setSites(visible);
+        setSiteId(current => selectedSiteId ? (visible[0]?.id ?? '') : current || data[0]?.id || '');
       } catch (cause) {
         if (alive) setError(messageOf(cause));
       }
@@ -105,7 +106,7 @@ export function SupervisorSchedule({ apiUrl }: { apiUrl: string }) {
     return () => {
       alive = false;
     };
-  }, [apiUrl]);
+  }, [apiUrl, selectedSiteId]);
 
   useEffect(() => {
     let alive = true;
@@ -290,10 +291,10 @@ export function SupervisorSchedule({ apiUrl }: { apiUrl: string }) {
           <h2>Planificación</h2>
           <p>Programa turnos, recorridos y tareas de terreno.</p>
         </div>
-        <select value={siteId} onChange={(event) => setSiteId(event.target.value)}>
+        {!selectedSiteId && <select value={siteId} onChange={(event) => setSiteId(event.target.value)}>
           {!sites.length ? <option value="">Sin recintos asignados</option> : null}
           {sites.map((site) => <option key={site.id} value={site.id}>{site.name} ({site.branchName})</option>)}
-        </select>
+        </select>}
       </header>
 
       {error ? <p className="schedule-message error" role="alert">{error}</p> : null}

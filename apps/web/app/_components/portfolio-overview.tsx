@@ -4,6 +4,7 @@ import { useEffect, useState, type FormEvent } from 'react';
 import type { StaffCompany } from '@sentrycore/shared';
 import { operationError, operationRequest } from './operations-client';
 import { staffCompanyLabel, staffSiteLabel } from './staff-site-labels';
+import { usePublishSummaryGroups } from './supervisor-summary-groups';
 import { SummaryStats } from './summary-stats';
 import { formatearPorcentaje } from './stats-charts-data';
 import styles from './portfolio.module.css';
@@ -65,9 +66,14 @@ function selectedRange(days: number) {
   return { from: start, to: end };
 }
 
-export function PortfolioOverview({ apiUrl }: { apiUrl: string }) {
+export function PortfolioOverview({ apiUrl, headerScope }: { apiUrl: string; headerScope?: string }) {
   const [data, setData] = useState<Overview | null>(null);
-  const [scope, setScope] = useState('');
+  const [localScope, setScope] = useState('');
+  const scope = headerScope ?? localScope;
+  const publishGroups = usePublishSummaryGroups();
+  useEffect(() => {
+    if (headerScope !== undefined && data) publishGroups?.(data.groups);
+  }, [headerScope, data, publishGroups]);
   const [range, setRange] = useState(() => selectedRange(30));
   const [draftRange, setDraftRange] = useState(() => selectedRange(30));
   const [metric, setMetric] = useState<MetricKey>('compliancePct');
@@ -125,7 +131,7 @@ export function PortfolioOverview({ apiUrl }: { apiUrl: string }) {
   return (
     <div className={styles.overview} aria-busy={loading}>
       <section className={styles.filters} aria-label="Filtros del resumen">
-        <label>Alcance
+        {headerScope === undefined && <label>Alcance
           <select aria-label="Alcance" value={scope || (data ? displayScope(data.selected) : 'all')}
             onChange={event => setScope(event.target.value)} disabled={!data}>
             <option value="all">Todos mis recintos</option>
@@ -139,7 +145,7 @@ export function PortfolioOverview({ apiUrl }: { apiUrl: string }) {
               {[...siteNames].map(([id, name]) => <option value={`site:${id}`} key={id}>{name}</option>)}
             </optgroup>}
           </select>
-        </label>
+        </label>}
         <div className={styles.periodButtons} aria-label="Períodos rápidos">
           {[7, 30, 90].map(days => <button type="button" key={days} className="secondary-button"
             aria-pressed={range.from === selectedRange(days).from && range.to === selectedRange(days).to}

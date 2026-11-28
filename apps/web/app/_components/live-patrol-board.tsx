@@ -3,6 +3,7 @@
 import { useEffect, useMemo, useState } from 'react';
 
 import { LiveGuardMap, type LivePosition } from './live-guard-map';
+import { pedirApi } from './guard-outbox';
 import { startLivePolling } from './live-polling';
 import { RecorridoPatrulla } from './recorrido-patrulla';
 
@@ -33,18 +34,20 @@ export function LivePatrolBoard({
   useEffect(() => {
     const polling=startLivePolling<LiveResponse>({
       load:async(signal)=>{
-        const response=await fetch(`${apiUrl}/supervisor/live`,{credentials:'include',cache:'no-store',signal});
+        const path=siteId ? `/supervisor/live?siteId=${encodeURIComponent(siteId)}` : '/supervisor/live';
+        const response=await pedirApi(apiUrl,path,{signal});
+        if(response.status===403)throw new Error('El recinto seleccionado no está asignado en la empresa activa. Elige un recinto en el encabezado.');
         if(!response.ok)throw new Error(response.status===401?'Tu sesión necesita renovarse. Vuelve a ingresar si el aviso persiste.':`No pudimos actualizar el tablero (${response.status}).`);
         return response.json() as Promise<LiveResponse>;
       },
       onData:(next)=>{setData(next);setError('');},
-      onError:()=>setError('No pudimos actualizar. Reintentaremos automáticamente; los datos visibles pueden estar atrasados.'),
+      onError:(cause)=>setError(cause instanceof Error ? cause.message : 'No pudimos actualizar el monitoreo.'),
       isVisible:()=>document.visibilityState !== 'hidden',
     });
     const refresh=()=>{void polling.refresh();};
     document.addEventListener('visibilitychange',refresh);window.addEventListener('online',refresh);window.addEventListener('focus',refresh);
     return()=>{polling.stop();document.removeEventListener('visibilitychange',refresh);window.removeEventListener('online',refresh);window.removeEventListener('focus',refresh);};
-  },[apiUrl]);
+  },[apiUrl,siteId]);
 
   const patrols=useMemo(()=>(data?.patrols??[]).filter(p=>!siteId||p.siteId===siteId),[data,siteId]);
   const positions = useMemo<LivePosition[]>(() => patrols.flatMap((patrol) =>
@@ -98,7 +101,7 @@ export function LivePatrolBoard({
         {recorridoAbierto === patrol.id && <RecorridoPatrulla live apiUrl={apiUrl} patrolId={patrol.id} tileUrl={tileUrl} attribution={attribution} />}
       </article>)}
     </div>
-    {data && !patrols.length && <div className="dashboard-empty"><strong>No hay rondas activas</strong><span>Las rondas pendientes o en curso aparecerán aquí automáticamente.</span></div>}
+    {data && !error && !patrols.length && <div className="dashboard-empty"><strong>No hay rondas activas</strong><span>Las rondas pendientes o en curso aparecerán aquí automáticamente.</span></div>}
     <p className="live-refreshed" aria-live="polite">{data ? `Última actualización: ${clock(data.refreshedAt)}` : 'Conectando…'}</p>
   </section>;
 }

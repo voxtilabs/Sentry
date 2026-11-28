@@ -49,7 +49,7 @@ interface Estado {
   readonly tono: 'ok' | 'aviso';
 }
 
-export function TareasTurnoEditor({ apiUrl }: { apiUrl: string }) {
+export function TareasTurnoEditor({ apiUrl, selectedSiteId }: { apiUrl: string; selectedSiteId?: string }) {
   const [recintos, setRecintos] = useState<RecintoDelEditor[]>([]);
   const [cargando, setCargando] = useState(true);
   const [siteId, setSiteId] = useState('');
@@ -79,8 +79,9 @@ export function TareasTurnoEditor({ apiUrl }: { apiUrl: string }) {
         if (!respuesta.ok) throw new Error();
         const datos = (await respuesta.json()) as RecintoDelEditor[];
         if (!vivo) return;
-        setRecintos(datos);
-        setSiteId(datos[0]?.id ?? '');
+        const visibles = selectedSiteId ? datos.filter(site => site.id === selectedSiteId) : datos;
+        setRecintos(visibles);
+        setSiteId(visibles[0]?.id ?? '');
       })
       .catch(() => {
         if (vivo) setEstado({ texto: 'No pudimos cargar tus recintos.', tono: 'aviso' });
@@ -91,7 +92,7 @@ export function TareasTurnoEditor({ apiUrl }: { apiUrl: string }) {
     return () => {
       vivo = false;
     };
-  }, [apiUrl]);
+  }, [apiUrl, selectedSiteId]);
 
   useEffect(() => {
     if (!siteId) return;
@@ -260,7 +261,7 @@ export function TareasTurnoEditor({ apiUrl }: { apiUrl: string }) {
       ) : (
         <>
           <div className="tareas-turno-toolbar">
-            <label>
+            {!selectedSiteId && <label>
               Recinto
               <select value={siteId} onChange={(evento) => setSiteId(evento.target.value)}>
                 {recintos.map((item) => (
@@ -269,7 +270,7 @@ export function TareasTurnoEditor({ apiUrl }: { apiUrl: string }) {
                   </option>
                 ))}
               </select>
-            </label>
+            </label>}
             <label>
               Plantilla
               <select

@@ -6,15 +6,16 @@ export function supervisorSiteView(view: string): string {
   return SITE_VIEWS.has(view) ? view : 'recintos';
 }
 
-export function staffViewQuery(view: string, siteId?: string): string {
+export function staffViewQuery(view: string, siteId?: string, overviewScope?: string): string {
   const params = new URLSearchParams({ vista: view });
   if (siteId) params.set('siteId', siteId);
+  else if (view === 'resumen' && overviewScope) params.set('alcance', overviewScope);
   return `?${params}`;
 }
 
-export function panelLink(role: PanelRole, view: string, siteId?: string): string {
+export function panelLink(role: PanelRole, view: string, siteId?: string, centralSite = false): string {
   // The directory is the explicit way back to the list of all assigned sites.
-  return staffViewQuery(view, role === 'SUPERVISOR' && view !== 'recintos' && SITE_VIEWS.has(view) ? siteId : undefined);
+  return staffViewQuery(view, role === 'SUPERVISOR' && (centralSite || (view !== 'recintos' && SITE_VIEWS.has(view))) ? siteId : undefined);
 }
 
 export interface PanelNavigationItem {
