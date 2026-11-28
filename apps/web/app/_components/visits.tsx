@@ -69,6 +69,7 @@ export function Visits({apiUrl,context,initialSiteId,bridge,onClose}:{
   const lastCheck=useRef<VehicleCheck|undefined>(undefined);
   useEffect(()=>{lastCheck.current=check;},[check]);
   const [visits,setVisits]=useState<Visit[]>([]);
+  const ultimaCarga=useRef(0);
   const [busy,setBusy]=useState(false);
   const [lookingUp,setLookingUp]=useState(false);
   const [error,setError]=useState('');
@@ -100,8 +101,9 @@ export function Visits({apiUrl,context,initialSiteId,bridge,onClose}:{
 
   const load=useCallback(async()=>{
     if(!siteId) return [];
+    const carga=++ultimaCarga.current;
     const rows=await json<Visit[]>(`${apiUrl}/visits/guard/sites/${siteId}`);
-    setVisits(rows);
+    if (carga===ultimaCarga.current) setVisits(rows);
     return rows;
   },[apiUrl,siteId]);
 
@@ -116,6 +118,7 @@ export function Visits({apiUrl,context,initialSiteId,bridge,onClose}:{
         // Confirmamos la fila en el servidor, no solo que terminó el envío.
         // El worker de Android puede haberla enviado aunque el puente falle.
         await sincronizarCola().catch(()=>undefined);
+        if(cancelled)return;
         const rows=await load();
         const confirmed=pendingSync&&rows.some(v=>pendingSync.kind==='visit'
           ? v.clientVisitId===pendingSync.clientVisitId
@@ -170,21 +173,21 @@ export function Visits({apiUrl,context,initialSiteId,bridge,onClose}:{
     if(!bridge.soportaVisitas) {setError('Actualiza SentryCore para leer con la cámara. Puedes escribir los datos manualmente.');return;}
     if(kind==='identity'&&!informed) {setError('Informa a la visita sobre el registro antes de leer su carnet.');return;}
     setBusy(true);
+    if(kind==='plate') {
+      setPlate('');setCandidates([]);setConfirmedPlate(undefined);setCheck(undefined);
+    }
     try {
       const result=await bridge.escanearOcr(kind);
       if(kind==='identity') {
-        if(result.givenNames) setGivenNames(result.givenNames);
-        if(result.familyNames) setFamilyNames(result.familyNames);
-        if(result.run) setRun(result.run);
+        setGivenNames(result.givenNames || undefined);
+        setFamilyNames(result.familyNames || undefined);
+        setRun(result.run ?? '');
         setNotice('Revisa y completa los datos leídos antes de continuar.');
       } else {
         const plates = result.plates ?? [];
         setCandidates(plates);
-        if (plates.length > 0) {
-          setPlate(plates.length===1?plates[0]??'':'');
-          setConfirmedPlate(undefined);
-          setCheck(undefined);
-        }
+        if (plates.length === 1) setPlate(plates[0] ?? '');
+        if (plates.length === 0) setError('No se reconoció una patente. Vuelve a leerla o escríbela.');
       }
     } catch(e) {setError(e instanceof Error?e.message:'No se pudo completar la lectura');}
     finally {setBusy(false);}
@@ -259,7 +262,7 @@ export function Visits({apiUrl,context,initialSiteId,bridge,onClose}:{
   return <section className="visits-panel">
     <div className="visits-heading"><h2>Registro de visitas</h2><button className="secondary-button" type="button" disabled={busy} onClick={onClose}>Volver</button></div>
     {context?<>
-      <label>Recinto<select value={siteId} disabled={step!=='identity'||busy} onChange={e=>{reset();setPrevious(undefined);setSiteId(e.target.value);}}>
+      <label>Recinto<select value={siteId} disabled={step!=='identity'||busy} onChange={e=>{ultimaCarga.current++;setVisits([]);reset();setPrevious(undefined);setSiteId(e.target.value);}}>
         <option value="">Selecciona un recinto</option>{context.sites.map(s=><option key={s.id} value={s.id}>{s.branchName?`${s.branchName} · `:''}{s.name}</option>)}
       </select></label>
       {!bridge.conexion.enLinea?<p role="status">Sin conexión. Los registros se guardarán cifrados en este teléfono.</p>:null}
@@ -271,8 +274,11 @@ export function Visits({apiUrl,context,initialSiteId,bridge,onClose}:{
         <button className="primary-button" type="button" disabled={busy||!siteId||!informed} onClick={()=>void read('identity')}>{busy?'Leyendo…':'Leer carnet con la cámara'}</button>
         <p>Confirma nombre y RUN. El número de documento y la foto del carnet no se guardan.</p>
         <label>RUN / RUT<input autoComplete="off" required maxLength={12} placeholder="12345678-5" value={run} onChange={e=>{
-          if (known) {setGivenNames(undefined);setFamilyNames(undefined);}
-          setRun(e.target.value.toUpperCase());
+          const nextRun=e.target.value.toUpperCase();
+          if (normalizedRun && normalizedRun!==normalizarRun(nextRun)) {
+            setGivenNames(undefined);setFamilyNames(undefined);
+          }
+          setRun(nextRun);
         }}/></label>
         {known?<p role="status">Visita anterior encontrada. Confirma sus nombres y apellidos.</p>:null}
         <label>Nombres<input autoComplete="off" required maxLength={120} value={first} onChange={e=>setGivenNames(e.target.value)}/></label>
