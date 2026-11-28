@@ -1,5 +1,7 @@
 import { Client } from 'pg';
 
+import { TABLAS_TENANT_SIN_LECTURA_DIRECTA } from './aislamiento-tenant';
+
 const adminUrl = process.env.DATABASE_TEST_URL;
 const appUrl = process.env.DATABASE_APP_TEST_URL;
 const describeDatabase = adminUrl && appUrl ? describe : describe.skip;
@@ -77,7 +79,7 @@ describeDatabase('aislamiento RLS de todas las tablas tenant', () => {
       await app.query(`SELECT set_config('app.tenant_id', $1, true)`, [tenantId]);
 
       try {
-        for (const table of tenantTables) {
+        for (const table of tenantTables.filter((name) => !TABLAS_TENANT_SIN_LECTURA_DIRECTA.has(name))) {
           const result = await app.query<{ tenant_id: string }>(
             `SELECT tenant_id FROM "${table}"`,
           );
@@ -117,6 +119,10 @@ describeDatabase('aislamiento RLS de todas las tablas tenant', () => {
 
   it('sin contexto tenant devuelve cero filas en todas las tablas', async () => {
     for (const table of tenantTables) {
+      if (TABLAS_TENANT_SIN_LECTURA_DIRECTA.has(table)) {
+        await expect(app.query(`SELECT tenant_id FROM "${table}"`)).rejects.toMatchObject({ code: '42501' });
+        continue;
+      }
       const result = await app.query(`SELECT tenant_id FROM "${table}"`);
       expect(result.rowCount).toBe(0);
     }

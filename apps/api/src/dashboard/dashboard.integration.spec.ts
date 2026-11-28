@@ -57,6 +57,13 @@ describeDatabase('DashboardService (RLS)', () => {
             'Dirección de prueba'
           )`,
         );
+        await runner.query(
+          `INSERT INTO guard_sites (tenant_id, guard_id, site_id)
+           VALUES ('a0000000-0000-4000-8000-000000000001',
+                   'a0000000-0000-4000-8000-000000000002',
+                   'a0000000-0000-4000-8000-000000000003')
+           ON CONFLICT DO NOTHING`,
+        );
         return service.getTenantOverview(
           'a0000000-0000-4000-8000-000000000008',
           'SUPERVISOR',

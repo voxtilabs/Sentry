@@ -22,6 +22,9 @@
 /** La columna que marca a que empresa pertenece una fila. */
 export const COLUMNA_TENANT = 'tenant_id';
 
+// La pertenencia a grupos se consulta mediante funciones que comprueban al actor.
+export const TABLAS_TENANT_SIN_LECTURA_DIRECTA = new Set(['company_group_tenants']);
+
 /** Excepcion declarada: tabla que no lleva `tenant_id`, con su motivo. */
 export interface ExcepcionSinTenantId {
   /**

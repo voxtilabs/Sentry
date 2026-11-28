@@ -4,6 +4,7 @@ import {
   COLUMNA_TENANT,
   TABLA_DE_CONTROL_TYPEORM,
   TABLAS_SIN_TENANT_ID,
+  TABLAS_TENANT_SIN_LECTURA_DIRECTA,
   columnaDeAislamiento,
   consultaDeEscritura,
   consultaDeVisibilidad,
@@ -381,10 +382,13 @@ describirConBase('aislamiento por empresa de todo el esquema', () => {
     // Control positivo. Una politica `USING (false)` esconderia los datos de
     // todos y la comprobacion de arriba pasaria feliz.
     const ciegas = aislables
-      .filter(({ tabla }) => lecturaConContexto.get(tabla.nombre)?.propia !== true)
+      .filter(({ tabla }) => {
+        const permiteLectura = !TABLAS_TENANT_SIN_LECTURA_DIRECTA.has(tabla.nombre);
+        return lecturaConContexto.get(tabla.nombre)?.propia !== permiteLectura;
+      })
       .map(
         ({ tabla, columna }) =>
-          `${tabla.nombre}: con su propio contexto tampoco ve una fila con ${columna} propio`,
+          `${tabla.nombre}: la política de lectura con ${columna} propio difiere del acceso previsto`,
       );
 
     expect(ciegas).toEqual([]);
