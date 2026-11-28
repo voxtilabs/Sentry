@@ -44,11 +44,13 @@ const ACEPTADAS = new Map<string, string>([
 interface Privilegios {
   declarado: Set<Permiso>;
   revocado: Set<Permiso>;
+  publico: Set<Permiso>;
 }
 
 function permisosDe(texto: string): Set<Permiso> {
   // `UPDATE (columna)` es permiso por COLUMNA: no concede la tabla entera y por
   // eso no cuenta como tal. Justamente ese matiz era el que se perdia.
+  if (/^ALL(?: PRIVILEGES)?$/.test(texto.trim())) return new Set(TODOS);
   return new Set(TODOS.filter((permiso) => new RegExp(`\\b${permiso}\\b(?!\\s*\\()`).test(texto)));
 }
 
@@ -63,18 +65,24 @@ function leerPrivilegios(): Map<string, Privilegios> {
 
     for (const [, tabla] of texto.matchAll(/CREATE TABLE (?:IF NOT EXISTS )?([a-z_]+)/g)) {
       if (tabla && !tablas.has(tabla)) {
-        tablas.set(tabla, { declarado: new Set(), revocado: new Set() });
+        tablas.set(tabla, { declarado: new Set(), revocado: new Set(), publico: new Set() });
       }
     }
 
     // El orden manda: un GRANT posterior a un REVOKE lo deshace.
     for (const accion of texto.matchAll(
-      /(GRANT|REVOKE)\s+([A-Z][A-Z, ()a-z_]*?)\s+ON\s+([a-z_]+)\s+(?:TO|FROM)/g,
+      /(GRANT|REVOKE)\s+([A-Z][A-Z, ()a-z_]*?)\s+ON\s+([a-z_]+)\s+(?:TO|FROM)\s+([A-Za-z_]+(?:\s*,\s*[A-Za-z_]+)*)/g,
     )) {
-      const [, verbo, lista, tabla] = accion;
+      const [, verbo, lista, tabla, destinatarios] = accion;
+      const roles = (destinatarios ?? '').toLowerCase().split(/\s*,\s*/);
       const privilegios = tablas.get(tabla ?? '');
       if (!privilegios) continue;
       for (const permiso of permisosDe(lista ?? '')) {
+        if (roles.includes('public')) {
+          if (verbo === 'GRANT') privilegios.publico.add(permiso);
+          else privilegios.publico.delete(permiso);
+        }
+        if (!roles.includes('sentrycore_app')) continue;
         if (verbo === 'GRANT') {
           privilegios.declarado.add(permiso);
           privilegios.revocado.delete(permiso);
@@ -97,12 +105,12 @@ describe('privilegios del rol de la aplicacion', () => {
   it('ninguna tabla concede mas de lo que su migracion declara', () => {
     const deMas: string[] = [];
 
-    for (const [tabla, { declarado, revocado }] of tablas) {
+    for (const [tabla, { declarado, revocado, publico }] of tablas) {
       // Sin GRANT propio no hay intencion escrita contra la cual comparar: eso
       // lo cubre el test siguiente.
-      if (declarado.size === 0) continue;
+      if (declarado.size === 0 && publico.size === 0) continue;
       for (const permiso of TODOS) {
-        const efectivo = !revocado.has(permiso);
+        const efectivo = publico.has(permiso) || !revocado.has(permiso);
         const senal = `${tabla}:${permiso}`;
         if (efectivo && !declarado.has(permiso) && !ACEPTADAS.has(senal)) {
           deMas.push(senal);
@@ -122,7 +130,8 @@ describe('privilegios del rol de la aplicacion', () => {
     const INMUTABLES = ['field_events', 'scan_photos', 'event_photos', 'audit_log'];
     const flojas = INMUTABLES.filter((tabla) => {
       const privilegios = tablas.get(tabla);
-      return !privilegios?.revocado.has('UPDATE') || !privilegios.revocado.has('DELETE');
+      return !privilegios?.revocado.has('UPDATE') || !privilegios.revocado.has('DELETE') ||
+        privilegios.publico.has('UPDATE') || privilegios.publico.has('DELETE');
     });
     expect(flojas).toEqual([]);
   });

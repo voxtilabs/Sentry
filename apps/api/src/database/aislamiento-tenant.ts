@@ -47,6 +47,7 @@ export interface ExcepcionSinTenantId {
  * se discutieron.
  */
 export const TABLAS_SIN_TENANT_ID = new Map<string, ExcepcionSinTenantId>([
+  ['company_groups', { motivo: 'Catálogo de plataforma que agrupa varias empresas mediante company_group_tenants. El rol de aplicación no tiene acceso directo y las funciones autorizan al actor.' }],
   [
     'tenants',
     {

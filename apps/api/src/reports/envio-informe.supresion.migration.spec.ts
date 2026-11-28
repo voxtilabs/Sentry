@@ -17,8 +17,8 @@ import { join } from 'node:path';
  *
  * OJO CON EL TEST HERMANO. `envio-informe.backlog.migration.spec.ts` afirma que
  * el CHECK original admite exactamente dos motivos, y sigue siendo cierto de ESE
- * archivo: esta migracion lo amplia despues. Lo que vale en la base es la union
- * de las dos, y es lo que se verifica aca.
+ * archivo. Para comparar con el servicio se usa el CHECK vigente, reemplazado
+ * al agregar el umbral de cumplimiento.
  */
 const RUTA_ORIGEN = join(
   __dirname,
@@ -111,25 +111,20 @@ describe('migracion del motivo de supresion por dominio', () => {
   });
 
   describe('el CHECK y el codigo dicen lo mismo', () => {
-    it('el servicio declara los tres motivos', () => {
+    it('el servicio declara los cuatro motivos', () => {
       expect(MOTIVOS_DEL_SERVICIO).toEqual([
         'envio_desactivado',
+        'sobre_umbral',
         'sin_destinatarios',
         'dominio_no_despachable',
       ]);
     });
 
     it('todo motivo que el servicio escribe lo admite la base', () => {
-      const permitidos = new Set(
-        [...`${SQL_ORIGEN}\n${SQL}`.matchAll(/CHECK \(reason IN \(([^)]*)\)\)/g)].flatMap(
-          (coincidencia) =>
-            [...(coincidencia[1] ?? '').matchAll(/'([a-z_]+)'/g)].map((valor) => valor[1]),
-        ),
-      );
-
-      for (const motivo of MOTIVOS_DEL_SERVICIO) {
-        expect([...permitidos]).toContain(motivo);
-      }
+      const sqlVigente = readFileSync(join(__dirname, '../database/migrations/1794862800000-ReportDigestDeliveries.ts'), 'utf8');
+      const check = sqlVigente.match(/ADD CONSTRAINT report_dispatch_attempts_reason_check\s+CHECK\s*\(reason IN \(([^)]*)\)\)/)?.[1];
+      const permitidos = [...(check ?? '').matchAll(/'([a-z_]+)'/g)].map(match => match[1]);
+      expect(permitidos.sort()).toEqual([...MOTIVOS_DEL_SERVICIO].sort());
     });
   });
 });
