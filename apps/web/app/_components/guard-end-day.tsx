@@ -7,8 +7,10 @@ import { subirFotoPersistida } from './guard-evidence-upload';
 import { useState } from 'react';
 import { crearClientePuente } from '../_lib/bridge/web-client';
 import { pedirApi, sincronizar, estadoCola } from './guard-outbox';
-import { recuperarTareasGuardadas, tareasGuardadasConTrabajo } from './guard-tareas-recuperacion';
-import { cargarEstadoTareas, rehidratarTareasDurables, tareasPendientesDeSubir, estadoTareasInicial } from './guard-tareas-modelo';
+import { recuperarTareasGuardadas } from './guard-tareas-recuperacion';
+import { cargarEstadoTareas, rehidratarTareasDurables, tareasPendientesDeSubir } from './guard-tareas-modelo';
+
+import { rondasConEvidenciaAlCerrar } from './guard-end-day-evidence';
 
 export function GuardEndDay() {
   const [busy, setBusy] = useState(false);
@@ -21,13 +23,7 @@ export function GuardEndDay() {
       if (!navigator.onLine) throw new Error('Conéctate para terminar la jornada y cambiar de guardia.');
       await sincronizar(api);
       if (estadoCola().pendientes) throw new Error('Espera a que se envíen los registros pendientes.');
-      const states = new Map((await rehidratarTareasDurables()).map(e => [e.patrolId, e]));
-      for (const e of tareasGuardadasConTrabajo(window.localStorage)) states.set(e.patrolId, e);
-      for (let i=0;i<localStorage.length;i++) {
-        const key=localStorage.key(i);
-        const id=key?.startsWith('sentrycore.guard.patrol.v1:')?key.slice('sentrycore.guard.patrol.v1:'.length):'';
-        if (/^[0-9a-f-]{36}$/i.test(id) && !states.has(id)) states.set(id,estadoTareasInicial(id));
-      }
+      const states = rondasConEvidenciaAlCerrar(await rehidratarTareasDurables(), window.localStorage, await listarPendientes());
       const ownPhotoClients=new Set<string>(),ownScanIds=new Set<string>();
       const own: typeof states = new Map();
       for (const [id, e] of states) {
@@ -40,7 +36,7 @@ export function GuardEndDay() {
         own.set(id, e);
       }
       const ownPhoto=(f:Awaited<ReturnType<typeof listarPendientes>>[number])=>
-        ownPhotoClients.has(f.clientEventId)||(f.serverId!==null&&ownScanIds.has(f.serverId));
+        (f.patrolId ? own.has(f.patrolId) : ownPhotoClients.has(f.clientEventId)||(f.serverId!==null&&ownScanIds.has(f.serverId)));
       for(const photo of (await listarPendientes()).filter(ownPhoto)) {
         if (photo.destino!=='tarea' && photo.serverId) await subirFotoPersistida(api,photo.clientEventId,photo.serverId);
       }

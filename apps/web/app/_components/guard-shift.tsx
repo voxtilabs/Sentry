@@ -970,7 +970,7 @@ function Ronda({
         // bodega con fibra y un perimetro rural no quieren lo mismo.
         ...(presupuestoFoto ? { objetivoBytes: presupuestoFoto.targetBytes } : {}),
       });
-      await guardarFoto(clientEventId, foto, reportadaAt);
+      await guardarFoto(clientEventId, foto, reportadaAt, null, 'evento', patrol.id);
       await refrescarFotosPendientes();
     }
 
