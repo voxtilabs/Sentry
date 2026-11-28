@@ -2,6 +2,7 @@
 
 import { normalizarPatente, normalizarRun } from '@sentrycore/shared';
 import { useCallback, useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react';
+import { pedirApi } from './guard-outbox';
 import { useGuardBridge, type PuenteGuardia } from './use-guard-bridge';
 
 export interface VisitsContext {
@@ -28,8 +29,8 @@ interface Visit {
 }
 type PendingSync = {kind:'visit';clientVisitId:string}|{kind:'exit';visitId:string};
 
-async function json<T>(url:string,init?:RequestInit):Promise<T> {
-  const response=await fetch(url,{...init,credentials:'include'});
+async function json<T>(apiUrl:string,path:string,init?:RequestInit):Promise<T> {
+  const response=await pedirApi(apiUrl,path,init);
   if(!response.ok) {
     const error=await response.json().catch(()=>({}));
     throw Object.assign(new Error(typeof error.message==='string'?error.message:'No pudimos completar la solicitud'),{status:response.status});
@@ -90,7 +91,7 @@ export function Visits({apiUrl,context,initialSiteId,bridge,onClose}:{
     if (!normalizedRun || recent || !informed || !siteId || step!=='identity' || !bridge.conexion.enLinea) return;
     const controller=new AbortController();
     const timer=setTimeout(()=>{
-      void json<{visitor:{givenNames:string;familyNames:string}|null}>(`${apiUrl}/visits/guard/returning-visitor`,{
+      void json<{visitor:{givenNames:string;familyNames:string}|null}>(apiUrl,'/visits/guard/returning-visitor',{
         ...post({siteId,run:normalizedRun}), cache:'no-store',signal:controller.signal,
       }).then(({visitor})=>{
         if (!controller.signal.aborted && visitor) setPrevious({key:identityKey,...visitor});
@@ -102,7 +103,7 @@ export function Visits({apiUrl,context,initialSiteId,bridge,onClose}:{
   const load=useCallback(async()=>{
     if(!siteId) return [];
     const carga=++ultimaCarga.current;
-    const rows=await json<Visit[]>(`${apiUrl}/visits/guard/sites/${siteId}`);
+    const rows=await json<Visit[]>(apiUrl,`/visits/guard/sites/${siteId}`);
     if (carga===ultimaCarga.current) setVisits(rows);
     return rows;
   },[apiUrl,siteId]);
@@ -150,7 +151,7 @@ export function Visits({apiUrl,context,initialSiteId,bridge,onClose}:{
     // El servidor ejecuta y conserva el resultado incluso si esta vista se cierra.
     async function update(id?:string) {
       try {
-        const result=await json<VehicleCheck>(id?`${apiUrl}/visits/guard/vehicle/${id}`:`${apiUrl}/visits/guard/vehicle`,
+        const result=await json<VehicleCheck>(apiUrl,id?`/visits/guard/vehicle/${id}`:'/visits/guard/vehicle',
           id?{signal:controller.signal}:{...post({siteId,plate:normalized}),signal:controller.signal});
         if(cancelled)return;
         setCheck(result);
@@ -215,7 +216,7 @@ export function Visits({apiUrl,context,initialSiteId,bridge,onClose}:{
         ...(check?.plate===normalizarPatente(plate)?{vehicleCheckId:check.lookupId}:{})}:{})};
     try {
       let offline=false;
-      try {await json(`${apiUrl}/visits/guard`,post(body));}
+      try {await json(apiUrl,'/visits/guard',post(body));}
       catch(e) {
         const status=(e as {status?:number}).status;
         if(status&&status<500) throw e;
@@ -237,7 +238,7 @@ export function Visits({apiUrl,context,initialSiteId,bridge,onClose}:{
     setBusy(true);setError('');
     const body={visitId:visit.id,expectedActorId:context.actorId,expectedTenantId:context.tenantId,exitedAt:new Date().toISOString()};
     try {
-      try {await json(`${apiUrl}/visits/guard/exit`,post(body));setNotice('Salida registrada.');}
+      try {await json(apiUrl,'/visits/guard/exit',post(body));setNotice('Salida registrada.');}
       catch(e) {
         const status=(e as {status?:number}).status;
         if(status&&status<500)throw e;
@@ -334,7 +335,7 @@ function ExitVisitSearch({apiUrl,siteId,localVisits,offline,busy,onExit}:{
     if(!normalized||offline)return;
     const controller=new AbortController();
     const timer=setTimeout(()=>{
-      void json<Visit[]>(`${apiUrl}/visits/guard/find-exit`,{
+      void json<Visit[]>(apiUrl,'/visits/guard/find-exit',{
         ...post({siteId,run:normalized}),cache:'no-store',signal:controller.signal,
       }).then(rows=>{
         if(!controller.signal.aborted)setResult({run:normalized,rows});
@@ -410,26 +411,26 @@ export function VisitsManagement({apiUrl,initialSiteId,scopeInHeader=false}:{
   const siteId=scopeInHeader ? initialSiteId??'' : localSite;
   const site=context?.sites.find(item=>item.id===siteId);
   const unavailable=Boolean(context && siteId && !site);
-  const base=`${apiUrl}/visits/management`;
+  const base='/visits/management';
   const url=siteId ? `${base}/sites/${encodeURIComponent(siteId)}` : base;
   const current=result?.url===url ? result : undefined;
   const siteNames=new Map(context?.sites.map(item=>[item.id,item.name]));
 
   useEffect(()=>{
     const controller=new AbortController();
-    void json<VisitsContext>(`${base}/context`,{signal:controller.signal})
+    void json<VisitsContext>(apiUrl,`${base}/context`,{signal:controller.signal})
       .then(value=>{if(!controller.signal.aborted)setContext(value);})
       .catch(()=>{if(!controller.signal.aborted)setContextError(true);});
     return ()=>controller.abort();
-  },[base]);
+  },[apiUrl,base]);
   useEffect(()=>{
     if(!context?.sites.length || unavailable)return;
     const controller=new AbortController();
-    void json<Visit[]>(url,{signal:controller.signal})
+    void json<Visit[]>(apiUrl,url,{signal:controller.signal})
       .then(visits=>{if(!controller.signal.aborted)setResult({url,visits});})
       .catch(()=>{if(!controller.signal.aborted)setResult({url,visits:[],error:'No se pudieron cargar las visitas de esta selección.'});});
     return ()=>controller.abort();
-  },[context,url,unavailable]);
+  },[apiUrl,context,url,unavailable]);
 
   return <section className="management-card visits-panel visits-management" aria-labelledby="visits-management-title">
     <div className="card-heading"><h2 id="visits-management-title">Visitas recientes</h2></div>
