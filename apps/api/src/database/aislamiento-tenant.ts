@@ -22,6 +22,9 @@
 /** La columna que marca a que empresa pertenece una fila. */
 export const COLUMNA_TENANT = 'tenant_id';
 
+// La pertenencia a grupos se consulta mediante funciones que comprueban al actor.
+export const TABLAS_TENANT_SIN_LECTURA_DIRECTA = new Set(['company_group_tenants']);
+
 /** Excepcion declarada: tabla que no lleva `tenant_id`, con su motivo. */
 export interface ExcepcionSinTenantId {
   /**
@@ -47,6 +50,7 @@ export interface ExcepcionSinTenantId {
  * se discutieron.
  */
 export const TABLAS_SIN_TENANT_ID = new Map<string, ExcepcionSinTenantId>([
+  ['company_groups', { motivo: 'Catálogo de plataforma que agrupa varias empresas mediante company_group_tenants. El rol de aplicación no tiene acceso directo y las funciones autorizan al actor.' }],
   [
     'tenants',
     {
