@@ -4,6 +4,7 @@ import type { Request } from 'express';
 
 import type { AuthenticatedUser } from '../auth/auth.guard';
 import { UpdateCompanyCardDto } from '../auth/dto/company-card.dto';
+import { SiteFilter } from '../operations/operations.dto';
 import { Permissions } from '../auth/decorators/permissions.decorator';
 import { TenantScope } from '../auth/decorators/tenant-scope.decorator';
 import { CreatePatrolDto } from './dto/create-patrol.dto';
@@ -85,8 +86,8 @@ export class SupervisorController {
    */
   @Get('live')
   @Permissions('patrols:monitor')
-  liveBoard(@Req() request: Autenticado) {
-    return this.supervisor.liveBoard(request.user.sub);
+  liveBoard(@Req() request: Autenticado, @Query() filter: SiteFilter) {
+    return this.supervisor.liveBoard(request.user.sub, filter.siteId);
   }
 
   @Get('route-editor/sites')

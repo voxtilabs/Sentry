@@ -5,6 +5,7 @@ import type { StaffPortfolio } from '@sentrycore/shared';
 import { operationRequest, operationError } from './operations-client';
 import { openStaffCompany, STAFF_COMPANY_CHANGE_KEY } from './company-navigation';
 import { staffViewQuery, supervisorSiteView } from './panel-navigation';
+import { useSummaryGroups } from './supervisor-summary-groups';
 import { staffCompanyLabel, staffSiteLabel } from './staff-site-labels';
 
 const API = process.env.NEXT_PUBLIC_API_URL ?? '/api';
@@ -24,27 +25,29 @@ function useStaffPortfolio(apiUrl: string) {
   return { data, error, setError };
 }
 
-export function CompanySwitcher({ role, activeView, siteId, webSupervisor }: {
-  role: 'ADMIN' | 'SUPERVISOR'; activeView: string; siteId?: string | undefined; webSupervisor: boolean;
+export function CompanySwitcher({ role, activeView, siteId, webSupervisor, overviewScope }: {
+  role: 'ADMIN' | 'SUPERVISOR'; activeView: string; siteId?: string | undefined; webSupervisor: boolean; overviewScope?: string;
 }) {
   const { data, error, setError } = useStaffPortfolio(API);
   const [busy, setBusy] = useState(false);
   const supervisor = role === 'SUPERVISOR';
   const currentCompany = data?.companies.find(company => company.tenantId === data.currentTenantId);
   const selectedSite = currentCompany?.sites.find(site => site.id === siteId);
-  const siteView = supervisorSiteView(activeView);
+  const siteView = webSupervisor ? activeView : supervisorSiteView(activeView);
+  const summary = webSupervisor && activeView === 'resumen';
+  const groups = useSummaryGroups();
   const currentLabel = currentCompany && (webSupervisor ? staffCompanyLabel(currentCompany) : currentCompany.tenantName);
 
   useEffect(() => {
     const changed = (event: StorageEvent) => {
       if (event.key !== STAFF_COMPANY_CHANGE_KEY || !event.newValue) return;
       // Staff tabs share their company session. An old site's URL no longer matches it.
-      if (siteId) window.location.replace(staffViewQuery('recintos'));
+      if (siteId) window.location.replace(staffViewQuery(webSupervisor ? activeView : 'recintos'));
       else window.location.reload();
     };
     window.addEventListener('storage', changed);
     return () => window.removeEventListener('storage', changed);
-  }, [siteId]);
+  }, [siteId, activeView, webSupervisor]);
 
   async function change(value: string) {
     if (!data || busy) return;
@@ -52,7 +55,12 @@ export function CompanySwitcher({ role, activeView, siteId, webSupervisor }: {
       window.location.assign(staffViewQuery(siteView));
       return;
     }
-    const company = data.companies.find(candidate => supervisor
+    if (summary && value.startsWith('group:')) {
+      window.location.assign(staffViewQuery('resumen', undefined, value));
+      return;
+    }
+    const companyScope = summary && value.startsWith('company:');
+    const company = data.companies.find(candidate => companyScope ? 'company:' + candidate.tenantId === value : supervisor
       ? candidate.sites.some(site => site.id === value)
       : candidate.tenantId === value);
     if (!company) return;
@@ -62,7 +70,7 @@ export function CompanySwitcher({ role, activeView, siteId, webSupervisor }: {
     try {
       await openStaffCompany(API, company, data.currentTenantId,
         supervisor ? siteView : company.role === 'SUPERVISOR' ? 'recintos' : 'resumen',
-        supervisor ? value : undefined);
+        supervisor && !companyScope ? value : undefined, companyScope ? value : undefined);
     } catch (cause) {
       setError(operationError(cause));
       setBusy(false);
@@ -72,8 +80,13 @@ export function CompanySwitcher({ role, activeView, siteId, webSupervisor }: {
   return <div className="staff-company-switcher">
     {data && (supervisor ? (
       <label>Recinto
-        <select aria-label="Cambiar recinto" value={selectedSite?.id ?? ''} onChange={event => void change(event.target.value)} disabled={busy}>
-          <option value="">{siteView === 'recintos' ? 'Todos mis recintos' : `Todos los recintos de ${currentLabel ?? 'esta empresa'}`}</option>
+        <select aria-label="Cambiar recinto" value={siteId && !selectedSite ? 'unavailable:' + siteId : siteId || (summary ? overviewScope : '') || ''} onChange={event => void change(event.target.value)} disabled={busy}>
+          <option value="">{siteView === 'recintos' || summary ? 'Todos mis recintos' : `Todos los recintos de ${currentLabel ?? 'esta empresa'}`}</option>
+          {siteId && !selectedSite && <option value={'unavailable:' + siteId} disabled>Recinto fuera de la empresa activa</option>}
+          {summary && groups.length > 0 && <optgroup label="Grupos empresariales">{groups.map(group =>
+            <option key={group.id} value={'group:' + group.id}>{group.name}</option>)}</optgroup>}
+          {summary && <optgroup label="Empresas">{data.companies.map(company =>
+            <option key={company.tenantId} value={'company:' + company.tenantId}>{staffCompanyLabel(company)}</option>)}</optgroup>}
           {webSupervisor ? data.companies.flatMap(company => {
             const label = staffCompanyLabel(company);
             return company.sites.map(site => <option key={site.id} value={site.id}>{staffSiteLabel(label, site.name)}</option>);

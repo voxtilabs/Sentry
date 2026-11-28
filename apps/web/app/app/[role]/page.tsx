@@ -197,7 +197,12 @@ export default async function RoleDashboard({
   const panelRole: PanelRole = isSupervisor ? 'SUPERVISOR' : 'ADMIN';
   const view = resolvePanelView(panelRole, firstParameter(query.vista));
   const siteId = firstParameter(query.siteId);
-  const webOverview = view === 'resumen' && !peticionDeAppDelGuardia(await headers());
+  const isWeb = !peticionDeAppDelGuardia(await headers());
+  const centralSite = isSupervisor && isWeb;
+  const selectedSiteId = centralSite ? siteId : undefined;
+  const overviewScope = firstParameter(query.alcance);
+  const webOverview = view === 'resumen' && isWeb;
+  const chooseSite = <p className="form-note">Selecciona un recinto en el encabezado para trabajar en esta sección.</p>;
   const copy = webOverview
     ? { title: 'Resumen operativo', subtitle: 'Rondas, calidad de los escaneos y tareas por empresa y recinto.' }
     : panelViewCopy(panelRole, view);
@@ -260,7 +265,7 @@ export default async function RoleDashboard({
 
   let panel;
   if (view === 'resumen') {
-    panel = webOverview ? <PortfolioOverview apiUrl={publicApiUrl()} /> : resumen;
+    panel = webOverview ? <PortfolioOverview apiUrl={publicApiUrl()} headerScope={centralSite ? (siteId ? 'site:' + siteId : overviewScope || 'all') : undefined} /> : resumen;
   } else if (view === 'supervision') {
     panel=<SupervisionAccess apiUrl={publicApiUrl()}/>;
   } else if (isSupervisor && view === 'recintos') {
@@ -269,14 +274,17 @@ export default async function RoleDashboard({
     panel = (
       <div className="panel-view" data-view="planificacion">
         <CompanyCardSettings apiUrl={publicApiUrl()} role="supervisor" />
-        <SupervisorSchedule apiUrl={publicApiUrl()} />
+        {centralSite && !siteId ? chooseSite : <>
+        <SupervisorSchedule apiUrl={publicApiUrl()} selectedSiteId={selectedSiteId} />
         <RouteEditor
           sites={routeEditorSites}
+          selectedSiteId={selectedSiteId}
           apiUrl={publicApiUrl()}
           mapTileUrl={process.env.MAP_TILE_URL ?? null}
           mapAttribution={process.env.MAP_ATTRIBUTION ?? ''}
         />
-        <TareasTurnoEditor apiUrl={publicApiUrl()} />
+        <TareasTurnoEditor apiUrl={publicApiUrl()} selectedSiteId={selectedSiteId} />
+        </>}
       </div>
     );
   } else if (isSupervisor && view === 'terreno') {
@@ -286,12 +294,12 @@ export default async function RoleDashboard({
     // componente se carga solo en el navegador y no recibe `sites` desde aca.
     panel = (
       <div className="panel-view" data-view="terreno">
-        <PuntosSupervisor
+        {centralSite && !siteId ? chooseSite : <PuntosSupervisor
           initialSiteId={siteId}
           apiUrl={publicApiUrl()}
           mapTileUrl={process.env.MAP_TILE_URL ?? null}
           mapAttribution={process.env.MAP_ATTRIBUTION ?? '© OpenStreetMap contributors'}
-        />
+        />}
       </div>
     );
   } else if (isSupervisor && view === 'monitoreo') {
@@ -318,9 +326,9 @@ export default async function RoleDashboard({
       </div>
     );
   } else if (isSupervisor && view === 'personas') {
-    panel=<div className="panel-view"><GuardPersonnel canCreate apiUrl={publicApiUrl()}/></div>;
+    panel=<div className="panel-view"><GuardPersonnel canCreate apiUrl={publicApiUrl()} centralSite={centralSite} siteId={selectedSiteId}/></div>;
   } else if (view === 'correos') {
-    panel=<div className="panel-view"><ReportRecipients apiUrl={publicApiUrl()} initialSiteId={isSupervisor ? siteId : undefined}/></div>;
+    panel=<div className="panel-view">{centralSite && !siteId ? chooseSite : <ReportRecipients apiUrl={publicApiUrl()} initialSiteId={isSupervisor ? siteId : undefined}/>}</div>;
   } else if (!isSupervisor && view === 'personas') {
     panel = (
       <div className="panel-view" data-view="personas">
@@ -379,7 +387,7 @@ export default async function RoleDashboard({
       </div>
     );
   } else if (isSupervisor && view === 'ronda-patron') {
-    panel = <div className="panel-view" data-view="ronda-patron"><ReferencePatrol apiUrl={publicApiUrl()} /></div>;
+    panel = <div className="panel-view" data-view="ronda-patron"><ReferencePatrol apiUrl={publicApiUrl()} siteId={selectedSiteId} /></div>;
   } else if (isSupervisor && view === 'consentimiento') {
     panel=<div className="panel-view" data-view="consentimiento"><ConsentimientoTrabajador apiUrl={publicApiUrl()} /></div>;
   } else {
@@ -394,6 +402,7 @@ export default async function RoleDashboard({
       marca={marca}
       activeView={view}
       siteId={isSupervisor ? siteId : undefined}
+      overviewScope={centralSite ? overviewScope : undefined}
     >
       {/* El SUPERVISOR tambien opera desde la app y tambien se le registra el
           recorrido, asi que le corresponde el mismo aviso previo que al guardia.

@@ -3,6 +3,7 @@ import { IconChevronRight, IconCircleCheck, IconUserCircle } from '@tabler/icons
 import { headers } from 'next/headers';
 
 import { peticionDeAppDelGuardia } from '../_lib/app-del-guardia';
+import { SupervisorSummaryGroups } from './supervisor-summary-groups';
 import { CompanySwitcher } from './staff-companies';
 import { Brand } from './brand';
 import type { MarcaDelShell } from './dashboard-shell';
@@ -18,22 +19,22 @@ const roleNames: Record<PanelRole, string> = {
 };
 
 /** Administrative surface only. Guard markup and styles stay in DashboardShell. */
-export async function PanelShell({ role, title, subtitle, children, marca, activeView, siteId }: {
+export async function PanelShell({ role, title, subtitle, children, marca, activeView, siteId, overviewScope }: {
   role: PanelRole; title: string; subtitle: string; children: ReactNode;
-  marca?: MarcaDelShell; activeView: string; siteId?: string;
+  marca?: MarcaDelShell; activeView: string; siteId?: string; overviewScope?: string;
 }) {
   const group = PANEL_NAVIGATION[role].find(g => g.items.some(item => item.view === activeView));
   const item = group?.items.find(link => link.view === activeView);
   const name = marca?.commercialName ?? 'SentryCore';
   const web = !peticionDeAppDelGuardia(await headers());
   const webSupervisor = role === 'SUPERVISOR' && web;
-  return <main className={`dashboard-shell ${styles.workspace}`} data-role={role}
+  return <SupervisorSummaryGroups><main className={`dashboard-shell ${styles.workspace}`} data-role={role}
     style={marca?.cssVariables as CSSProperties}>
     <SesionViva />
     <a className={styles.skipLink} href="#panel-main-content">Ir al contenido</a>
     <aside className={styles.sidebar} aria-label="Panel administrativo">
       <Brand nombre={marca?.commercialName} logoUri={marca?.logoUri} />
-      <PanelLinks role={role} activeView={activeView} siteId={siteId} />
+      <PanelLinks role={role} activeView={activeView} siteId={siteId} centralSite={webSupervisor} />
       <div className={styles.account}>
         <IconUserCircle size={27} stroke={1.5} aria-hidden="true" />
         <div><strong>{name}</strong><span>{roleNames[role]}</span></div>
@@ -41,10 +42,10 @@ export async function PanelShell({ role, title, subtitle, children, marca, activ
     </aside>
     <section className={styles.main}>
       <header className={styles.utility}>
-        <PanelMenu role={role} activeView={activeView} siteId={siteId} name={name} />
+        <PanelMenu role={role} activeView={activeView} siteId={siteId} centralSite={webSupervisor} name={name} />
         <div className={styles.context}>
-          {role === 'SUPERADMIN' || (web && activeView === 'resumen') ? <strong>{name}</strong>
-            : <CompanySwitcher role={role} activeView={activeView} siteId={siteId} webSupervisor={webSupervisor} />}
+          {role === 'SUPERADMIN' || (web && !webSupervisor && activeView === 'resumen') ? <strong>{name}</strong>
+            : <CompanySwitcher role={role} activeView={activeView} siteId={siteId} webSupervisor={webSupervisor} overviewScope={overviewScope} />}
           <span>{roleNames[role]}</span>
         </div>
         <div className={styles.actions}>
@@ -62,8 +63,8 @@ export async function PanelShell({ role, title, subtitle, children, marca, activ
           </div>
           <h1>{title}</h1><p>{subtitle}</p>
         </div>
-        <div className={styles.content} key={activeView}>{children}</div>
+        <div className={styles.content} key={webSupervisor ? activeView + '/' + (siteId ?? '') : activeView}>{children}</div>
       </div>
     </section>
-  </main>;
+  </main></SupervisorSummaryGroups>;
 }

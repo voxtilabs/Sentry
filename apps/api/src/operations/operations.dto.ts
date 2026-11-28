@@ -1,7 +1,9 @@
 import { Transform, Type } from 'class-transformer';
 import { ArrayMaxSize, IsArray, IsBoolean, IsEmail, IsIn, IsInt, IsISO8601, IsOptional, IsString, IsUUID, Max, MaxLength, Min } from 'class-validator';
-export class OperationsQuery {
+export class SiteFilter {
   @IsOptional() @IsUUID() siteId?:string;
+}
+export class OperationsQuery extends SiteFilter {
   @IsOptional() @IsISO8601() from?:string;
   @IsOptional() @IsISO8601() to?:string;
   @IsOptional() @Type(()=>Number) @IsInt() @Min(1) @Max(100) limit=50;

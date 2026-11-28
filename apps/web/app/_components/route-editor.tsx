@@ -20,10 +20,10 @@ interface RouteTemplate {
 }
 interface SelectedPoint extends RouteEditorCheckpoint { isClosingPoint: boolean; isAnchor: boolean }
 
-export function RouteEditor({ sites, apiUrl, mapTileUrl, mapAttribution }: {
-  sites: RouteEditorSite[]; apiUrl: string; mapTileUrl: string | null; mapAttribution: string;
+export function RouteEditor({ sites, selectedSiteId, apiUrl, mapTileUrl, mapAttribution }: {
+  sites: RouteEditorSite[]; selectedSiteId?: string; apiUrl: string; mapTileUrl: string | null; mapAttribution: string;
 }) {
-  const [siteId, setSiteId] = useState(sites[0]?.id ?? '');
+  const [siteId, setSiteId] = useState(selectedSiteId ?? sites[0]?.id ?? '');
   const [templates, setTemplates] = useState<RouteTemplate[]>([]);
   const [templateId, setTemplateId] = useState('');
   const [name, setName] = useState('');
@@ -124,9 +124,9 @@ export function RouteEditor({ sites, apiUrl, mapTileUrl, mapAttribution }: {
   return <section className="activity-card route-editor" id="editor-rutas">
     <div className="card-heading"><div><span className="eyebrow">Planificación visual</span><h2>Editor de rutas</h2></div><span className="status-pill">{points.length} puntos</span></div>
     <div className="route-editor-toolbar">
-      <label>Recinto<select value={siteId} onChange={(event) => setSiteId(event.target.value)}>
+      {!selectedSiteId && <label>Recinto<select value={siteId} onChange={(event) => setSiteId(event.target.value)}>
         {sites.map((item) => <option value={item.id} key={item.id}>{item.branchName} · {item.name}</option>)}
-      </select></label>
+      </select></label>}
       <label>Plantilla<select value={templateId} onChange={(event) => selectTemplate(event.target.value)}>
         <option value="">Nueva plantilla</option>{templates.map((item) => <option value={item.id} key={item.id}>{item.name} · v{item.version}</option>)}
       </select></label>

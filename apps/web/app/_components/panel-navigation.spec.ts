@@ -1,6 +1,15 @@
 import { PANEL_NAVIGATION, panelLink, panelViewCopy, resolvePanelView, supervisorSiteView } from './panel-navigation';
 
 describe('arquitectura de vistas del panel (#289)', () => {
+  it('mantiene el recinto en todas las secciones del menú web del supervisor', () => {
+    for (const group of PANEL_NAVIGATION.SUPERVISOR) {
+      for (const item of group.items) {
+        expect(panelLink('SUPERVISOR', item.view, 'maquinaria', true))
+          .toBe(`?vista=${item.view}&siteId=maquinaria`);
+        expect(panelLink('SUPERVISOR', item.view, undefined, true)).toBe(`?vista=${item.view}`);
+      }
+    }
+  });
   it.each(['visitas', 'informes'])('conserva el recinto del supervisor al entrar a %s', view => {
     expect(supervisorSiteView(view)).toBe(view);
     expect(panelLink('SUPERVISOR', view, 'recinto-a')).toBe(`?vista=${view}&siteId=recinto-a`);
