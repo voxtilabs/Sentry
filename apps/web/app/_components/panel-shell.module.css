@@ -163,3 +163,79 @@
 @media (prefers-reduced-motion: reduce) {
   .workspace *, .drawer, .drawer * { animation: none !important; transition: none !important; scroll-behavior: auto !important; }
 }
+
+/* Browser administration. The tenant masthead carries the brand and the rail
+   stays neutral so the active destination is legible with any tenant palette. */
+.workspace[data-web-panel] {
+  --ink: #182422;
+  --muted: #50605d;
+  --line: #d4dbd7;
+  --canvas: #f5f6f2;
+  --surface: #fff;
+  color: var(--ink);
+  background: var(--canvas);
+  font-family: system-ui, -apple-system, "Segoe UI", sans-serif;
+}
+.workspace[data-web-panel] .utility {
+  min-height: 60px;
+  background: var(--surface);
+}
+.workspace[data-web-panel] .context { flex-wrap: wrap; }
+.workspace[data-web-panel] .context select { min-width: 0; max-width: 100%; }
+.workspace[data-web-panel] .body { max-width: 1500px; }
+.workspace[data-web-panel] .heading {
+  margin-bottom: 1.4rem;
+  padding-bottom: 1.25rem;
+  border-bottom: 1px solid var(--ink);
+}
+.workspace[data-web-panel] .breadcrumb { margin-bottom: .75rem; }
+.workspace[data-web-panel] .breadcrumb > span:first-child { color: var(--muted); }
+.workspace[data-web-panel] .breadcrumb > span:last-child { color: var(--ink); font-weight: 600; }
+.workspace[data-web-panel] .heading h1 { font-size: 2.25rem; font-weight: 640; line-height: 1.05; }
+.workspace[data-web-panel] .heading p { margin-top: .55rem; font-size: .95rem; }
+.workspace[data-web-panel] .content { animation: none; }
+.workspace[data-web-panel] :global(.stat-grid) { border: 1px solid var(--line); background: var(--surface); }
+.workspace[data-web-panel] :global(.stat-card) { border-color: var(--line); }
+.workspace[data-web-panel] :global(.stat-card > strong) { font-size: 2rem; font-variant-numeric: tabular-nums; letter-spacing: -.045em; }
+.workspace[data-web-panel] :is(:global(.activity-card), :global(.operation-card), :global(.alerts-card), :global(.management-card)) {
+  padding: clamp(.95rem, 1.7vw, 1.55rem);
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: 5px;
+}
+.workspace[data-web-panel] :global(.management-row) { padding-block: .85rem; }
+.workspace[data-web-panel] :global(.management-row:last-child) { border-bottom: 0; }
+.workspace[data-web-panel] :is(:global(.state-chip), :global(.status-pill), td, time) { font-variant-numeric: tabular-nums; }
+.workspace[data-web-panel] .navigation { gap: 1.1rem; }
+.workspace[data-web-panel] .groupLabel { text-transform: none; letter-spacing: 0; color: var(--muted); opacity: 1; font-size: .76rem; }
+.workspace[data-web-panel] .navLink { color: var(--ink); opacity: 1; font-size: .875rem; font-weight: 480; gap: .55rem; padding-inline: .55rem; }
+.workspace[data-web-panel] .navLink[aria-current='page'] { color: var(--ink); border-inline-start-color: var(--blue); background: #e4e9e4; font-weight: 680; }
+.workspace[data-web-panel] .drawer { color: var(--ink); background: #f7f8f5; font-family: inherit; }
+.workspace[data-web-panel] .drawerHeading { border-color: var(--line); }
+@media (hover: hover) and (pointer: fine) {
+  .workspace[data-web-panel] .navLink:hover { background: #e9ede8; text-decoration: none; }
+}
+@media (prefers-reduced-motion: no-preference) {
+  .workspace[data-web-panel] :is(.menuButton, :global(.primary-button), :global(.secondary-button)) { transition: transform 120ms ease-out; }
+  .workspace[data-web-panel] :is(.menuButton, :global(.primary-button), :global(.secondary-button)):active:not(:disabled) { transform: scale(.98); }
+}
+@media (min-width: 1024px) {
+  .workspace[data-web-panel] { grid-template-columns: 236px minmax(0, 1fr); }
+  .workspace[data-web-panel] .sidebar { padding: 0; overflow: hidden; color: var(--ink); background: #f7f8f5; border-inline-end: 1px solid var(--line); }
+  .workspace[data-web-panel] .masthead { display: flex; align-items: center; min-height: 76px; padding: 1rem 1.25rem; background: var(--marca-primario, #172c29); color: var(--marca-primario-texto, #fff); }
+  .workspace[data-web-panel] .masthead :global(.brand) { margin: 0; color: inherit; }
+  .workspace[data-web-panel] .masthead :global(.brand-mark) { width: 32px; height: 32px; color: inherit; background: none; }
+  .workspace[data-web-panel] .masthead :global(.brand-mark svg) { color: inherit; width: 30px; }
+  .workspace[data-web-panel] .sidebar .navigation { flex: 1; overflow-y: auto; min-height: 0; margin: 0; padding: 1.2rem .75rem; scrollbar-width: thin; }
+  .workspace[data-web-panel] .account { flex: none; gap: .65rem; padding: .8rem 1.25rem; border-color: var(--line); background: var(--surface); }
+  .workspace[data-web-panel] .account span { opacity: 1; color: var(--muted); }
+  .workspace[data-web-panel] .utility { min-height: 76px; }
+  .workspace[data-web-panel] .heading h1 { font-size: 2.75rem; }
+}
+@media (max-width: 639px) {
+  .workspace[data-web-panel] .utility { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: .55rem; padding: .65rem 1rem; }
+  .workspace[data-web-panel] .context { justify-self: stretch; }
+  .workspace[data-web-panel] .actions { grid-column: 1/-1; display: flex; justify-content: flex-end; width: auto; }
+  .workspace[data-web-panel] .actions > :is(button, a) { min-height: 44px; }
+  .workspace[data-web-panel] .body { padding-top: 1.25rem; }
+}
