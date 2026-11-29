@@ -230,7 +230,6 @@ export class SentryBilling1795413600000 implements MigrationInterface {
         cap_sites integer;
         cap_supervisors integer;
       BEGIN
-        IF NOT EXISTS (SELECT 1 FROM public.billing_subscriptions WHERE tenant_id=p_tenant) THEN RETURN; END IF;
         PERFORM pg_advisory_xact_lock(hashtext('billing-capacity'),hashtext(p_tenant::text));
         SELECT s.recintos,s.recintos+s.extra_supervisors INTO cap_sites,cap_supervisors
         FROM public.billing_subscriptions s WHERE s.tenant_id=p_tenant AND (
