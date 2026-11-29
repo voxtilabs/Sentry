@@ -25,12 +25,14 @@ export async function PanelShell({ role, title, subtitle, children, marca, activ
 }) {
   const group = PANEL_NAVIGATION[role].find(g => g.items.some(item => item.view === activeView));
   const item = group?.items.find(link => link.view === activeView);
-  const name = marca?.commercialName ?? 'SentryCore';
   const web = !peticionDeAppDelGuardia(await headers());
   const webSupervisor = role === 'SUPERVISOR' && web;
-  const brand = <Brand nombre={marca?.commercialName} logoUri={marca?.logoUri} />;
+  // La sesión conserva su empresa activa incluso cuando el filtro abarca varios recintos.
+  const panelBrand = webSupervisor && !siteId ? undefined : marca;
+  const name = panelBrand?.commercialName ?? 'SentryCore';
+  const brand = <Brand nombre={panelBrand?.commercialName} logoUri={panelBrand?.logoUri} />;
   return <SupervisorSummaryGroups><main className={`dashboard-shell ${styles.workspace}`} data-role={role}
-    data-web-panel={web || undefined} style={marca?.cssVariables as CSSProperties}>
+    data-web-panel={web || undefined} style={panelBrand?.cssVariables as CSSProperties}>
     <SesionViva />
     <a className={styles.skipLink} href="#panel-main-content">Ir al contenido</a>
     <aside className={styles.sidebar} aria-label="Panel administrativo">
