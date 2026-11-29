@@ -15,7 +15,7 @@
 .tarifa-contador button, .tarifa-contador input { padding: 0; border: 0; background: transparent; color: var(--text); font: inherit; text-align: center; height: 44px; }
 .tarifa-contador button { width: 44px; cursor: pointer; font-size: 1.25rem; }
 .tarifa-contador button:disabled { background: var(--bg-raised); color: var(--text-muted); cursor: not-allowed; }
-.tarifa-contador input { width: 4ch; appearance: textfield; font-variant-numeric: tabular-nums; }
+.tarifa-contador input { width: 5ch; appearance: textfield; font-variant-numeric: tabular-nums; }
 .tarifa-contador input::-webkit-inner-spin-button { appearance: none; }
 .tarifa-marca { display: flex; align-items: center; gap: .65rem; min-height: 56px; cursor: pointer; }
 .tarifa-marca input { width: 20px; height: 20px; accent-color: var(--action); }

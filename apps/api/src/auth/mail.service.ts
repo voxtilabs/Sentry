@@ -45,6 +45,28 @@ export class MailService {
     );
   }
 
+  trialInvitation(
+    recipient: string,
+    token: string,
+    tenantId: string,
+    idempotencyKey: string,
+    quote: string,
+  ): Promise<ResultadoEncolado> {
+    const link = `${this.publicWebUrl()}/#invite=${encodeURIComponent(token)}`;
+    return this.queue.enqueue({
+      to: recipient,
+      tenantId,
+      template: {
+        subject: 'Tu prueba de SentryCore por 5 días',
+        text: `Crea tu contraseña de administrador desde este enlace:\n${link}\n\n`
+          + 'El enlace y el acceso al recinto de prueba vencen cinco días después de esta solicitud. '
+          + 'Desde tu cuenta puedes crear recintos, incorporar guardias y configurar rondas.\n\n'
+          + `${quote}\n\nSi no hiciste esta solicitud, ignora este mensaje.`,
+      },
+      variables: {},
+    }, { idempotencyKey });
+  }
+
   /**
    * La recuperacion de contrasena responde igual exista o no la cuenta, a
    * proposito: es lo que evita enumerar usuarios. Una supresion por dominio se

@@ -146,6 +146,9 @@ services:
       # CORS y proteccion CSRF validan contra este origen: debe ser el dominio
       # real del panel o el login desde el navegador se rechaza.
       WEB_PUBLIC_URL: ${WEB_PUBLIC_URL:-http://localhost:3000}
+      TRIAL_TURNSTILE_SITE_KEY: ${TRIAL_TURNSTILE_SITE_KEY:-}
+      TRIAL_TURNSTILE_SECRET_KEY: ${TRIAL_TURNSTILE_SECRET_KEY:-}
+      TRIAL_PROVISION_ACTOR_ID: ${TRIAL_PROVISION_ACTOR_ID:-}
       # La MISMA cartografia que el panel: el informe dibuja el plano del
       # recorrido sobre estos tiles. Si falta, el PDF sale igual pero con el
       # plano a escala sin fondo — nunca falla por esto.
