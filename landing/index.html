@@ -101,7 +101,7 @@
       "sameAs": "https://play.google.com/store/apps/details?id=com.voxtilabs.sentrycore",
       "featureList": [
         "Marcaje de puntos de control con etiquetas NFC o códigos QR",
-        "Registro del recorrido por GPS durante la ronda, una posición por minuto",
+        "Registro del recorrido por GPS durante la ronda",
         "Monitoreo en vivo de las rondas activas sobre cartografía real",
         "Planificación de turnos diurnos, de tarde y nocturnos con detección de solapamientos",
         "Informes de cumplimiento por recinto y por sucursal, exportables",
@@ -194,7 +194,7 @@
           "name": "¿Cómo acredita SentryCore que la ronda se hizo de verdad?",
           "acceptedAnswer": {
             "@type": "Answer",
-            "text": "Cada punto de control tiene una etiqueta NFC pegada en el lugar. Marcarla exige estar ahí físicamente, y el escaneo viaja firmado por el teléfono. A eso se suma el recorrido GPS, con una posición por minuto durante toda la ronda. El informe muestra los puntos marcados, los omitidos y el trazado sobre cartografía real."
+            "text": "Cada punto de control tiene una etiqueta NFC pegada en el lugar. Marcarla exige estar ahí físicamente, y el escaneo viaja firmado por el teléfono. El GPS registra el recorrido mientras la ronda está en curso. El informe muestra los puntos marcados, los omitidos y el trazado sobre cartografía real."
           }
         },
         {
@@ -338,20 +338,8 @@
   <div class="envoltorio">
     <div class="cifras">
       <div class="cifra">
-        <div class="valor">13 <span class="unidad">m</span></div>
-        <span class="glosa">Precisi&oacute;n del recorrido, medida en terreno</span>
-      </div>
-      <div class="cifra">
-        <div class="valor">1 <span class="unidad">posici&oacute;n / min</span></div>
-        <span class="glosa">Durante toda la ronda, con el tel&eacute;fono guardado</span>
-      </div>
-      <div class="cifra">
         <div class="valor">90 <span class="unidad">d&iacute;as</span></div>
         <span class="glosa">Despu&eacute;s el recorrido se elimina</span>
-      </div>
-      <div class="cifra">
-        <div class="valor">2 <span class="unidad">m</span></div>
-        <span class="glosa">Salto m&aacute;ximo entre posiciones consecutivas</span>
       </div>
     </div>
   </div>
@@ -434,7 +422,7 @@
         <span class="rotulo">02</span>
         <div>
           <h3>Se registra el camino</h3>
-          <p>Una posición por minuto mientras dura la ronda, aunque el teléfono esté guardado en el bolsillo. Fuera del turno no se registra nada: el servidor rechaza esas posiciones.</p>
+          <p>El recorrido GPS se registra mientras la ronda está en curso.</p>
         </div>
       </li>
       <li>
@@ -533,7 +521,7 @@
       <thead><tr><th>Se ajusta por empresa o por recinto</th><th>Rango</th></tr></thead>
       <tbody>
         <tr><td>Umbral de cumplimiento del recinto</td><td><span class="dato">0–100 %</span></td></tr>
-        <tr><td>Cada cuánto se registra la posición durante la ronda</td><td><span class="dato">1 s – 15 min</span></td></tr>
+        <tr><td>Frecuencia de registro GPS durante la ronda</td><td>Configurable</td></tr>
         <tr><td>Cuánto se conserva el recorrido antes de eliminarlo</td><td><span class="dato">7–365 días</span></td></tr>
         <tr><td>Radio de validación del escaneo respecto del punto</td><td><span class="dato">5–1.000 m</span></td></tr>
         <tr><td>Duración máxima de una ronda</td><td><span class="dato">5 min – 24 h</span></td></tr>
@@ -648,17 +636,6 @@
       </div>
     </div>
 
-    <div class="ficha-envoltorio"><table class="ficha ficha-par">
-      <thead>
-        <tr><th>Medición en terreno</th><th style="text-align:right">Valor</th></tr>
-      </thead>
-      <tbody>
-        <tr><td>Precisión del recorrido</td><td class="medida">13 m</td></tr>
-        <tr><td>Frecuencia de registro</td><td class="medida">60 s</td></tr>
-        <tr><td>Retención del recorrido</td><td class="medida">90 días</td></tr>
-        <tr><td>Salto máximo entre posiciones</td><td class="medida">2 m</td></tr>
-      </tbody>
-    </table></div>
   </div>
 </section>
 
@@ -708,7 +685,7 @@
       </details>
       <details class="pregunta">
         <summary><h3>¿Cómo acredita SentryCore que la ronda se hizo de verdad?</h3></summary>
-        <p>Cada punto de control tiene una etiqueta NFC pegada en el lugar. Marcarla exige estar ahí físicamente, y el escaneo viaja firmado por el teléfono. A eso se suma el recorrido GPS, con una posición por minuto durante toda la ronda. El informe muestra los puntos marcados, los omitidos y el trazado sobre cartografía real.</p>
+        <p>Cada punto de control tiene una etiqueta NFC pegada en el lugar. Marcarla exige estar ahí físicamente, y el escaneo viaja firmado por el teléfono. El GPS registra el recorrido mientras la ronda está en curso. El informe muestra los puntos marcados, los omitidos y el trazado sobre cartografía real.</p>
       </details>
       <details class="pregunta">
         <summary><h3>¿Qué necesito para empezar: equipos, tarjetas, instalación?</h3></summary>
