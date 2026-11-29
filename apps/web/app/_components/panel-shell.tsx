@@ -25,7 +25,9 @@ export async function PanelShell({ role, title, subtitle, children, marca, activ
 }) {
   const group = PANEL_NAVIGATION[role].find(g => g.items.some(item => item.view === activeView));
   const item = group?.items.find(link => link.view === activeView);
-  const web = !peticionDeAppDelGuardia(await headers());
+  const requestHeaders = await headers();
+  const web = !peticionDeAppDelGuardia(requestHeaders);
+  const billingOnly = role === 'ADMIN' && requestHeaders.get('x-sentrycore-billing-only') === '1';
   const webSupervisor = role === 'SUPERVISOR' && web;
   // La sesión conserva su empresa activa incluso cuando el filtro abarca varios recintos.
   const panelBrand = webSupervisor && !siteId ? undefined : marca;
@@ -37,7 +39,7 @@ export async function PanelShell({ role, title, subtitle, children, marca, activ
     <a className={styles.skipLink} href="#panel-main-content">Ir al contenido</a>
     <aside className={styles.sidebar} aria-label="Panel administrativo">
       {web ? <div className={styles.masthead}>{brand}</div> : brand}
-      <PanelLinks role={role} activeView={activeView} siteId={siteId} centralSite={webSupervisor} web={web} />
+      <PanelLinks role={role} activeView={activeView} siteId={siteId} centralSite={webSupervisor} web={web} billingOnly={billingOnly} />
       <div className={styles.account}>
         <IconUserCircle size={27} stroke={1.5} aria-hidden="true" />
         <div><strong>{name}</strong><span>{roleNames[role]}</span></div>
@@ -45,9 +47,9 @@ export async function PanelShell({ role, title, subtitle, children, marca, activ
     </aside>
     <section className={styles.main}>
       <header className={styles.utility}>
-        <PanelMenu role={role} activeView={activeView} siteId={siteId} centralSite={webSupervisor} name={name} web={web} />
+        <PanelMenu role={role} activeView={activeView} siteId={siteId} centralSite={webSupervisor} name={name} web={web} billingOnly={billingOnly} />
         <div className={styles.context}>
-          {role === 'SUPERADMIN' || (web && !webSupervisor && activeView === 'resumen') ? <strong>{name}</strong>
+          {billingOnly || role === 'SUPERADMIN' || (web && !webSupervisor && activeView === 'resumen') ? <strong>{name}</strong>
             : <CompanySwitcher role={role} activeView={activeView} siteId={siteId} webSupervisor={webSupervisor} overviewScope={overviewScope} />}
           {!web && <span>{roleNames[role]}</span>}
         </div>

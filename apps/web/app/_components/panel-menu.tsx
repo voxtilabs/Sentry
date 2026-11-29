@@ -26,11 +26,15 @@ function NavigationFeedback() {
   return pending ? <span data-panel-navigating className={styles.linkPending} role="status" aria-label="Abriendo vista" /> : null;
 }
 
-export function PanelLinks({ role, activeView, siteId, centralSite, web, onNavigate }: {
-  role: PanelRole; activeView: string; siteId?: string; centralSite?: boolean; web?: boolean; onNavigate?: () => void;
+export function PanelLinks({ role, activeView, siteId, centralSite, web, billingOnly, onNavigate }: {
+  role: PanelRole; activeView: string; siteId?: string; centralSite?: boolean; web?: boolean; billingOnly?: boolean; onNavigate?: () => void;
 }) {
+  const groups = billingOnly ? PANEL_NAVIGATION[role].flatMap(group => {
+    const items = group.items.filter(item => item.view === 'facturacion');
+    return items.length ? [{ ...group, items }] : [];
+  }) : PANEL_NAVIGATION[role];
   return <nav aria-label="Navegación principal" className={styles.navigation}>
-    {PANEL_NAVIGATION[role].map(group => <div className={styles.navGroup} key={group.label}>
+    {groups.map(group => <div className={styles.navGroup} key={group.label}>
       <span className={styles.groupLabel}>{group.label}</span>
       {group.items.map(item => {
         const Icon = role === 'SUPERADMIN' && item.view === 'resumen'
@@ -52,8 +56,8 @@ export function PanelLinks({ role, activeView, siteId, centralSite, web, onNavig
 }
 
 /** Native dialog supplies focus trapping, Escape and focus return on mobile. */
-export function PanelMenu({ role, activeView, siteId, centralSite, name, web }: {
-  role: PanelRole; activeView: string; siteId?: string; centralSite?: boolean; name: string; web?: boolean;
+export function PanelMenu({ role, activeView, siteId, centralSite, name, web, billingOnly }: {
+  role: PanelRole; activeView: string; siteId?: string; centralSite?: boolean; name: string; web?: boolean; billingOnly?: boolean;
 }) {
   const dialog = useRef<HTMLDialogElement>(null);
   const trigger = useRef<HTMLButtonElement>(null);
@@ -84,7 +88,7 @@ export function PanelMenu({ role, activeView, siteId, centralSite, name, web }: 
           <IconX size={23} stroke={1.7} aria-hidden="true" />
         </button>
       </div>
-      <PanelLinks role={role} activeView={activeView} siteId={siteId} centralSite={centralSite} web={web} onNavigate={() => dialog.current?.close()} />
+      <PanelLinks role={role} activeView={activeView} siteId={siteId} centralSite={centralSite} web={web} billingOnly={billingOnly} onNavigate={() => dialog.current?.close()} />
     </dialog>
   </>;
 }
