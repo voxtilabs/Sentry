@@ -32,6 +32,12 @@ export async function middleware(request: NextRequest) {
       return NextResponse.redirect(new URL('/app/admin?vista=facturacion', request.url));
     }
 
+    if (role === 'ADMIN') {
+      const headers = new Headers(request.headers);
+      headers.delete('x-sentrycore-billing-only');
+      if (billingOnly) headers.set('x-sentrycore-billing-only', '1');
+      return NextResponse.next({ request: { headers } });
+    }
     return NextResponse.next();
   }
 
