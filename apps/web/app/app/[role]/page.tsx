@@ -307,6 +307,7 @@ export default async function RoleDashboard({
       <div className="panel-view" data-view="monitoreo">
         <LivePatrolBoard
           siteId={siteId}
+          web={isWeb}
           apiUrl={publicApiUrl()}
           tileUrl={process.env.MAP_TILE_URL ?? null}
           attribution={process.env.MAP_ATTRIBUTION ?? ''}

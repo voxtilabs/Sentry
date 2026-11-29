@@ -35,7 +35,7 @@ export async function PanelShell({ role, title, subtitle, children, marca, activ
     <a className={styles.skipLink} href="#panel-main-content">Ir al contenido</a>
     <aside className={styles.sidebar} aria-label="Panel administrativo">
       {web ? <div className={styles.masthead}>{brand}</div> : brand}
-      <PanelLinks role={role} activeView={activeView} siteId={siteId} centralSite={webSupervisor} />
+      <PanelLinks role={role} activeView={activeView} siteId={siteId} centralSite={webSupervisor} web={web} />
       <div className={styles.account}>
         <IconUserCircle size={27} stroke={1.5} aria-hidden="true" />
         <div><strong>{name}</strong><span>{roleNames[role]}</span></div>
@@ -43,25 +43,25 @@ export async function PanelShell({ role, title, subtitle, children, marca, activ
     </aside>
     <section className={styles.main}>
       <header className={styles.utility}>
-        <PanelMenu role={role} activeView={activeView} siteId={siteId} centralSite={webSupervisor} name={name} />
+        <PanelMenu role={role} activeView={activeView} siteId={siteId} centralSite={webSupervisor} name={name} web={web} />
         <div className={styles.context}>
           {role === 'SUPERADMIN' || (web && !webSupervisor && activeView === 'resumen') ? <strong>{name}</strong>
             : <CompanySwitcher role={role} activeView={activeView} siteId={siteId} webSupervisor={webSupervisor} overviewScope={overviewScope} />}
           {!web && <span>{roleNames[role]}</span>}
         </div>
         <div className={styles.actions}>
-          <span className={styles.session}><IconCircleCheck size={17} stroke={1.7} aria-hidden="true" /> Sesión activa</span>
+          {!web && <span className={styles.session}><IconCircleCheck size={17} stroke={1.7} aria-hidden="true" /> Sesión activa</span>}
           <HelpButton />
           <LogoutButton />
         </div>
       </header>
       <div className={styles.body} id="panel-main-content" tabIndex={-1}>
         <div className={styles.heading}>
-          <div className={styles.breadcrumb} aria-label="Ubicación actual">
+          {(!web || (item && item.label !== title)) && <div className={styles.breadcrumb} aria-label="Ubicación actual">
             <span>{web ? roleNames[role] : group?.label ?? roleNames[role]}</span>
             <IconChevronRight size={14} aria-hidden="true" />
             <span>{item?.label ?? title}</span>
-          </div>
+          </div>}
           <h1>{title}</h1><p>{subtitle}</p>
         </div>
         <div className={styles.content} key={webSupervisor ? activeView + '/' + (siteId ?? '') : activeView}>{children}</div>

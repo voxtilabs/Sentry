@@ -1,6 +1,7 @@
 'use client';
 
 import { useEffect, useId, useRef, useState } from 'react';
+import Link, { useLinkStatus } from 'next/link';
 import {
   IconActivity, IconAdjustments, IconBuilding, IconBuildingCommunity, IconCalendar,
   IconChartBar, IconClipboardCheck, IconDashboard, IconDeviceMobile, IconFingerprint,
@@ -19,8 +20,13 @@ const icons = {
   consentimiento: IconMapPin,
 };
 
-export function PanelLinks({ role, activeView, siteId, centralSite, onNavigate }: {
-  role: PanelRole; activeView: string; siteId?: string; centralSite?: boolean; onNavigate?: () => void;
+function NavigationFeedback() {
+  const { pending } = useLinkStatus();
+  return pending ? <span data-panel-navigating className={styles.linkPending} role="status" aria-label="Abriendo vista" /> : null;
+}
+
+export function PanelLinks({ role, activeView, siteId, centralSite, web, onNavigate }: {
+  role: PanelRole; activeView: string; siteId?: string; centralSite?: boolean; web?: boolean; onNavigate?: () => void;
 }) {
   return <nav aria-label="Navegación principal" className={styles.navigation}>
     {PANEL_NAVIGATION[role].map(group => <div className={styles.navGroup} key={group.label}>
@@ -28,20 +34,25 @@ export function PanelLinks({ role, activeView, siteId, centralSite, onNavigate }
       {group.items.map(item => {
         const Icon = role === 'SUPERADMIN' && item.view === 'resumen'
           ? IconBuildingCommunity : icons[item.view as keyof typeof icons] ?? IconDashboard;
-        return <a key={item.view} href={panelLink(role, item.view, siteId, centralSite)}
-          aria-current={item.view === activeView ? 'page' : undefined}
-          className={styles.navLink} onClick={onNavigate}>
+        const href = panelLink(role, item.view, siteId, centralSite);
+        const current = item.view === activeView ? 'page' : undefined;
+        const label = <>
           <Icon size={19} stroke={1.6} aria-hidden="true" />
           <span>{item.label}</span>
-        </a>;
+        </>;
+        return web
+          ? <Link key={item.view} href={href} prefetch={false} aria-current={current} className={styles.navLink} onNavigate={onNavigate}>
+              {label}<NavigationFeedback />
+            </Link>
+          : <a key={item.view} href={href} aria-current={current} className={styles.navLink} onClick={onNavigate}>{label}</a>;
       })}
     </div>)}
   </nav>;
 }
 
 /** Native dialog supplies focus trapping, Escape and focus return on mobile. */
-export function PanelMenu({ role, activeView, siteId, centralSite, name }: {
-  role: PanelRole; activeView: string; siteId?: string; centralSite?: boolean; name: string;
+export function PanelMenu({ role, activeView, siteId, centralSite, name, web }: {
+  role: PanelRole; activeView: string; siteId?: string; centralSite?: boolean; name: string; web?: boolean;
 }) {
   const dialog = useRef<HTMLDialogElement>(null);
   const trigger = useRef<HTMLButtonElement>(null);
@@ -72,7 +83,7 @@ export function PanelMenu({ role, activeView, siteId, centralSite, name }: {
           <IconX size={23} stroke={1.7} aria-hidden="true" />
         </button>
       </div>
-      <PanelLinks role={role} activeView={activeView} siteId={siteId} centralSite={centralSite} onNavigate={() => dialog.current?.close()} />
+      <PanelLinks role={role} activeView={activeView} siteId={siteId} centralSite={centralSite} web={web} onNavigate={() => dialog.current?.close()} />
     </dialog>
   </>;
 }
