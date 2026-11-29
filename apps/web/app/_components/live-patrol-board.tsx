@@ -22,11 +22,13 @@ export function LivePatrolBoard({
   tileUrl,
   attribution,
   siteId,
+  web = false,
 }: {
   siteId?: string;
   apiUrl: string;
   tileUrl: string | null;
   attribution: string;
+  web?: boolean;
 }) {
   const [data, setData] = useState<LiveResponse | null>(null);
   const [error, setError] = useState('');
@@ -64,7 +66,13 @@ export function LivePatrolBoard({
       {patrols.map((patrol) => <article className="live-patrol" key={patrol.id}>
         <header><div><strong>{patrol.routeName}</strong><span>{patrol.siteName}</span></div><b className={patrol.status}>{patrol.status === 'en_curso' ? 'En curso' : 'Pendiente'}</b></header>
         <p>{patrol.guardName}</p>
-        <div className="live-progress" aria-label={`${patrol.progressPct}% completado`}><span style={{ width: `${patrol.progressPct}%` }} /></div>
+        {web ? (
+          <div className="live-progress" role="progressbar" aria-label="Avance de la ronda" aria-valuenow={patrol.progressPct}>
+            <span style={{ transform: `scaleX(${patrol.progressPct / 100})` }} />
+          </div>
+        ) : (
+          <div className="live-progress" aria-label={`${patrol.progressPct}% completado`}><span style={{ width: `${patrol.progressPct}%` }} /></div>
+        )}
         <div className="live-progress-label"><strong>{patrol.scannedCheckpoints}/{patrol.expectedCheckpoints} puntos</strong><span>{patrol.progressPct}%</span></div>
         <small>
           {patrol.lastCheckpointName

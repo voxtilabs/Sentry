@@ -191,8 +191,9 @@ p  { margin:0 0 16px; max-width:66ch; }        /* medida maxima del sistema */
   display:flex; flex-direction:column; line-height:1.15;
   text-decoration:none; color:var(--text-muted);
 }
-.barra-respaldo strong { font-family:Outfit, sans-serif; font-size:14px; color:var(--text); }
-.barra-respaldo:hover strong { color:var(--action-text); }
+.barra-respaldo img { width: auto; height: 17px; margin-top: 4px; }
+.marca-pie img { width: auto; max-width: 100%; height: 27px; }
+[data-mode="dia"] .voxti-glass-noche, [data-mode="noche"] .voxti-glass-dia { display: none; }
 
 @media (max-width:860px) {
   .portada-rejilla { grid-template-columns:1fr; gap:28px; }
