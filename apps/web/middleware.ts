@@ -15,8 +15,9 @@ export async function middleware(request: NextRequest) {
   const refreshToken = request.cookies.get('sentrycore_refresh')?.value;
   const requestedRole = request.nextUrl.pathname.split('/')[2];
   const guardApp = peticionDeAppDelGuardia(request.headers);
-  const role = accessToken ? await resolveSession(request, accessToken) : null;
-  if (role) {
+  const session = accessToken ? await resolveSession(request, accessToken) : null;
+  if (session) {
+    const { role, billingOnly } = session;
     if (role === 'GUARDIA' && !guardApp) {
       return clearSessionAndRedirect(request);
     }
@@ -25,6 +26,10 @@ export async function middleware(request: NextRequest) {
 
     if (requestedRole !== expectedPath) {
       return NextResponse.redirect(new URL(`/app/${expectedPath}`, request.url));
+    }
+
+    if (billingOnly && request.nextUrl.searchParams.get('vista') !== 'facturacion') {
+      return NextResponse.redirect(new URL('/app/admin?vista=facturacion', request.url));
     }
 
     return NextResponse.next();
@@ -44,7 +49,7 @@ export async function middleware(request: NextRequest) {
 async function resolveSession(
   request: NextRequest,
   accessToken: string,
-): Promise<keyof typeof ROLE_PATHS | null> {
+): Promise<{ role: keyof typeof ROLE_PATHS; billingOnly: boolean } | null> {
   const apiUrl = process.env.API_INTERNAL_URL;
   if (!apiUrl) return null;
 
@@ -59,10 +64,10 @@ async function resolveSession(
     if (!response.ok) return null;
 
     const result = (await response.json()) as {
-      user?: { role?: string } | null;
+      user?: { role?: string; billingOnly?: boolean } | null;
     };
     return result.user?.role && result.user.role in ROLE_PATHS
-      ? (result.user.role as keyof typeof ROLE_PATHS)
+      ? { role: result.user.role as keyof typeof ROLE_PATHS, billingOnly: result.user.role === 'ADMIN' && result.user.billingOnly === true }
       : null;
   } catch {
     return null;

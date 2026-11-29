@@ -348,6 +348,7 @@ describirConBase('aislamiento por empresa de todo el esquema', () => {
 
   it('toda tabla aislada tiene al menos una politica de lectura', () => {
     const mudas = aislables
+      .filter(({ tabla }) => !TABLAS_TENANT_SIN_LECTURA_DIRECTA.has(tabla.nombre))
       .filter(({ tabla }) => politicasDeLectura(politicas.get(tabla.nombre) ?? []).length === 0)
       .map(
         ({ tabla }) =>

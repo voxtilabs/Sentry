@@ -52,6 +52,7 @@ export const PANEL_NAVIGATION: Record<PanelRole, PanelNavigationGroup[]> = {
     {
       label: 'Configuración',
       items: [
+        { view: 'facturacion', icon: '▧', label: 'Facturación' },
         { view: 'reglas', icon: '⚙', label: 'Reglas' },
         { view: 'marca', icon: '◆', label: 'Marca' },
       ],
@@ -99,6 +100,7 @@ export const PANEL_NAVIGATION: Record<PanelRole, PanelNavigationGroup[]> = {
       items: [
         { view: 'resumen', icon: '⌂', label: 'Empresas y licencias' },
         { view: 'grupos', icon: '▦', label: 'Grupos empresariales' },
+        { view: 'facturacion', icon: '▧', label: 'Facturación' },
         { view: 'supervision', icon: '♙', label: 'Accesos de supervisión' },
         { view: 'sesiones', icon: '◉', label: 'Sesiones' },
       ],
@@ -114,6 +116,7 @@ export function resolvePanelView(role: PanelRole, requested: string | undefined)
 export function panelViewCopy(role: PanelRole, view: string): { title: string; subtitle: string } {
   const copy: Record<PanelRole, Record<string, { title: string; subtitle: string }>> = {
     ADMIN: {
+      facturacion: { title: 'Facturación', subtitle: 'Suscripción, datos tributarios y documentos de tu empresa.' },
       supervision: {title:'Accesos de supervisión',subtitle:'Asigna los recintos de tus empresas a cada supervisor.'},
       resumen: { title: 'Resumen de la empresa', subtitle: 'Lo que requiere atención en la operación actual.' },
       visitas: { title: 'Registro de visitas', subtitle: 'Ingresos y salidas de los recintos autorizados.' },
@@ -143,6 +146,7 @@ export function panelViewCopy(role: PanelRole, view: string): { title: string; s
       sesiones: { title: 'Sesiones activas', subtitle: 'Revisa y revoca dispositivos con acceso a tu cuenta.' },
     },
     SUPERADMIN: {
+      facturacion: { title: 'Facturación', subtitle: 'Configura Mercado Pago y administra la entrega de facturas.' },
       grupos: { title: 'Grupos empresariales', subtitle: 'Agrupa empresas y define los recintos que supervisa cada persona.' },
       supervision: {title:'Accesos de supervisión',subtitle:'Administra las asignaciones de supervisores por empresa y recinto.'},
       resumen: { title: 'Administración de la plataforma', subtitle: 'Empresas, licencias y acceso a la plataforma.' },

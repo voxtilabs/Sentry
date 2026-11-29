@@ -4,6 +4,7 @@ import { Logger, ValidationPipe } from '@nestjs/common';
 import { NestFactory } from '@nestjs/core';
 import cookieParser from 'cookie-parser';
 import helmet from 'helmet';
+import { BILLING_WEBHOOK_PATH } from './billing/billing-model';
 import type { NextFunction, Request, Response } from 'express';
 import type { CorsOptionsDelegate } from '@nestjs/common/interfaces/external/cors-options.interface';
 import { TRIAL_API_PATH, TRIAL_LANDING_ORIGIN } from './platform-ops/commercial-trial.controller';
@@ -26,6 +27,7 @@ async function bootstrap() {
   const panelCsrf = csrfOriginProtection(panelOrigin);
   const salesCsrf = csrfOriginProtection(TRIAL_LANDING_ORIGIN);
   app.use((req: Request, res: Response, next: NextFunction) => {
+    if (req.method === 'POST' && req.path === BILLING_WEBHOOK_PATH) return next();
     const isTrialPost = req.path === TRIAL_API_PATH && req.method === 'POST';
     return (isTrialPost ? salesCsrf : panelCsrf)(req, res, next);
   });

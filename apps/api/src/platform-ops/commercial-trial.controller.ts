@@ -10,6 +10,7 @@ import { z } from 'zod';
 import { Public } from '../auth/decorators/public.decorator';
 import { AUTH_REDIS } from '../auth/redis.provider';
 import { SkipTenantContext } from '../database/tenant-context/skip-tenant-context.decorator';
+import { billingPrice } from '../billing/billing-model';
 import { ProvisioningService } from './provisioning.service';
 
 export const TRIAL_LANDING_ORIGIN = 'https://sentry.voxtilabs.cl';
@@ -126,14 +127,14 @@ export class CommercialTrialController {
   }
 
   private formatQuote(input: z.infer<typeof requestSchema>): string {
-    const total = 15000 * (input.sites + input.extraSupervisors + Number(input.whiteLabel));
-    const currency = new Intl.NumberFormat('es-CL').format(total);
+    const { net, vat, total } = billingPrice(input);
+    const currency = new Intl.NumberFormat('es-CL');
     return [
       `Empresa: ${input.company}`,
       `Recintos y supervisores incluidos: ${input.sites}`,
       `Supervisores adicionales: ${input.extraSupervisors}`,
       `Marca blanca: ${input.whiteLabel ? 'Sí' : 'No'}`,
-      `Cotización estimada: $${currency} CLP al mes. La prueba es gratuita.`,
+      `Cotización estimada: $${currency.format(total)} CLP al mes con IVA. Neto $${currency.format(net)} e IVA $${currency.format(vat)}. La prueba es gratuita.`,
     ].join('\n');
   }
 }

@@ -14,6 +14,7 @@ import type { Request } from 'express';
 import type Redis from 'ioredis';
 import { DataSource } from 'typeorm';
 
+import { ALLOW_BILLING_ONLY } from './decorators/billing-only.decorator';
 import { IS_PUBLIC } from './decorators/public.decorator';
 import { AUTH_REDIS } from './redis.provider';
 import { REQUIRED_PERMISSIONS } from './decorators/permissions.decorator';
@@ -26,6 +27,7 @@ export interface AuthenticatedUser {
   tenant_id: string | null;
   role: Role;
   sid: string;
+  billingOnly?: boolean;
 }
 
 interface AuthenticatedRequest extends Request {
@@ -169,18 +171,26 @@ export class AuthGuard implements CanActivate {
       throw new ForbiddenException('La operación requiere contexto de empresa');
     }
 
+    let billingOnly = false;
     if (payload.tenant_id) {
       const rows = await this.dataSource.query<Array<{ active: boolean }>>(
         `SELECT is_active_tenant_session($1, $2, $3) AS active`,
         [payload.sub, payload.tenant_id, payload.role],
       );
       if (!rows[0]?.active) {
-        this.auditDenied(context, 'inactive_tenant_session', payload);
-        throw new UnauthorizedException('La sesión ya no está activa');
+        if (payload.role === 'ADMIN' && this.reflector.getAllAndOverride<boolean>(ALLOW_BILLING_ONLY, targets)) {
+          const [billing] = await this.dataSource.query<Array<{ active: boolean }>>(
+            'SELECT billing_admin_only($1,$2) AS active', [payload.sub,payload.tenant_id]);
+          billingOnly = billing?.active === true;
+        }
+        if (!billingOnly) {
+          this.auditDenied(context, 'inactive_tenant_session', payload);
+          throw new UnauthorizedException('La sesión ya no está activa');
+        }
       }
     }
 
-    request.user = payload;
+    request.user = billingOnly ? { ...payload, billingOnly } : payload;
     requestLogContext.setTenant(payload.tenant_id);
     return true;
   }

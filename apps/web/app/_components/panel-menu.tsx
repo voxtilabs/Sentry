@@ -4,7 +4,7 @@ import { useEffect, useId, useRef, useState } from 'react';
 import Link, { useLinkStatus } from 'next/link';
 import {
   IconActivity, IconAdjustments, IconBuilding, IconBuildingCommunity, IconCalendar,
-  IconChartBar, IconClipboardCheck, IconDashboard, IconDeviceMobile, IconFingerprint,
+  IconChartBar, IconClipboardCheck, IconDashboard, IconDeviceMobile, IconFingerprint, IconFileInvoice,
   IconMail, IconMapPin, IconMenu2, IconPalette, IconRoute, IconScale, IconUsers, IconX,
 } from '@tabler/icons-react';
 
@@ -12,11 +12,12 @@ import { PANEL_NAVIGATION, panelLink, type PanelRole } from './panel-navigation'
 import styles from './panel-shell.module.css';
 
 const icons = {
+  facturacion: IconFileInvoice,
   resumen: IconDashboard, visitas: IconClipboardCheck, informes: IconChartBar,
   envios: IconMail, correos: IconMail, personas: IconUsers, recintos: IconBuilding,
   reglas: IconAdjustments, marca: IconPalette, cumplimiento: IconScale,
   diagnostico: IconActivity, sesiones: IconDeviceMobile, planificacion: IconCalendar,
-  'ronda-patron': IconRoute, terreno: IconFingerprint, monitoreo: IconActivity,
+  'ronda-patron': IconRoute, terreno: IconFingerprint, IconFileInvoice, monitoreo: IconActivity,
   consentimiento: IconMapPin,
 };
 
