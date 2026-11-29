@@ -106,6 +106,7 @@
       try {
         loadingWidget ??= setup();
         await loadingWidget;
+        if (!token && feedback.dataset.error !== 'true') status('Completa la verificación para enviar la solicitud.');
       } catch {
         loadingWidget = undefined;
         status('La solicitud en línea no está disponible en este momento.', true);
