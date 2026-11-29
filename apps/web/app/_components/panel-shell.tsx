@@ -28,12 +28,13 @@ export async function PanelShell({ role, title, subtitle, children, marca, activ
   const name = marca?.commercialName ?? 'SentryCore';
   const web = !peticionDeAppDelGuardia(await headers());
   const webSupervisor = role === 'SUPERVISOR' && web;
+  const brand = <Brand nombre={marca?.commercialName} logoUri={marca?.logoUri} />;
   return <SupervisorSummaryGroups><main className={`dashboard-shell ${styles.workspace}`} data-role={role}
-    style={marca?.cssVariables as CSSProperties}>
+    data-web-panel={web || undefined} style={marca?.cssVariables as CSSProperties}>
     <SesionViva />
     <a className={styles.skipLink} href="#panel-main-content">Ir al contenido</a>
     <aside className={styles.sidebar} aria-label="Panel administrativo">
-      <Brand nombre={marca?.commercialName} logoUri={marca?.logoUri} />
+      {web ? <div className={styles.masthead}>{brand}</div> : brand}
       <PanelLinks role={role} activeView={activeView} siteId={siteId} centralSite={webSupervisor} />
       <div className={styles.account}>
         <IconUserCircle size={27} stroke={1.5} aria-hidden="true" />
@@ -46,7 +47,7 @@ export async function PanelShell({ role, title, subtitle, children, marca, activ
         <div className={styles.context}>
           {role === 'SUPERADMIN' || (web && !webSupervisor && activeView === 'resumen') ? <strong>{name}</strong>
             : <CompanySwitcher role={role} activeView={activeView} siteId={siteId} webSupervisor={webSupervisor} overviewScope={overviewScope} />}
-          <span>{roleNames[role]}</span>
+          {!web && <span>{roleNames[role]}</span>}
         </div>
         <div className={styles.actions}>
           <span className={styles.session}><IconCircleCheck size={17} stroke={1.7} aria-hidden="true" /> Sesión activa</span>
@@ -57,7 +58,7 @@ export async function PanelShell({ role, title, subtitle, children, marca, activ
       <div className={styles.body} id="panel-main-content" tabIndex={-1}>
         <div className={styles.heading}>
           <div className={styles.breadcrumb} aria-label="Ubicación actual">
-            <span>{group?.label ?? roleNames[role]}</span>
+            <span>{web ? roleNames[role] : group?.label ?? roleNames[role]}</span>
             <IconChevronRight size={14} aria-hidden="true" />
             <span>{item?.label ?? title}</span>
           </div>
