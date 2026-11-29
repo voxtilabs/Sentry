@@ -19,6 +19,7 @@ import type { ReponerAdminDto } from './dto/reponer-admin.dto';
 
 /** Igual que la invitacion de AdminService: el enlace del correo lo dice. */
 const INVITATION_TTL_MS = 24 * 60 * 60 * 1000;
+const TRIAL_TTL_MS = 5 * INVITATION_TTL_MS;
 
 interface ProvisionResult {
   tenant_id: string;
@@ -135,7 +136,7 @@ export class ProvisioningService {
     };
   }
 
-  async altaCompleta(actorId: string, input: ProvisionTenantDto) {
+  async altaCompleta(actorId: string, input: ProvisionTenantDto, trialQuote?: string) {
     const overrides = this.validarReglas(input.ruleOverrides);
 
     const tenantId = randomUUID();
@@ -153,7 +154,7 @@ export class ProvisioningService {
       timeCost: 3,
       parallelism: 1,
     });
-    const invitation = createAuthActionToken(INVITATION_TTL_MS);
+    const invitation = createAuthActionToken(trialQuote ? TRIAL_TTL_MS : INVITATION_TTL_MS);
 
     try {
       const result = await this.dataSource.transaction(async (manager) => {
@@ -186,13 +187,20 @@ export class ProvisioningService {
           ],
         );
 
+        if (trialQuote) {
+          await manager.query('SELECT platform_mark_commercial_trial($1, $2, $3)', [
+            actorId, tenantId, invitation.tokenHash,
+          ]);
+        }
+
         try {
-          await this.mail.invitation(
-            adminEmail,
-            invitation.token,
-            tenantId,
-            `invitation:${invitation.tokenHash}`,
-          );
+          const idempotencyKey = `invitation:${invitation.tokenHash}`;
+          if (trialQuote) {
+            const mail = await this.mail.trialInvitation(adminEmail, invitation.token, tenantId, idempotencyKey, trialQuote);
+            if (mail.estado !== 'encolado') throw new Error('Correo de prueba suprimido');
+          } else {
+            await this.mail.invitation(adminEmail, invitation.token, tenantId, idempotencyKey);
+          }
         } catch (error) {
           this.logger.warn(
             JSON.stringify({

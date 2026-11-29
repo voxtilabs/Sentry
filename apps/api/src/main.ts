@@ -4,6 +4,9 @@ import { Logger, ValidationPipe } from '@nestjs/common';
 import { NestFactory } from '@nestjs/core';
 import cookieParser from 'cookie-parser';
 import helmet from 'helmet';
+import type { NextFunction, Request, Response } from 'express';
+import type { CorsOptionsDelegate } from '@nestjs/common/interfaces/external/cors-options.interface';
+import { TRIAL_API_PATH, TRIAL_LANDING_ORIGIN } from './platform-ops/commercial-trial.controller';
 
 import { AppModule } from './app.module';
 import { requestLogging } from './observability/request-logging.middleware';
@@ -19,7 +22,13 @@ async function bootstrap() {
   app.use(requestLogging);
   app.use(helmet());
   app.use(cookieParser());
-  app.use(csrfOriginProtection(process.env.WEB_PUBLIC_URL ?? 'http://localhost:3000'));
+  const panelOrigin = process.env.WEB_PUBLIC_URL ?? 'http://localhost:3000';
+  const panelCsrf = csrfOriginProtection(panelOrigin);
+  const salesCsrf = csrfOriginProtection(TRIAL_LANDING_ORIGIN);
+  app.use((req: Request, res: Response, next: NextFunction) => {
+    const isTrialPost = req.path === TRIAL_API_PATH && req.method === 'POST';
+    return (isTrialPost ? salesCsrf : panelCsrf)(req, res, next);
+  });
   app.useGlobalPipes(
     new BoundedInputPipe(),
     new ValidationPipe({ whitelist: true, forbidNonWhitelisted: true, transform: true }),
@@ -27,10 +36,11 @@ async function bootstrap() {
   app.enableShutdownHooks();
 
   // La app movil y la web consumen esta misma API.
-  app.enableCors({
-    origin: [process.env.WEB_PUBLIC_URL ?? 'http://localhost:3000'],
-    credentials: true,
-  });
+  const cors: CorsOptionsDelegate<Request> = (request, callback) => {
+    const trial = request.path === TRIAL_API_PATH || request.path === TRIAL_API_PATH + '/config';
+    callback(null, { origin: trial ? TRIAL_LANDING_ORIGIN : [panelOrigin], credentials: !trial });
+  };
+  app.enableCors(cors);
 
   app.setGlobalPrefix('api', { exclude: ['health', 'ready'] });
 

@@ -39,8 +39,10 @@
 <link rel="preload" href="fuentes/outfit-800.woff2" as="font" type="font/woff2" crossorigin>
 <link rel="preload" href="fuentes/inter-400.woff2" as="font" type="font/woff2" crossorigin>
 <link rel="stylesheet" href="pulso.css?v=voxti-glass">
-<link rel="stylesheet" href="precios.css">
-<script src="precios.js" defer></script>
+<link rel="stylesheet" href="precios.css?v=trial">
+<script src="precios.js?v=trial" defer></script>
+<link rel="stylesheet" href="prueba.css">
+<script src="prueba.js" defer></script>
 <script type="application/ld+json">
 {
   "@context": "https://schema.org",
@@ -248,7 +250,7 @@
           "name": "¿Cómo se contrata SentryCore?",
           "acceptedAnswer": {
             "@type": "Answer",
-            "text": "Desde los botones de contacto del sitio, por WhatsApp o por correo. La demostración se hace con un recinto tuyo cargado —tus puntos, tu recorrido— para que veas el informe con datos reales y no con un ejemplo."
+            "text": "Desde el formulario de prueba gratuita del sitio. Recibirás por correo un enlace para crear tu acceso de administrador por cinco días y configurar tus recintos para que veas el informe con datos reales y no con un ejemplo."
           }
         },
         {
@@ -294,7 +296,7 @@
         <img class="voxti-glass-dia" src="marca/voxti-glass-tinta.svg" alt="VoxTi Labs" width="1389" height="191">
         <img class="voxti-glass-noche" src="marca/voxti-glass-claro.svg" alt="VoxTi Labs" width="1389" height="191">
       </a>
-      <a class="boton boton-primario boton-compacto" href="#contacto"><span class="rotulo-largo">Solicitar una demo</span><span class="rotulo-corto">Demo</span></a>
+      <a class="boton boton-primario boton-compacto" href="#contacto" data-trial-open><span class="rotulo-largo">Solicitar una demo</span><span class="rotulo-corto">Demo</span></a>
       <button class="interruptor" id="cambiarModo">Modo noche</button>
     </div>
   </div>
@@ -312,7 +314,7 @@
         pas&oacute; esa noche.
       </p>
       <div class="acciones">
-        <a class="boton boton-primario" href="#contacto">Solicitar una demo</a>
+        <a class="boton boton-primario" href="#contacto" data-trial-open>Solicitar una demo</a>
         <a class="boton boton-claro" href="#capturas">Ver el producto</a>
       </div>
       <div class="descarga">
@@ -372,7 +374,7 @@
         <label for="cantidad-recintos">Recintos</label>
         <div class="tarifa-contador">
           <button type="button" data-paso="-1" aria-label="Restar un recinto" aria-controls="cantidad-recintos">−</button>
-          <input id="cantidad-recintos" type="number" inputmode="numeric" min="1" step="1" required value="1">
+          <input id="cantidad-recintos" type="number" inputmode="numeric" min="1" max="1000" step="1" required value="1">
           <button type="button" data-paso="1" aria-label="Sumar un recinto" aria-controls="cantidad-recintos">+</button>
         </div>
       </div>
@@ -380,7 +382,7 @@
         <label for="cantidad-supervisores">Supervisores adicionales</label>
         <div class="tarifa-contador">
           <button type="button" data-paso="-1" aria-label="Restar un supervisor adicional" aria-controls="cantidad-supervisores">−</button>
-          <input id="cantidad-supervisores" type="number" inputmode="numeric" min="0" step="1" required value="0">
+          <input id="cantidad-supervisores" type="number" inputmode="numeric" min="0" max="1000" step="1" required value="0">
           <button type="button" data-paso="1" aria-label="Sumar un supervisor adicional" aria-controls="cantidad-supervisores">+</button>
         </div>
       </div>
@@ -390,7 +392,7 @@
         <output id="tarifa-total" for="cantidad-recintos cantidad-supervisores marca-blanca">$15.000</output>
         <small id="tarifa-detalle">1 recinto · 1 supervisor incluido</small>
       </div>
-      <a href="#contacto" class="boton boton-primario">Contactar a ventas</a>
+      <a href="#contacto" class="boton boton-primario" data-trial-open="quote">Cotizar y probar gratis</a>
     </div>
   </div>
 </section>
@@ -734,7 +736,7 @@
       </details>
       <details class="pregunta">
         <summary><h3>¿Cómo se contrata SentryCore?</h3></summary>
-        <p>Desde los botones de contacto del sitio, por WhatsApp o por correo. La demostración se hace con un recinto tuyo cargado —tus puntos, tu recorrido— para que veas el informe con datos reales y no con un ejemplo.</p>
+        <p>Desde el formulario de prueba gratuita del sitio. Recibirás por correo un enlace para crear tu acceso de administrador por cinco días y configurar tus recintos para que veas el informe con datos reales y no con un ejemplo.</p>
       </details>
       <details class="pregunta">
         <summary><h3>¿SentryCore se puede usar con la marca de mi empresa?</h3></summary>
@@ -754,10 +756,11 @@
 
 <div class="envoltorio">
   <div class="cierre" id="contacto">
-    <h2>¿Lo vemos con tu operación?</h2>
-    <p>Te mostramos el sistema con un recinto tuyo cargado, para que veas el informe con tus puntos y tu recorrido, no con datos de ejemplo.</p>
+    <h2>Prueba SentryCore con tu operación</h2>
+    <p>Recibe por correo el acceso de administrador por cinco días y configura tus recintos, guardias y rondas.</p>
       <div class="acciones">
-        <a class="boton boton-primario" data-wa href="#contacto" rel="nofollow noopener">Escribir por WhatsApp</a>
+        <a class="boton boton-primario" href="#contacto" data-trial-open>Solicitar prueba gratuita</a>
+        <a class="boton boton-secundario" data-wa href="#contacto" rel="nofollow noopener">Escribir por WhatsApp</a>
         <a class="boton boton-secundario" data-mail href="#contacto" rel="nofollow noopener">Escribir un correo</a>
       </div>
       <p class="contacto-nota">
@@ -769,6 +772,31 @@
 </div>
 
 </main>
+
+<dialog id="prueba-dialogo" aria-labelledby="prueba-titulo" class="prueba-dialogo">
+  <header class="prueba-cabecera">
+    <h2 id="prueba-titulo">Prueba SentryCore por 5 días</h2>
+    <button class="prueba-cerrar" type="button" aria-label="Cerrar formulario">×</button>
+  </header>
+  <p>Te enviamos por correo un enlace para crear tu contraseña de administrador.</p>
+  <form id="prueba-formulario" method="post">
+    <div class="prueba-nombre">
+      <label>Nombre <input name="givenName" autocomplete="given-name" maxlength="80" required></label>
+      <label>Apellido <input name="familyName" autocomplete="family-name" maxlength="80" required></label>
+    </div>
+    <label>Empresa <input name="company" autocomplete="organization" maxlength="100" required></label>
+    <label>Correo de trabajo <input name="email" type="email" autocomplete="email" maxlength="254" required></label>
+    <div hidden><label>Sitio web <input name="website" tabindex="-1" autocomplete="off"></label></div>
+    <p id="prueba-cotizacion"></p>
+    <div id="prueba-turnstile"></div>
+    <p class="prueba-privacidad">Usaremos estos datos para gestionar tu solicitud y enviarte el acceso. Cloudflare verifica que el envío sea humano. <a href="privacidad/">Política de privacidad</a></p>
+    <button class="boton boton-primario" type="submit" disabled>Solicitar acceso</button>
+  </form>
+  <p id="prueba-estado" class="prueba-estado" role="status" aria-live="polite"></p>
+  <a class="prueba-alternativa" href="#contacto" hidden>Ver las opciones de contacto</a>
+</dialog>
+
+
 
 <p class="dato" style="text-align:center; font-size:12px; color:var(--text-muted); margin:48px 0 0">
   Actualizado el 30 de agosto de 2026

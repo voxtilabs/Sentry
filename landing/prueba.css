@@ -1,0 +1,58 @@
+.prueba-dialogo {
+  width: min(34rem, calc(100% - 2rem));
+  max-height: calc(100dvh - 2rem);
+  padding: clamp(1rem, 4vw, 2rem);
+  border: 1px solid var(--border-strong);
+  border-radius: 16px;
+  background: var(--bg);
+  color: var(--text);
+}
+.prueba-dialogo::backdrop { background: rgb(15 21 38 / 58%); }
+.prueba-cabecera { display: flex; align-items: flex-start; justify-content: space-between; gap: 1rem; }
+.prueba-cabecera h2 { font-size: clamp(1.6rem, 4vw, 2rem); }
+.prueba-cerrar {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 44px;
+  height: 44px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--bg-raised);
+  color: var(--text);
+  font: inherit;
+  font-size: 1.55rem;
+  cursor: pointer;
+}
+#prueba-formulario:not([hidden]), .prueba-nombre { display: grid; gap: .85rem; }
+.prueba-nombre { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+#prueba-formulario label { display: grid; gap: .3rem; font-size: .88rem; font-weight: 500; }
+#prueba-formulario :is(input, button) { min-width: 0; min-height: 44px; }
+#prueba-formulario input {
+  width: 100%;
+  padding: .55rem .7rem;
+  border: 1px solid var(--border-strong);
+  border-radius: 8px;
+  background: var(--field-bg);
+  color: var(--text);
+  font: inherit;
+  font-size: 1rem;
+}
+#prueba-formulario button { justify-self: start; cursor: pointer; }
+#prueba-formulario button:disabled { background: var(--bg-rest); color: var(--text-muted); border-color: var(--border); cursor: not-allowed; }
+#prueba-cotizacion:empty, .prueba-estado:empty { display: none; }
+#prueba-cotizacion { margin: .15rem 0; color: var(--text); font-weight: 500; }
+.prueba-estado { color: var(--text); margin-bottom: .5rem; }
+.prueba-estado[data-error='true'] { color: var(--bad-text); }
+.prueba-privacidad { font-size: .82rem; margin: 0; }
+.prueba-dialogo :is(input, button, a):focus-visible { outline: 2px solid var(--action-text); outline-offset: 3px; }
+#prueba-turnstile { max-width: 100%; }
+@media (prefers-reduced-motion: no-preference) {
+  .prueba-dialogo[open] { animation: trialEnter 220ms cubic-bezier(.23, 1, .32, 1); }
+  .prueba-dialogo[open]::backdrop { animation: trialBackdrop 200ms ease-out; }
+  .portada-rejilla > :first-child,
+  [data-revealed] { animation: landingReveal 380ms cubic-bezier(.23, 1, .32, 1) both; }
+  @keyframes trialEnter { from { opacity: .3; transform: translateY(10px) scale(.985); } }
+  @keyframes trialBackdrop { from { opacity: 0; } }
+  @keyframes landingReveal { from { opacity: .55; transform: translateY(9px); } }
+}

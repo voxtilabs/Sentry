@@ -3,6 +3,7 @@ import { Module } from '@nestjs/common';
 import { AuthModule } from '../auth/auth.module';
 import { DatabaseModule } from '../database/database.module';
 import { MailModule } from '../mail/mail.module';
+import { CommercialTrialController } from './commercial-trial.controller';
 import { PlatformMetricsService } from './platform-metrics.service';
 import { PlatformOpsController } from './platform-ops.controller';
 import { ProvisioningService } from './provisioning.service';
@@ -15,7 +16,7 @@ import { ProvisioningService } from './provisioning.service';
  */
 @Module({
   imports: [DatabaseModule, AuthModule, MailModule],
-  controllers: [PlatformOpsController],
+  controllers: [PlatformOpsController, CommercialTrialController],
   providers: [ProvisioningService, PlatformMetricsService],
 })
 export class PlatformOpsModule {}
