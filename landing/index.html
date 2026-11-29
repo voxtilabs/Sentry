@@ -39,10 +39,10 @@
 <link rel="preload" href="fuentes/outfit-800.woff2" as="font" type="font/woff2" crossorigin>
 <link rel="preload" href="fuentes/inter-400.woff2" as="font" type="font/woff2" crossorigin>
 <link rel="stylesheet" href="pulso.css?v=voxti-glass">
-<link rel="stylesheet" href="precios.css?v=trial">
-<script src="precios.js?v=trial" defer></script>
+<link rel="stylesheet" href="precios.css?v=iva">
+<script src="precios.js?v=iva" defer></script>
 <link rel="stylesheet" href="prueba.css">
-<script src="prueba.js" defer></script>
+<script src="prueba.js?v=iva" defer></script>
 <script type="application/ld+json">
 {
   "@context": "https://schema.org",
@@ -349,11 +349,11 @@
   <div class="envoltorio tarifa">
     <div class="tarifa-oferta">
       <h2 id="titulo-precios">Saca la UF de tus rondas.</h2>
-      <p class="tarifa-base"><strong>$15.000</strong> CLP al mes por recinto</p>
+      <p class="tarifa-base"><strong>$15.000</strong> CLP netos al mes por recinto</p>
       <p>Cada recinto incluye una cuenta de supervisor. Suma supervisores o presenta el servicio con la marca de tu empresa.</p>
       <dl class="tarifa-lista">
-        <div><dt>Supervisor adicional</dt><dd>$15.000 al mes</dd></div>
-        <div><dt>Marca blanca</dt><dd>$15.000 al mes por empresa</dd></div>
+        <div><dt>Supervisor adicional</dt><dd>$15.000 netos al mes</dd></div>
+        <div><dt>Marca blanca</dt><dd>$15.000 netos al mes por empresa</dd></div>
       </dl>
     </div>
     <div class="tarifa-calculo" id="calculadora" data-tarifa="15000" hidden>
@@ -376,8 +376,9 @@
       </div>
       <label class="tarifa-marca"><input id="marca-blanca" type="checkbox"> Agregar marca blanca</label>
       <div class="tarifa-resultado" aria-live="polite" aria-atomic="true">
-        <span>Total mensual en CLP</span>
-        <output id="tarifa-total" for="cantidad-recintos cantidad-supervisores marca-blanca">$15.000</output>
+        <span>Total mensual con IVA en CLP</span>
+        <output id="tarifa-total" for="cantidad-recintos cantidad-supervisores marca-blanca">$17.850</output>
+        <small id="tarifa-impuestos">Neto $15.000 · IVA $2.850</small>
         <small id="tarifa-detalle">1 recinto · 1 supervisor incluido</small>
       </div>
       <a href="#contacto" class="boton boton-primario" data-trial-open="quote">Cotizar y probar gratis</a>

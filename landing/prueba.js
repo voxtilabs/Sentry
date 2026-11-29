@@ -93,7 +93,7 @@
       if (fromCalculator && !document.getElementById('cantidad-supervisores').reportValidity()) return;
       choice = readQuote(fromCalculator);
       const amount = 15000 * (choice.sites + choice.extraSupervisors + Number(choice.whiteLabel));
-      quote.textContent = fromCalculator ? 'Cotización estimada: ' + currency.format(amount) + ' CLP al mes' : '';
+      quote.textContent = fromCalculator ? 'Cotización estimada: ' + currency.format(Math.round(amount * 1.19)) + ' CLP al mes con IVA' : '';
       form.hidden = false;
       alternate.hidden = true;
       status('');

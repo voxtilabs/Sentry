@@ -146,6 +146,7 @@ services:
       # CORS y proteccion CSRF validan contra este origen: debe ser el dominio
       # real del panel o el login desde el navegador se rechaza.
       WEB_PUBLIC_URL: ${WEB_PUBLIC_URL:-http://localhost:3000}
+      BILLING_ENCRYPTION_KEY: ${BILLING_ENCRYPTION_KEY:-}
       TRIAL_TURNSTILE_SITE_KEY: ${TRIAL_TURNSTILE_SITE_KEY:-}
       TRIAL_TURNSTILE_SECRET_KEY: ${TRIAL_TURNSTILE_SECRET_KEY:-}
       TRIAL_PROVISION_ACTOR_ID: ${TRIAL_PROVISION_ACTOR_ID:-}

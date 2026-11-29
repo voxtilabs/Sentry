@@ -1,3 +1,4 @@
+import { BillingModule } from './billing/billing.module';
 import { OperationsModule } from './operations/operations.module';
 import { ReferenceModule } from './reference/reference.module';
 import { FeedbackModule } from './feedback/feedback.module';
@@ -53,6 +54,7 @@ import { SyncModule } from './sync/sync.module';
       validate: validateEnv,
     }),
     DatabaseModule,
+    BillingModule,
     OperationsModule,
     AdminModule,
     AuditModule,

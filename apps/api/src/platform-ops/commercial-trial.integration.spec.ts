@@ -93,7 +93,7 @@ withDatabase('Prueba comercial con PostgreSQL y los permisos reales de aplicaci√
     await expect(controller().requestTrial(form, request)).resolves.toEqual({ accepted: true });
     const [recipient, token, tenant, , quote] = sendMail.mock.calls[0]!;
     expect(recipient).toBe(form.email);
-    expect(quote).toContain('$60.000 CLP');
+    expect(quote).toContain('$71.400 CLP');
     const activated = await db.query('SELECT consume_auth_action_token($1,$2,$3) AS id', [
       hashAuthActionToken(token), 'invitation', 'test-hash-password',
     ]);

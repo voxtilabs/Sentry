@@ -32,9 +32,9 @@
   maxima de ronda, foto obligatoria en accesos criticos, orden fijo o aleatorio, QR
   como respaldo del NFC, destinatarios del informe automatico (hasta 10) y contenido
   del informe. La geolocalizacion se puede apagar por completo para un recinto.
-- **Precio**: 15.000 CLP mensuales por recinto, con un supervisor incluido por recinto. Cada
-  supervisor adicional cuesta 15.000 CLP al mes. Marca blanca opcional por 15.000 CLP mensuales
-  por empresa. [Calculadora de precios](https://sentry.voxtilabs.cl/#precios).
+- **Precio**: 15.000 CLP netos mensuales por recinto, con un supervisor incluido por recinto. Cada
+  supervisor adicional cuesta 15.000 CLP netos al mes. Marca blanca opcional por 15.000 CLP netos mensuales
+  por empresa. A estos montos se agrega IVA (19%). [Calculadora de precios](https://sentry.voxtilabs.cl/#precios).
 
 ## Paginas
 

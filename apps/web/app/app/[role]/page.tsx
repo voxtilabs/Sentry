@@ -1,3 +1,4 @@
+import { BillingPanel, BillingPlatformPanel } from '../../_components/billing-panel';
 import { StaffSites } from '../../_components/staff-companies';
 import { SupervisionAccess } from '../../_components/supervision-access';
 import { PanelAutoRefresh } from '../../_components/panel-auto-refresh';
@@ -184,7 +185,7 @@ export default async function RoleDashboard({
         marca={marca}
         activeView={view}
       >
-        {view === 'grupos' ? <CompanyGroups apiUrl={publicApiUrl()} /> : view === 'supervision' ? <SupervisionAccess apiUrl={publicApiUrl()}/> : view === 'sesiones' ? (
+        {view === 'facturacion' ? <BillingPlatformPanel apiUrl={publicApiUrl()} /> : view === 'grupos' ? <CompanyGroups apiUrl={publicApiUrl()} /> : view === 'supervision' ? <SupervisionAccess apiUrl={publicApiUrl()}/> : view === 'sesiones' ? (
           <SessionManagement sessions={sessions} apiUrl={publicApiUrl()} />
         ) : (
           <PlatformManagement tenants={tenants} billing={billing} apiUrl={publicApiUrl()} />
@@ -379,6 +380,8 @@ export default async function RoleDashboard({
         />
       </div>
     );
+  } else if (!isSupervisor && view === 'facturacion') {
+    panel = <BillingPanel apiUrl={publicApiUrl()} />;
   } else if (!isSupervisor && view === 'cumplimiento') {
     panel = <div className="panel-view" data-view="cumplimiento"><ConsentimientoAdmin apiUrl={publicApiUrl()} /></div>;
   } else if (!isSupervisor && view === 'diagnostico') {

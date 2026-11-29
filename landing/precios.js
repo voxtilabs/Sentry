@@ -5,6 +5,7 @@
   const branding = document.getElementById('marca-blanca');
   const total = document.getElementById('tarifa-total');
   const detail = document.getElementById('tarifa-detalle');
+  const taxes = document.getElementById('tarifa-impuestos');
   const buttons = calculator.querySelectorAll('[data-paso]');
   const unitPrice = Number(calculator.dataset.tarifa);
   const currency = new Intl.NumberFormat('es-CL', { style: 'currency', currency: 'CLP' });
@@ -23,11 +24,14 @@
     const amount = (count + supervisors.valueAsNumber + Number(branding.checked)) * unitPrice;
     if (!sites.validity.valid || !supervisors.validity.valid || !Number.isSafeInteger(amount)) {
       total.value = '—';
+      taxes.textContent = '';
       detail.textContent = 'Ingresa cantidades enteras válidas, con al menos un recinto.';
       return;
     }
     const previous = total.value;
-    total.value = currency.format(amount);
+    const vat = Math.round(amount * .19);
+    total.value = currency.format(amount + vat);
+    taxes.textContent = 'Neto ' + currency.format(amount) + ' · IVA ' + currency.format(vat);
     if (animate && previous !== total.value && !reduceMotion.matches && total.animate) {
       totalAnimation?.cancel();
       totalAnimation = total.animate(

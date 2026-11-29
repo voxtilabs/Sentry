@@ -1,3 +1,4 @@
+import { AllowBillingOnly } from './decorators/billing-only.decorator';
 import {
   Body,
   Controller,
@@ -313,6 +314,7 @@ export class AuthController {
   }
 
   @Get('session')
+  @AllowBillingOnly()
   @Permissions('account:sessions:manage')
   session(@Req() request: Request & { user?: AuthenticatedUser }) {
     return {
@@ -321,6 +323,7 @@ export class AuthController {
             id: request.user.sub,
             tenantId: request.user.tenant_id,
             role: request.user.role,
+            ...(request.user.billingOnly ? { billingOnly: true } : {}),
           }
         : null,
     };
