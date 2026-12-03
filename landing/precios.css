@@ -1,5 +1,5 @@
 /* Hallmark · shape: component · theme: Pulso de SentryCore · signature: total mensual en CLP */
-.enlace-precios { display: inline-flex; align-items: center; min-height: 44px; color: var(--text); font-weight: 500; }
+.enlace-precios, .enlace-acceso { display: inline-flex; align-items: center; min-height: 44px; color: var(--text); font-weight: 500; }
 #precios { scroll-margin-top: 5rem; }
 .tarifa { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, .9fr); gap: clamp(2rem, 7vw, 7rem); align-items: start; }
 .tarifa-oferta h2 { max-width: 13ch; font-size: clamp(2.6rem, 4.7vw, 4.6rem); line-height: 1.02; text-wrap: balance; }
@@ -22,15 +22,18 @@
 .tarifa-resultado { display: grid; gap: .3rem; padding: 1.25rem 0; border-top: 1px solid var(--border-strong); }
 .tarifa-resultado output { font: 700 clamp(2rem, 3vw, 3.25rem)/1.15 Outfit, sans-serif; font-variant-numeric: tabular-nums; letter-spacing: -.04em; overflow-wrap: anywhere; color: var(--text); }
 .tarifa-resultado small { color: var(--text-body); }
-.tarifa :is(button,input,a):focus-visible, .enlace-precios:focus-visible { outline: 3px solid var(--action-text); outline-offset: 2px; }
+.tarifa :is(button,input,a):focus-visible, .enlace-precios:focus-visible, .enlace-acceso:focus-visible { outline: 3px solid var(--action-text); outline-offset: 2px; }
 @media (prefers-reduced-motion: no-preference) {
   .tarifa-contador button { transition: transform 120ms ease-out; }
   .tarifa-contador button:active:not(:disabled) { transform: scale(.94); }
 }
 @media (max-width: 720px) { .tarifa { grid-template-columns: minmax(0, 1fr); } }
+.enlace-acceso { white-space: nowrap; }
 @media (max-width: 440px) {
   .barra .envoltorio, .barra-acciones { gap: .55rem; }
   .barra .marca-producto { min-width: 0; }
   .barra .marca-producto svg { max-width: 100%; }
+  .barra-acciones { flex-shrink: 0; }
+  .barra-acciones .enlace-acceso { font-size: .83rem; }
   .tarifa-fila { display: grid; grid-template-columns: minmax(0, 1fr) auto; }
 }
