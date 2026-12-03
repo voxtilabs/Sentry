@@ -2,6 +2,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { crearClientePuente, type ClientePuente } from '../_lib/bridge/web-client';
 import type { ReferenceState } from '../_lib/bridge/protocol';
+import { TareasTurnoEditor } from './tareas-turno-editor';
 import { ReferenceSetup } from './reference-setup';
 import { pedirApi } from './guard-outbox';
 interface Walk { site_id: string; checkpoints?:Array<{id:string;name:string;uids:string[]}>; id:string; deadline:string; target_accuracy_m:number; status:string }
@@ -11,8 +12,9 @@ interface Scan {clientScanId:string;uid:string;scannedAt:string}
 const scanKey=(id:string)=>`sentrycore.reference.scans:${id}`;
 const readScans=(id:string):Scan[]=>JSON.parse(localStorage.getItem(scanKey(id))??'[]') as Scan[];
 
-export function ReferencePatrol({apiUrl,inApp}:{apiUrl:string;inApp:boolean}) {
+export function ReferencePatrol({apiUrl,inApp,canSetTasks}:{apiUrl:string;inApp:boolean;canSetTasks:boolean}) {
   const bridge=useRef<ClientePuente|null>(null),signatureReady=useRef(false),busySync=useRef(false),walkRef=useRef<Walk|null>(null);
+  const [showTasks,setShowTasks]=useState(false);
   const [setup,setSetup]=useState(false),[consent,setConsent]=useState(false);
   const [supported,setSupported]=useState(false),[walk,setWalk]=useState<Walk|null>(null);
   const [routes,setRoutes]=useState<Array<{id:string;name:string;site_name:string;site_id:string}>>([]),[route,setRoute]=useState('');
@@ -131,6 +133,10 @@ export function ReferencePatrol({apiUrl,inApp}:{apiUrl:string;inApp:boolean}) {
       {!setup && routes.length>0 && <label>Usar una ruta existente<select value={route} onChange={event=>setRoute(event.target.value)}>
         <option value="">Seleccionar ruta</option>{routes.map(item=><option key={item.id} value={item.id}>{item.site_name} · {item.name}</option>)}
       </select></label>}
+      {!setup && canSetTasks && route && <details onToggle={event=>setShowTasks(event.currentTarget.open)}>
+        <summary>Configurar tareas de la ruta</summary>
+        {showTasks && <TareasTurnoEditor apiUrl={apiUrl} selectedSiteId={routes.find(item=>item.id===route)?.site_id} />}
+      </details>}
       {!setup && inApp && !!route && <>
         <label><input type="checkbox" checked={consent} onChange={event=>setConsent(event.target.checked)} />
           Acepto registrar la ubicación y los datos del acelerómetro y giroscopio durante esta captura.

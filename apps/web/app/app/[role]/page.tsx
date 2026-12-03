@@ -403,7 +403,7 @@ export default async function RoleDashboard({
       </div>
     );
   } else if (view === 'ronda-patron') {
-    panel = <div className="panel-view" data-view="ronda-patron"><ReferencePatrol apiUrl={publicApiUrl()} inApp={!isWeb} /></div>;
+    panel = <div className="panel-view" data-view="ronda-patron"><ReferencePatrol apiUrl={publicApiUrl()} inApp={!isWeb} canSetTasks={isSupervisor} /></div>;
   } else if (isSupervisor && view === 'consentimiento') {
     panel=<div className="panel-view" data-view="consentimiento"><ConsentimientoTrabajador apiUrl={publicApiUrl()} /></div>;
   } else {

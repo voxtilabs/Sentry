@@ -42,7 +42,7 @@ export class ReferenceService {
     const checkpoints = [];
     for (const [index, point] of input.points.entries()) {
       const created = await this.admin.createCheckpoint(site.id,
-        { name: point.name.trim(), suggestedOrder: index+1 }, context);
+        { name: point.name.trim(), suggestedOrder: index+1, ...(point.requiresPhoto ? { requiresPhoto:true } : {}) }, context);
       await this.admin.registerTag(created.id, { uid: point.uid, tech: 'nfc' }, context);
       checkpoints.push({ checkpointId: created.id });
     }

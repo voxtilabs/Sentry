@@ -8,6 +8,7 @@ export class StartReferenceDto {
 class ReferenceCheckpointSetup {
   @IsString() @Length(2,120) name!: string;
   @Matches(/^(?:[A-F0-9]{8}|[A-F0-9]{14}|[A-F0-9]{20})$/) uid!: string;
+  @IsOptional() @IsBoolean() requiresPhoto?: boolean;
 }
 export class ReferenceSetupDto extends CreateSiteDto {
   @IsUUID() setupId!: string;

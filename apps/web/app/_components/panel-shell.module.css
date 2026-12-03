@@ -396,12 +396,14 @@
   transition: transform 240ms var(--ease-out);
 }
 
-.workspace[data-web-panel] :global(.primary-button) {
+.workspace[data-web-panel] :global(.primary-button),
+.workspace[data-web-panel] :global(.schedule-forms button[type='submit']) {
   border-color: #147447;
   color: #fff;
   background: #147447;
 }
-.workspace[data-web-panel] :global(.primary-button:hover:not(:disabled)) {
+.workspace[data-web-panel] :global(.primary-button:hover:not(:disabled)),
+.workspace[data-web-panel] :global(.schedule-forms button[type='submit']:hover:not(:disabled)) {
   border-color: #0d5c37;
   background: #0d5c37;
 }

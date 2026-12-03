@@ -2,7 +2,7 @@
 
 import { useRef, useState, type FormEvent } from 'react';
 
-interface Point { name: string; uid: string }
+interface Point { name: string; uid: string; requiresPhoto?: boolean }
 interface SetupInput {
   setupId: string; name: string; branchName: string; address: string;
   routeName: string; estimatedDurationMin: number; points: Point[];
@@ -16,7 +16,7 @@ export function ReferenceSetup({ readTag, create }: {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const setupId = useRef<string | undefined>(undefined);
-  const set = (index: number, field: keyof Point, value: string) =>
+  const set = <K extends keyof Point>(index: number, field: K, value: Point[K]) =>
     setPoints(previous => previous.map((point,i) => i===index ? { ...point, [field]: value } : point));
 
   async function scan(index: number) {
@@ -43,7 +43,7 @@ export function ReferenceSetup({ readTag, create }: {
     try {
       await create({ setupId: setupId.current, name: name('siteName'), branchName: name('branchName'),
         address: name('address'), routeName: name('routeName'), estimatedDurationMin: Number(form.get('duration')),
-        points: points.map(point => ({ name: point.name.trim(), uid: point.uid.toUpperCase() })) });
+        points: points.map(point => ({ name: point.name.trim(), uid: point.uid.toUpperCase(), requiresPhoto: point.requiresPhoto ?? false })) });
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : 'No pudimos guardar la ruta.');
     } finally { setBusy(false); }
@@ -69,6 +69,7 @@ export function ReferenceSetup({ readTag, create }: {
         <label>Etiqueta NFC del punto {index+1}<input value={point.uid} onChange={event =>
           set(index,'uid',event.target.value.replace(/[^a-fA-F0-9]/g,'').toUpperCase())}
           required maxLength={20} pattern="([A-F0-9]{8}|[A-F0-9]{14}|[A-F0-9]{20})" /></label>
+        <label><input type="checkbox" checked={point.requiresPhoto ?? false} onChange={event=>set(index,'requiresPhoto',event.target.checked)} /> Requerir foto durante la ronda</label>
         <div className="row-actions">
           {readTag && <button type="button" className="secondary-button" disabled={busy}
             onClick={() => void scan(index)}>{point.uid ? 'Volver a leer NFC' : 'Leer NFC'}</button>}
