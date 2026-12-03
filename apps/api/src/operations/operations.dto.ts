@@ -1,5 +1,5 @@
 import { Transform, Type } from 'class-transformer';
-import { ArrayMaxSize, IsArray, IsBoolean, IsEmail, IsIn, IsInt, IsISO8601, IsOptional, IsString, IsUUID, Max, MaxLength, Min } from 'class-validator';
+import { ArrayMaxSize, IsArray, IsBoolean, IsEmail, IsIn, IsInt, IsISO8601, IsOptional, IsString, IsUUID, Matches, Max, MaxLength, Min } from 'class-validator';
 export class SiteFilter {
   @IsOptional() @IsUUID() siteId?:string;
 }
@@ -31,8 +31,15 @@ export class MailSettingsDto extends RecipientsDto {
   @IsOptional() @IsArray() @ArrayMaxSize(10) @IsEmail({}, {each:true}) weeklyRecipients?: string[];
   @IsOptional() @IsArray() @ArrayMaxSize(10) @IsEmail({}, {each:true}) monthlyRecipients?: string[];
 }
-export class RutDto {
-  @IsString() @MaxLength(16) rut!:string;
+export const GUARD_SHIFT_CATEGORIES = ['dia', 'tarde', 'noche'] as const;
+export type GuardShiftCategory = typeof GUARD_SHIFT_CATEGORIES[number];
+
+export class GuardContactDto {
+  @IsOptional() @IsString() @MaxLength(16) rut?: string;
+  @IsOptional() @IsString() @MaxLength(25) @Matches(/^(?:[+0-9() -]*[0-9][+0-9() -]*|)$/) phone?: string;
+  @IsOptional() @IsString() @MaxLength(100) emergencyName?: string;
+  @IsOptional() @IsString() @MaxLength(25) @Matches(/^(?:[+0-9() -]*[0-9][+0-9() -]*|)$/) emergencyPhone?: string;
+  @IsOptional() @IsIn([...GUARD_SHIFT_CATEGORIES, '']) shiftCategory?: GuardShiftCategory | '';
 }
 export class PatrolPdfQuery {
   @IsOptional() @IsIn(['true','false']) photos?:'true'|'false';

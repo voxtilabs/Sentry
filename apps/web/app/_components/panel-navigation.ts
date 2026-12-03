@@ -108,8 +108,16 @@ export const PANEL_NAVIGATION: Record<PanelRole, PanelNavigationGroup[]> = {
   ],
 };
 
-export function resolvePanelView(role: PanelRole, requested: string | undefined): string {
-  const views = PANEL_NAVIGATION[role].flatMap((group) => group.items.map((item) => item.view));
+export function panelNavigation(role: PanelRole, web = false): PanelNavigationGroup[] {
+  return web && role === 'SUPERVISOR'
+    ? PANEL_NAVIGATION[role].map(group => ({
+        ...group, items: group.items.filter(item => item.view !== 'consentimiento'),
+      }))
+    : PANEL_NAVIGATION[role];
+}
+
+export function resolvePanelView(role: PanelRole, requested: string | undefined, web = false): string {
+  const views = panelNavigation(role, web).flatMap(group => group.items.map(item => item.view));
   return requested && views.includes(requested) ? requested : 'resumen';
 }
 

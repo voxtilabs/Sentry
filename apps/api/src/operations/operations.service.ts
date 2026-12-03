@@ -80,7 +80,7 @@ export class OperationsService {
     }
     async guards(actor: Actor, siteId?: string) {
         if (siteId) await this.site(siteId, actor);
-        return this.ctx.manager.query(`SELECT u.id,u.given_name AS "givenName",u.family_name AS "familyName",u.is_active AS "isActive",(g.user_id IS NOT NULL) AS "hasRut"
+        return this.ctx.manager.query(`SELECT u.id,u.given_name AS "givenName",u.family_name AS "familyName",u.is_active AS "isActive",(g.encrypted_rut IS NOT NULL) AS "hasRut",g.shift_category AS "shiftCategory"
   FROM memberships m JOIN users u ON u.id=m.user_id LEFT JOIN guard_personal_data g ON g.user_id=u.id
   WHERE m.role_key='GUARDIA' AND ($1::boolean OR EXISTS(SELECT 1 FROM guard_sites gs JOIN supervisor_sites ss ON ss.site_id=gs.site_id WHERE gs.guard_id=u.id AND ss.supervisor_id=$2))
     AND ($3::uuid IS NULL OR EXISTS(SELECT 1 FROM guard_sites gs WHERE gs.guard_id=u.id AND gs.site_id=$3))

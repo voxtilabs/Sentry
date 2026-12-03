@@ -1,3 +1,4 @@
+import { rememberCompanyCode } from '../auth/company-code-display';
 import {
   BadRequestException,
   ConflictException,
@@ -12,7 +13,7 @@ import { QueryFailedError } from 'typeorm';
 import { generarCodigo, lookupDeCodigo, pepperDeCodigo } from '../auth/login-code';
 import { normalizarUidNfc } from '../admin/uid-nfc';
 import { readCompanyCard, writeCompanyCard } from '../auth/company-card-management';
-import { companyCodeStatus, renewCompanyCode } from '../auth/company-code';
+import { companyCodeLookup, companyCodeStatus, renewCompanyCode } from '../auth/company-code';
 import { TenantContextService } from '../database/tenant-context/tenant-context.service';
 import { AuditService } from '../audit/audit.service';
 import { RulesService } from '../rules/rules.service';
@@ -90,6 +91,10 @@ export class SupervisorService {
   async companyCode(supervisorId: string) {
     await this.assertCompanyCardSupervisor(supervisorId);
     return companyCodeStatus(this.tenantContext.manager);
+  }
+  async rememberCode(supervisorId: string, code: string) {
+    await this.assertCompanyCardSupervisor(supervisorId);
+    return rememberCompanyCode(this.tenantContext.manager, code, companyCodeLookup(code));
   }
   async renewCompanyCode(supervisorId: string) {
     await this.assertCompanyCardSupervisor(supervisorId);
@@ -197,9 +202,19 @@ export class SupervisorService {
       rulesBySite.set(siteId, await this.rules.effective({ siteId }));
     }
 
+    const guardArrivals = await this.tenantContext.manager.query<Array<{guardId: string; guardName: string; enteredAt: Date}>>(
+      `SELECT l.guard_id AS "guardId",trim(u.given_name||' '||u.family_name) AS "guardName",l.entered_at AS "enteredAt"
+       FROM guard_login_presence l JOIN users u ON u.id=l.guard_id
+       WHERE l.entered_at>=now()-interval '24 hours' AND u.is_active AND EXISTS (
+         SELECT 1 FROM guard_sites gs JOIN supervisor_sites ss ON ss.tenant_id=gs.tenant_id AND ss.site_id=gs.site_id
+         WHERE gs.tenant_id=l.tenant_id AND gs.guard_id=l.guard_id AND ss.supervisor_id=$1
+           AND ($2::uuid IS NULL OR gs.site_id=$2)
+       )
+       ORDER BY l.entered_at DESC LIMIT 30`, [supervisorId, siteId ?? null]);
     return {
       refreshedAt: new Date().toISOString(),
       pollAfterMs: 5_000,
+      guardArrivals,
       patrols: rows.map((row) => {
         // gpsTrackingEnabled y NO gpsSharingMandatory: el segundo decide
         // obligatorio vs OPCIONAL, no encendido vs apagado. Leerlo mal
@@ -622,21 +637,25 @@ export class SupervisorService {
       family_name: string;
       nfc_card_uid: string | null;
       tiene_pin: boolean;
+      shift_category?: 'dia' | 'tarde' | 'noche' | null;
     }>>(
       // Se devuelve SI tiene PIN, nunca el hash: el supervisor necesita saber
       // a quien le falta configurarlo, no leer el secreto de nadie.
-      `SELECT u.id, u.given_name, u.family_name, u.nfc_card_uid,
+      `SELECT u.id, u.given_name, u.family_name, u.nfc_card_uid, g.shift_category,
               (u.nfc_pin_hash IS NOT NULL) AS tiene_pin
        FROM memberships m
        JOIN users u ON u.id = m.user_id
+       LEFT JOIN guard_personal_data g ON g.tenant_id=m.tenant_id AND g.user_id=u.id
        WHERE m.role_key = 'GUARDIA' AND u.is_active
-       ORDER BY u.given_name, u.family_name`,
+       AND EXISTS(SELECT 1 FROM guard_sites gs WHERE gs.tenant_id=m.tenant_id AND gs.guard_id=u.id AND gs.site_id=$1)
+       ORDER BY u.given_name, u.family_name`, [siteId],
     );
     return rows.map((guard) => ({
       id: guard.id,
       name: `${guard.given_name} ${guard.family_name}`.trim(),
       nfcCardUid: guard.nfc_card_uid ?? null,
       tienePin: guard.tiene_pin === true,
+      shiftCategory: guard.shift_category ?? null,
     }));
   }
 
@@ -784,14 +803,23 @@ export class SupervisorService {
       status: string;
       route_id: string | null;
       route_name: string | null;
+      patrol_times: string[];
     }>>(
       `SELECT a.id, s.id AS shift_id, s.name AS shift_name, s.starts_at, s.ends_at,
               a.service_date::text AS service_date, a.guard_id,
               trim(u.given_name || ' ' || u.family_name) AS guard_name, a.status,
-              p.route_id, r.name AS route_name
+              coalesce(list.route_id,p.route_id) AS route_id, coalesce(rr.name,r.name) AS route_name,
+              coalesce(list.times, ARRAY[]::text[]) AS patrol_times
        FROM shift_assignments a
        JOIN shifts s ON s.id = a.shift_id
        JOIN users u ON u.id = a.guard_id
+       JOIN sites si ON si.id=s.site_id
+       LEFT JOIN LATERAL (
+         SELECT (array_agg(p.route_id ORDER BY p.scheduled_start_at))[1] AS route_id,
+                array_agg(to_char(p.scheduled_start_at AT TIME ZONE si.timezone,'HH24:MI') ORDER BY p.scheduled_start_at) AS times
+         FROM patrols p WHERE p.shift_assignment_id=a.id
+       ) list ON true
+       LEFT JOIN routes rr ON rr.id=list.route_id
        LEFT JOIN LATERAL (
          SELECT sp.route_id FROM shift_patterns sp
          WHERE sp.shift_id = s.id AND sp.is_active
@@ -816,6 +844,7 @@ export class SupervisorService {
       status: row.status,
       routeId: row.route_id,
       routeName: row.route_name,
+      patrolTimes: row.patrol_times,
     }));
   }
 

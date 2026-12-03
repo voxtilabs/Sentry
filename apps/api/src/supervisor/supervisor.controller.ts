@@ -1,3 +1,4 @@
+import { CompanyCodeDto } from '../auth/dto/company-code.dto';
 import { Body, Controller, Delete, Get, Header, Param, Patch, Post, Put, Query, Req } from '@nestjs/common';
 import { IsUUID } from 'class-validator';
 import type { Request } from 'express';
@@ -59,6 +60,13 @@ export class SupervisorController {
   @Header('Cache-Control', 'no-store')
   @Permissions('shifts:manage')
   companyCode(@Req() request: Autenticado) { return this.supervisor.companyCode(request.user.sub); }
+
+  @Put('company-code')
+  @Header('Cache-Control', 'no-store')
+  @Permissions('shifts:manage')
+  rememberCode(@Body() input: CompanyCodeDto, @Req() req: Autenticado) {
+    return this.supervisor.rememberCode(req.user.sub, input.code);
+  }
 
   @Post('company-code')
   @Header('Cache-Control', 'no-store')

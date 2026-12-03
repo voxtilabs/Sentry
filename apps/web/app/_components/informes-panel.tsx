@@ -51,7 +51,8 @@ const ESTADO_TEXTO: Record<string, string> = {
 
 function fecha(iso: string,timezone?:string): string {
   return new Date(iso).toLocaleString('es-CL', {
-    timeZone:timezone,
+    timeZone: timezone ?? 'America/Santiago',
+    hourCycle: 'h23',
     day: '2-digit',
     month: '2-digit',
     year: 'numeric',

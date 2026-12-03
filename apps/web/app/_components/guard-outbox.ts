@@ -495,6 +495,7 @@ async function subirFoto(
   foto: File,
   takenAtDevice: string,
 ): Promise<SubidaDeFoto> {
+  if (sinRed()) return { ok: false };
   const cuerpo = new FormData();
   cuerpo.append('foto', foto);
   // La hora de CAPTURA, que llega desde quien llama. Poner `new Date()` aca
@@ -502,7 +503,7 @@ async function subirFoto(
   // las 07:00 quedaba con las 07:00, y eso invalida la evidencia.
   cuerpo.append('takenAtDevice', takenAtDevice);
   try {
-    const respuesta = await pedirApi(apiUrl, ruta, { method: 'POST', body: cuerpo });
+    const respuesta = await pedirApi(apiUrl, ruta, { method: 'POST', body: cuerpo, signal: AbortSignal.timeout(25_000) });
     if (!respuesta.ok) return { ok: false };
     // Un cuerpo ilegible no convierte una subida buena en mala: el servidor ya
     // tiene la foto. Lo que se pierde es el id, y quien lo necesita lo espera.

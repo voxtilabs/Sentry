@@ -12,6 +12,8 @@ import {
 import { PanicoPanel } from './panico-panel';
 import { prepareOfflineScreen, rememberOfflineRound } from './guard-offline-session';
 import { SyncEstado } from './sync-estado';
+import { GuardBookHistory } from './guard-book';
+import { GuardBottomNav } from './guard-bottom-nav';
 import { GuardEventForm } from './guard-event-form';
 import {
   enviarEscaneo,
@@ -141,7 +143,7 @@ export interface GuardShiftData {
 const hora = new Intl.DateTimeFormat('es-CL', {
   hour: '2-digit',
   minute: '2-digit',
-  hour12: false,
+  hourCycle: 'h23',
   timeZone: 'America/Santiago',
 });
 
@@ -154,7 +156,7 @@ const hora = new Intl.DateTimeFormat('es-CL', {
  * reabrir o al recuperar señal.
  */
 
-export function GuardShift({ data, apiUrl, offlineSnapshot=false }: { data: GuardShiftData; apiUrl: string; offlineSnapshot?:boolean }) {
+export function GuardShift({ data, apiUrl, offlineSnapshot=false, initialBook=false }: { data: GuardShiftData; apiUrl: string; offlineSnapshot?:boolean; initialBook?: boolean }) {
   useEffect(() => {
     if (!offlineSnapshot) { rememberOfflineRound(data); prepareOfflineScreen(); }
   }, [data,offlineSnapshot]);
@@ -168,6 +170,7 @@ export function GuardShift({ data, apiUrl, offlineSnapshot=false }: { data: Guar
       patrol={data.patrol}
       shift={data.shift}
       offlineSnapshot={offlineSnapshot}
+      initialBook={initialBook}
       qrPermitido={data.qrFallbackEnabled !== false}
       {...(data.photoBudget ? { presupuestoFoto: data.photoBudget } : {})}
       {...(data.photoPolicy ? { politicaFoto: data.photoPolicy } : {})}
@@ -207,18 +210,21 @@ function Ronda({
   offlineSnapshot,
   presupuestoFoto,
   politicaFoto,
+  initialBook,
 }: {
   patrol: NonNullable<GuardShiftData['patrol']>;
   shift: NonNullable<GuardShiftData['shift']>;
   apiUrl: string;
   qrPermitido: boolean;
   offlineSnapshot: boolean;
+  initialBook: boolean;
   presupuestoFoto?: GuardShiftData['photoBudget'];
   politicaFoto?: PoliticaFoto;
 }) {
   const puente = useGuardBridge(apiUrl);
   const [estado, setEstado] = useState<EstadoRonda>(() => estadoInicial(patrol.id));
-  const [vista, setVista] = useState<Vista>('ronda');
+  const [vista, setVista] = useState<Vista>(initialBook ? 'novedad' : 'ronda');
+  const [bookRevision, setBookRevision] = useState(0);
   const [cerrandoLibre, setCerrandoLibre] = useState(false);
   const [confirmandoCierre, setConfirmandoCierre] = useState(false);
   const [pausando, setPausando] = useState(false);
@@ -378,7 +384,7 @@ function Ronda({
     // en el disco es dejarlo listo para reaparecer en la próxima recarga.
     guardarEstadoRonda(reconciliado);
     setEstado(reconciliado);
-    if (reconciliado.cierre) setVista('resumen');
+    if (reconciliado.cierre) setVista(current => current === 'novedad' ? current : 'resumen');
   }, [patrol.id, patrol.status, patrol.closedAt, patrol.compliancePct, puntos, offlineSnapshot]);
 
   useEffect(() => iniciarAutoSync(apiUrl), [apiUrl]);
@@ -1009,6 +1015,7 @@ function Ronda({
     }
 
     const idEvento = envio.respuesta.id;
+    setBookRevision(value => value + 1);
     setMensajeNovedad(
       envio.respuesta.notified
         ? esPanico
@@ -1099,13 +1106,20 @@ function Ronda({
 
       </section>
 
-      <nav className="guardia-vistas-ronda" aria-label="Acciones del turno">
-        <button aria-current={vistaVisible === 'ronda' ? 'page' : undefined} className={vistaVisible === 'ronda' ? 'activo' : ''} onClick={() => cambiarVista('ronda')} type="button">Ronda</button>
-        <button aria-current={vistaVisible === 'novedad' ? 'page' : undefined} className={vistaVisible === 'novedad' ? 'activo' : ''} onClick={() => cambiarVista('novedad')} type="button">Novedad</button>
-        <button aria-current={vistaVisible === 'resumen' ? 'page' : undefined} className={vistaVisible === 'resumen' ? 'activo' : ''} disabled={!estado.cierre || !plantillaLista || !!fotoDePunto || tareasEnPantalla} onClick={() => cambiarVista('resumen')} type="button">Resumen</button>
-      </nav>
+      <GuardBottomNav items={[
+        { id: 'turno', label: 'Ronda', icon: 'turno', active: vistaVisible === 'ronda',
+          onSelect: () => cambiarVista('ronda') },
+        { id: 'puntos', label: 'Puntos', icon: 'puntos', active: false, href: '/app/guardia?vista=puntos' },
+        { id: 'sesiones', label: 'Sesiones', icon: 'sesiones', active: false, href: '/app/guardia?vista=sesiones' },
+        { id: 'novedad', label: 'Novedades', icon: 'novedad', active: vistaVisible === 'novedad',
+          onSelect: () => cambiarVista('novedad') },
+      ]} />
 
-      {!plantillaLista ? <div className="guardia-aviso" role="status">
+
+      {estado.cierre && plantillaLista && !fotoDePunto && !tareasEnPantalla && vistaVisible === 'ronda' && (
+        <button type="button" className="guardia-boton-secundario" onClick={() => cambiarVista('resumen')}>Ver resumen</button>
+      )}
+      {!plantillaLista && vistaVisible === 'ronda' ? <div className="guardia-aviso" role="status">
         <p>{errorPlantilla ? 'Necesitamos conexión para descargar las tareas de esta ronda antes de escanear.' : 'Descargando las tareas de esta ronda…'}</p>
         {errorPlantilla ? <button className="guardia-boton-secundario ancho" type="button"
           onClick={() => { setErrorPlantilla(false); setReintentoPlantilla((n) => n + 1); }}>Reintentar descarga</button> : null}
@@ -1293,13 +1307,7 @@ function Ronda({
             onReportar={(entrada) => void reportar(entrada)}
             {...(mensajeNovedad ? { mensaje: mensajeNovedad } : {})}
           />
-          <button
-            className="guardia-boton-secundario ancho"
-            onClick={() => cambiarVista('ronda')}
-            type="button"
-          >
-            Volver a la ronda
-          </button>
+          <GuardBookHistory apiUrl={apiUrl} update={bookRevision} />
         </>
       ) : null}
 

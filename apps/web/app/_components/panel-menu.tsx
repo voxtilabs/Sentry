@@ -8,7 +8,7 @@ import {
   IconMail, IconMapPin, IconMenu2, IconPalette, IconRoute, IconScale, IconUsers, IconX,
 } from '@tabler/icons-react';
 
-import { PANEL_NAVIGATION, panelLink, type PanelRole } from './panel-navigation';
+import { panelNavigation, panelLink, type PanelRole } from './panel-navigation';
 import styles from './panel-shell.module.css';
 
 const icons = {
@@ -29,10 +29,11 @@ function NavigationFeedback() {
 export function PanelLinks({ role, activeView, siteId, centralSite, web, billingOnly, onNavigate }: {
   role: PanelRole; activeView: string; siteId?: string; centralSite?: boolean; web?: boolean; billingOnly?: boolean; onNavigate?: () => void;
 }) {
-  const groups = billingOnly ? PANEL_NAVIGATION[role].flatMap(group => {
+  const navigation = panelNavigation(role, web);
+  const groups = billingOnly ? navigation.flatMap(group => {
     const items = group.items.filter(item => item.view === 'facturacion');
     return items.length ? [{ ...group, items }] : [];
-  }) : PANEL_NAVIGATION[role];
+  }) : navigation;
   return <nav aria-label="Navegación principal" className={styles.navigation}>
     {groups.map(group => <div className={styles.navGroup} key={group.label}>
       <span className={styles.groupLabel}>{group.label}</span>

@@ -1,18 +1,146 @@
 'use client';
-import { FormEvent,useEffect,useState } from 'react';
-import { operationRequest,operationError,type OperationSite } from './operations-client';
-interface Person{id:string;givenName:string;familyName:string;isActive:boolean;hasRut:boolean;}
-export function GuardPersonnel({apiUrl,canCreate=false,centralSite=false,siteId}:{apiUrl:string;canCreate?:boolean;centralSite?:boolean;siteId?:string}){
- const guardsUrl=siteId ? `${apiUrl}/operations/guards?siteId=${encodeURIComponent(siteId)}` : `${apiUrl}/operations/guards`;
- const [sites,setSites]=useState<OperationSite[]>([]);
- const [guards,setGuards]=useState<Person[]>([]),[selected,setSelected]=useState(''),[rut,setRut]=useState(''),[query,setQuery]=useState(''),[message,setMessage]=useState(''),[loaded,setLoaded]=useState(false),[loading,setLoading]=useState(false),[saving,setSaving]=useState(false);
- useEffect(()=>{if(canCreate&&!centralSite)void operationRequest<OperationSite[]>(`${apiUrl}/operations/sites`).then(setSites).catch(e=>setMessage(operationError(e)));},[apiUrl,canCreate,centralSite]);
- useEffect(()=>{const c=new AbortController();void operationRequest<Person[]>(guardsUrl,'GET',undefined,c.signal).then(setGuards).catch(e=>{if(!c.signal.aborted)setMessage(operationError(e));});return()=>c.abort();},[guardsUrl]);
- useEffect(()=>{setRut('');setLoaded(false);setMessage('');if(!selected)return;const c=new AbortController();setLoading(true);void operationRequest<{rut:string|null}>(`${apiUrl}/operations/guards/${selected}`,'GET',undefined,c.signal).then(d=>{setRut(d.rut??'');setLoaded(true);}).catch(e=>{if(!c.signal.aborted)setMessage(operationError(e));}).finally(()=>{if(!c.signal.aborted)setLoading(false);});return()=>c.abort();},[selected,apiUrl]);
- async function save(e:FormEvent<HTMLFormElement>){e.preventDefault();setSaving(true);setMessage('');try{const saved=await operationRequest<{hasRut:boolean}>(`${apiUrl}/operations/guards/${selected}`,'PUT',{rut});setGuards(guards.map(g=>g.id===selected?{...g,hasRut:saved.hasRut}:g));setMessage(saved.hasRut?'RUT guardado.':'RUT eliminado.');}catch(error){setMessage(operationError(error));}finally{setSaving(false);}}
- async function create(e:FormEvent<HTMLFormElement>){e.preventDefault();const form=e.currentTarget,data=new FormData(form);setSaving(true);setMessage('');try{await operationRequest(`${apiUrl}/personnel/guards`,'POST',{givenName:data.get('givenName'),familyName:data.get('familyName'),rut:data.get('rut')||undefined,siteId:siteId ?? data.get('siteId')});setGuards(await operationRequest<Person[]>(guardsUrl));form.reset();setMessage('Guardia creado. Ya puede ingresar con el código de empresa y seleccionar su nombre.');}catch(error){setMessage(operationError(error));}finally{setSaving(false);}}
- return <section className="management-card management-wide"><div className="card-heading"><h2>{canCreate?'Guardias de mis recintos':'Identificación de guardias'}</h2></div><p className="section-explanation">RUT opcional para identificación laboral. Solo se consulta al abrir la ficha; no aparece en el selector de la app ni en los informes de ronda. Usa este dato únicamente para administrar al personal de tus recintos.</p>{canCreate&&centralSite&&!siteId&&<p>Selecciona un recinto en el encabezado para crear un guardia.</p>}{canCreate&&(!centralSite||siteId)&&<form className="management-form" onSubmit={create}><h3>Crear guardia</h3><label>Nombre<input name="givenName" required minLength={2} maxLength={80}/></label><label>Apellido<input name="familyName" required minLength={2} maxLength={80}/></label><label>RUT (opcional)<input name="rut" maxLength={16} autoComplete="off" placeholder="12.345.678-5"/></label>{!centralSite&&<label>Recinto<select aria-label="Recinto" name="siteId" required><option value="">Selecciona un recinto</option>{sites.map(s=><option key={s.id} value={s.id}>{s.name}</option>)}</select></label>}<p className="form-note">Los límites de guardias los configura el administrador de la empresa.</p><button className="primary-button" disabled={saving}>Crear guardia</button></form>}<label className="operations-personnel-search">Buscar guardia<input value={query} onChange={e=>setQuery(e.target.value)} placeholder="Nombre o apellido" /></label>
- <div className="operations-personnel"><ul>{guards.filter(g=>(g.givenName+' '+g.familyName).toLowerCase().includes(query.toLowerCase())).map(g=><li key={g.id}><button type="button" className={g.id===selected?'secondary-button active':'text-button'} disabled={saving} onClick={()=>setSelected(g.id)}>{g.givenName} {g.familyName}<small>{g.hasRut?'RUT registrado':'RUT pendiente'}{g.isActive?'':' · Inactivo'}</small></button></li>)}</ul>
- {selected&&<form className="management-form" onSubmit={save}><label>RUT (opcional)<input value={rut} onChange={e=>setRut(e.target.value)} maxLength={16} autoComplete="off" placeholder="12.345.678-5" disabled={!loaded||loading||saving}/></label><p className="form-note">Déjalo vacío para eliminar este dato. No es necesario para iniciar una ronda.</p><button className="primary-button" disabled={!loaded||loading||saving}>{saving?'Guardando…':'Guardar identificación'}</button><button type="button" className="text-button" disabled={saving} onClick={()=>setSelected('')}>Cerrar ficha</button></form>}</div>
- {!guards.length&&<p className="form-note">No hay guardias disponibles en tus recintos.</p>}{message&&<p className="management-message" role="status">{message}</p>}</section>;
+
+import { useEffect, useState, type FormEvent } from 'react';
+import { GuardContactFields, guardContactInput, shiftLabel, type GuardContact, type ShiftCategory } from './guard-contact-fields';
+import { operationRequest, operationError, type OperationSite } from './operations-client';
+
+interface Person {
+  id: string;
+  givenName: string;
+  familyName: string;
+  isActive: boolean;
+  shiftCategory: ShiftCategory | null;
+}
+
+export function GuardPersonnel({ apiUrl, canCreate = false, centralSite = false, siteId }: {
+  apiUrl: string; canCreate?: boolean; centralSite?: boolean; siteId?: string;
+}) {
+  const base = `${apiUrl}/operations/guards`;
+  const guardsUrl = siteId ? `${base}?siteId=${encodeURIComponent(siteId)}` : base;
+  const [sites, setSites] = useState<OperationSite[]>([]);
+  const [guards, setGuards] = useState<Person[]>([]);
+  const [selected, setSelected] = useState('');
+  const [profile, setProfile] = useState<GuardContact>();
+  const [query, setQuery] = useState('');
+  const [shiftFilter, setShiftFilter] = useState('');
+  const [message, setMessage] = useState('');
+  const [busy, setBusy] = useState(false);
+
+  useEffect(() => {
+    if (!canCreate || centralSite) return;
+    const controller = new AbortController();
+    void operationRequest<OperationSite[]>(`${apiUrl}/operations/sites`, 'GET', undefined, controller.signal)
+      .then(setSites).catch(error => { if (!controller.signal.aborted) setMessage(operationError(error)); });
+    return () => controller.abort();
+  }, [apiUrl, canCreate, centralSite]);
+
+  useEffect(() => {
+    const controller = new AbortController();
+    void operationRequest<Person[]>(guardsUrl, 'GET', undefined, controller.signal)
+      .then(setGuards).catch(error => { if (!controller.signal.aborted) setMessage(operationError(error)); });
+    return () => controller.abort();
+  }, [guardsUrl]);
+
+  useEffect(() => {
+    if (!selected) return;
+    const controller = new AbortController();
+    void operationRequest<GuardContact>(`${base}/${selected}`, 'GET', undefined, controller.signal)
+      .then(setProfile).catch(error => { if (!controller.signal.aborted) setMessage(operationError(error)); });
+    return () => controller.abort();
+  }, [base, selected]);
+
+  async function run(action: () => Promise<void>) {
+    setBusy(true);
+    setMessage('');
+    try { await action(); }
+    catch (error) { setMessage(operationError(error)); }
+    finally { setBusy(false); }
+  }
+
+  async function save(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    const input = guardContactInput(new FormData(event.currentTarget));
+    await run(async () => {
+      const next = await operationRequest<{ shiftCategory: ShiftCategory | null }>(`${base}/${selected}`, 'PUT', input);
+      setGuards(previous => previous.map(guard => guard.id === selected ? { ...guard, shiftCategory: next.shiftCategory } : guard));
+      setMessage('Ficha guardada.');
+    });
+  }
+
+  async function create(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    const form = event.currentTarget;
+    const input = new FormData(form);
+    await run(async () => {
+      await operationRequest(`${apiUrl}/personnel/guards`, 'POST', {
+        givenName: input.get('givenName'), familyName: input.get('familyName'),
+        siteId: siteId ?? input.get('siteId'), ...guardContactInput(input),
+      });
+      setGuards(await operationRequest<Person[]>(guardsUrl));
+      form.reset();
+      setMessage('Guardia creado. Puede ingresar con el código de empresa.');
+    });
+  }
+
+  function select(id: string) {
+    if (id === selected) return;
+    setMessage('');
+    setProfile(undefined);
+    setSelected(id);
+  }
+
+  async function archive(guard: Person) {
+    if (!window.confirm(`¿Dar de baja a ${guard.givenName} ${guard.familyName}? Se conservará su historial.`)) return;
+    await run(async () => {
+      await operationRequest(`${base}/${guard.id}`, 'DELETE');
+      setGuards(previous => previous.map(item => item.id === guard.id ? { ...item, isActive: false } : item));
+      setMessage('Guardia dado de baja.');
+    });
+  }
+
+  const current = guards.find(guard => guard.id === selected);
+  const visible = guards.filter(guard =>
+    (!shiftFilter || (guard.shiftCategory ?? 'none') === shiftFilter)
+    && `${guard.givenName} ${guard.familyName}`.toLocaleLowerCase('es-CL').includes(query.trim().toLocaleLowerCase('es-CL')));
+
+  return <section className="management-card management-wide">
+    <div className="card-heading"><h2>Guardias de mis recintos</h2></div>
+    {canCreate && centralSite && !siteId && <p>Selecciona un recinto en el encabezado para crear un guardia.</p>}
+    {canCreate && (!centralSite || siteId) && <details>
+      <summary>Crear guardia</summary>
+      <form className="management-form" onSubmit={create}>
+        <label>Nombre<input name="givenName" required minLength={2} maxLength={80} /></label>
+        <label>Apellido<input name="familyName" required minLength={2} maxLength={80} /></label>
+        {!centralSite && <label>Recinto<select name="siteId" required><option value="">Selecciona un recinto</option>
+          {sites.map(site => <option key={site.id} value={site.id}>{site.name}</option>)}</select></label>}
+        <GuardContactFields />
+        <button className="primary-button" disabled={busy}>Crear guardia</button>
+      </form>
+    </details>}
+    <div className="operations-filters">
+      <label>Buscar guardia<input value={query} onChange={event => setQuery(event.target.value)} placeholder="Nombre o apellido" /></label>
+      <label>Turno<select value={shiftFilter} onChange={event => setShiftFilter(event.target.value)}>
+        <option value="">Todos</option><option value="dia">Día</option><option value="tarde">Tarde</option>
+        <option value="noche">Noche</option><option value="none">Sin turno</option>
+      </select></label>
+    </div>
+    <div className="operations-personnel">
+      <ul>{visible.map(guard => <li key={guard.id}><button type="button"
+        className={guard.id === selected ? 'secondary-button active' : 'text-button'} disabled={busy}
+        onClick={() => select(guard.id)}>{guard.givenName} {guard.familyName}
+        <small>{shiftLabel(guard.shiftCategory)}{guard.isActive ? '' : ' · Inactivo'}</small>
+      </button></li>)}</ul>
+      {current && profile && <form key={current.id} className="management-form" onSubmit={save}>
+        <GuardContactFields initial={profile} />
+        <div className="row-actions">
+          <button className="primary-button" disabled={busy}>Guardar ficha</button>
+          <button type="button" className="text-button" disabled={busy} onClick={() => select('')}>Cerrar ficha</button>
+          {canCreate && current.isActive && <button type="button" className="danger-button" disabled={busy}
+            onClick={() => void archive(current)}>Dar de baja</button>}
+        </div>
+      </form>}
+    </div>
+    {!visible.length && <p className="form-note">No hay guardias que coincidan con la búsqueda.</p>}
+    {message && <p className="management-message" role="status">{message}</p>}
+  </section>;
 }

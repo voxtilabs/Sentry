@@ -171,6 +171,7 @@ export function escapeHtml(value: string): string {
 function formatearHoraLocal(recordedAt: string): string {
   try {
     return new Date(recordedAt).toLocaleTimeString('es-CL', {
+      hourCycle: 'h23', timeZone: 'America/Santiago',
       hour: '2-digit',
       minute: '2-digit',
       second: '2-digit',

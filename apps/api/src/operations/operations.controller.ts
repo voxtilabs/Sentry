@@ -1,10 +1,10 @@
-import { Body,Controller,Get,Header,Param,Put,Query,Req } from '@nestjs/common';
+import { Body,Controller,Delete,Get,Header,Param,Put,Query,Req } from '@nestjs/common';
 import { IsUUID } from 'class-validator';
 import type { Request } from 'express';
 import type { AuthenticatedUser } from '../auth/auth.guard';
 import { Permissions } from '../auth/decorators/permissions.decorator';
 import { TenantScope } from '../auth/decorators/tenant-scope.decorator';
-import { OperationsQuery,SiteFilter,MailSettingsDto,RutDto } from './operations.dto';
+import { OperationsQuery,SiteFilter,MailSettingsDto,GuardContactDto } from './operations.dto';
 import { OperationsService } from './operations.service';
 import { GuardPersonalService } from './guard-personal.service';
 class SiteParam{@IsUUID() siteId!:string;}
@@ -19,5 +19,6 @@ export class OperationsController {
  @Put('sites/:siteId/recipients') @Header('Cache-Control','no-store') @Permissions('reports:read') setRecipients(@Param() p:SiteParam,@Body() input:MailSettingsDto,@Req() req:Authed){return this.ops.setRecipients(p.siteId,input.recipients,req.user,input);}
  @Get('guards') @Header('Cache-Control','no-store') @Permissions('reports:read') guards(@Req() req:Authed,@Query() filter:SiteFilter){return this.ops.guards(req.user,filter.siteId);}
  @Get('guards/:userId') @Header('Cache-Control','no-store') @Permissions('reports:read') guard(@Param() p:UserParam,@Req() req:Authed){return this.personal.read(p.userId,req.user);}
- @Put('guards/:userId') @Header('Cache-Control','no-store') @Permissions('reports:read') setGuard(@Param() p:UserParam,@Body() input:RutDto,@Req() req:Authed){return this.personal.write(p.userId,input.rut,req.user);}
+ @Put('guards/:userId') @Header('Cache-Control','no-store') @Permissions('reports:read') setGuard(@Param() p:UserParam,@Body() input:GuardContactDto,@Req() req:Authed){return this.personal.write(p.userId,input,req.user);}
+ @Delete('guards/:userId') @Permissions('shifts:manage') archiveGuard(@Param() p:UserParam,@Req() req:Authed){return this.personal.archive(p.userId,req.user);}
 }

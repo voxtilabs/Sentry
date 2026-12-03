@@ -10,7 +10,7 @@ import { randomUUID } from 'node:crypto';
 import { DataSource, type EntityManager, QueryFailedError } from 'typeorm';
 
 import type { CreateTenantDto } from './dto/create-tenant.dto';
-import { companyCodeLookup, generateCompanyCode } from '../auth/company-code';
+import { companyCodeStatus, generateCompanyCode, setPlatformCompanyCode } from '../auth/company-code';
 
 interface TenantRow {
   id: string;
@@ -44,15 +44,16 @@ export class PlatformService {
   constructor(private readonly dataSource: DataSource) {}
 
   async companyCode(actorId: string, tenantId: string) {
-    const rows = await this.withPlatformActor(actorId, manager => manager.query(
-      'SELECT configured, updated_at AS "updatedAt" FROM platform_company_code_status($1,$2)', [actorId, tenantId]));
-    return rows[0];
+    return this.withPlatformActor(actorId, async manager => {
+      await manager.query('SELECT * FROM platform_company_code_status($1,$2)', [actorId, tenantId]);
+      await manager.query("SELECT set_config('app.tenant_id',$1,true)", [tenantId]);
+      return companyCodeStatus(manager);
+    });
   }
 
   async renewCompanyCode(actorId: string, tenantId: string) {
     const code = generateCompanyCode();
-    await this.withPlatformActor(actorId, manager => manager.query(
-      'SELECT platform_set_company_code($1,$2,$3)', [actorId, tenantId, companyCodeLookup(code)]));
+    await this.withPlatformActor(actorId, manager => setPlatformCompanyCode(manager, actorId, tenantId, code));
     return { code, configured: true };
   }
 
@@ -130,8 +131,7 @@ export class PlatformService {
         if (input.loginCardUid) {
           await manager.query('SELECT platform_set_company_card($1, $2, $3)', [actorId, tenantId, input.loginCardUid]);
         }
-        await manager.query('SELECT platform_set_company_code($1,$2,$3)',
-          [actorId, tenantId, companyCodeLookup(companyAccessCode)]);
+        await setPlatformCompanyCode(manager, actorId, tenantId, companyAccessCode);
       });
     } catch (error) {
       if (error instanceof QueryFailedError && error.driverError?.code === '23505') {

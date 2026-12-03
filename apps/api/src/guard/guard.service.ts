@@ -1648,6 +1648,13 @@ export class GuardService {
    * (#124): esta API ni siquiera tiene permiso de UPDATE o DELETE sobre
    * field_events, asi que no existe el camino para reescribir la historia.
    */
+  listOwnEvents(guardId: string) {
+    return this.tenantContext.manager.query(`SELECT e.id,e.criticality,e.text,s.name AS "siteName",
+        e.reported_at_server AS "receivedAt",e.reported_at_device AS "reportedAt",s.timezone
+      FROM field_events e JOIN sites s ON s.tenant_id=e.tenant_id AND s.id=e.site_id
+      WHERE e.guard_id=$1 ORDER BY e.reported_at_server DESC,e.id LIMIT 40`, [guardId]);
+  }
+
   async reportEvent(guardId: string, input: ReportEventDto) {
     // tenant_id/status solo existen cuando HAY una ronda de verdad: el
     // recinto-de-respaldo de abajo (jornada activa o guard_sites) construye un

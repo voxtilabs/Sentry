@@ -1,3 +1,4 @@
+import { TrialCompanyForm } from '../../_components/trial-company-form';
 import { BillingPanel, BillingPlatformPanel } from '../../_components/billing-panel';
 import { StaffSites } from '../../_components/staff-companies';
 import { SupervisionAccess } from '../../_components/supervision-access';
@@ -22,6 +23,7 @@ import { MarcaConfiguracion } from '../../_components/marca-configuracion';
 import { marcaDelTenant } from '../../_lib/marca-del-tenant';
 import { GuardHomeEntrance, VisitsManagement, type VisitsContext } from '../../_components/visits';
 import { GuardHome, type GuardHomeData } from '../../_components/guard-home';
+import { GuardBook } from '../../_components/guard-book';
 import { GuardBottomNav } from '../../_components/guard-bottom-nav';
 import { GuardPoints } from '../../_components/guard-points';
 import { GuardShift } from '../../_components/guard-shift';
@@ -127,10 +129,13 @@ export default async function RoleDashboard({
       : 'Aquí verás tu próxima tarea cuando sea asignada.';
     const copy = guardView === 'puntos'
       ? { title: 'Puntos de control', subtitle: 'Consulta el orden del recorrido antes de comenzar.' }
+      : guardView === 'novedades' ? { title: 'Novedades', subtitle: 'Registra y consulta tus novedades de terreno.' }
       : guardView === 'sesiones'
         ? { title: 'Sesiones', subtitle: 'Revisa qué dispositivos tienen acceso a tu cuenta.' }
         : { title: 'Mi turno', subtitle };
 
+    const activeRound = Boolean(data.patrol && data.patrol.status !== 'pendiente');
+    const roundControls = activeRound && (guardView === 'turno' || guardView === 'novedades');
     return (
       <DashboardShell role={content.role} title={copy.title} subtitle={copy.subtitle} streamlined marca={marca}>
         {/* El aviso de geolocalizacion ENVUELVE el contenido del turno (#78):
@@ -138,7 +143,7 @@ export default async function RoleDashboard({
             mas. Registrar la ubicacion de un trabajador exige informarselo
             antes, y un aviso que se pasa de largo con la rueda del mouse no es
             aviso previo. */}
-        {guardView === 'turno' ? (
+        {guardView === 'turno' || guardView === 'novedades' ? (
           <>
           {/* Dos pantallas, una sola montada a la vez. GuardHome es la antesala:
               resumen del turno y el boton de iniciar. GuardShift es la ronda en
@@ -150,9 +155,9 @@ export default async function RoleDashboard({
               No se montan las dos juntas a proposito: cada una llama a
               useGuardBridge, que abre su propio cliente del puente nativo, y dos
               handshakes compiten por los mismos mensajes de escaneo. */}
-          {data.patrol && data.patrol.status !== 'pendiente' ? (
-            <ConsentimientoTrabajador apiUrl={publicApiUrl()}><GuardShift data={data} apiUrl={publicApiUrl()} /></ConsentimientoTrabajador>
-          ) : (
+          {activeRound ? (
+            <ConsentimientoTrabajador apiUrl={publicApiUrl()}><GuardShift data={data} apiUrl={publicApiUrl()} initialBook={guardView === 'novedades'} /></ConsentimientoTrabajador>
+          ) : guardView === 'novedades' ? <GuardBook apiUrl={publicApiUrl()} /> : (
             <GuardHomeEntrance apiUrl={publicApiUrl()} context={visitorContext} initialSiteId={data.selectedSiteId ?? undefined}><ConsentimientoTrabajador apiUrl={publicApiUrl()}><GuardHome data={data} apiUrl={publicApiUrl()} /></ConsentimientoTrabajador></GuardHomeEntrance>
           )}
           </>
@@ -161,11 +166,12 @@ export default async function RoleDashboard({
         ) : (
           <SessionManagement sessions={sessions} apiUrl={publicApiUrl()} />
         )}
-        <GuardBottomNav items={[
+        {!roundControls && <GuardBottomNav items={[
             { id: 'turno', label: 'Turno', icon: 'turno', active: guardView === 'turno', href: '?vista=turno' },
             { id: 'puntos', label: 'Puntos', icon: 'puntos', active: guardView === 'puntos', href: '?vista=puntos' },
             { id: 'sesiones', label: 'Sesiones', icon: 'sesiones', active: guardView === 'sesiones', href: '?vista=sesiones' },
-        ]} />
+            { id: 'novedad', label: 'Novedades', icon: 'novedad', active: guardView === 'novedades', href: '?vista=novedades' },
+        ]} />}
       </DashboardShell>
     );
   }
@@ -196,9 +202,9 @@ export default async function RoleDashboard({
 
   const isSupervisor = role === 'supervisor';
   const panelRole: PanelRole = isSupervisor ? 'SUPERVISOR' : 'ADMIN';
-  const view = resolvePanelView(panelRole, firstParameter(query.vista));
-  const siteId = firstParameter(query.siteId);
   const isWeb = !peticionDeAppDelGuardia(await headers());
+  const view = resolvePanelView(panelRole, firstParameter(query.vista), isWeb);
+  const siteId = firstParameter(query.siteId);
   const centralSite = isSupervisor && isWeb;
   const selectedSiteId = centralSite ? siteId : undefined;
   const overviewScope = firstParameter(query.alcance);
@@ -270,11 +276,13 @@ export default async function RoleDashboard({
   } else if (view === 'supervision') {
     panel=<SupervisionAccess apiUrl={publicApiUrl()}/>;
   } else if (isSupervisor && view === 'recintos') {
-    panel=<StaffSites apiUrl={publicApiUrl()} siteId={siteId}/>;
+    panel=<div className="panel-view">
+      <StaffSites apiUrl={publicApiUrl()} siteId={siteId}/>
+      {siteId && <CompanyCardSettings apiUrl={publicApiUrl()} role="supervisor" />}
+    </div>;
   } else if (isSupervisor && view === 'planificacion') {
     panel = (
       <div className="panel-view" data-view="planificacion">
-        <CompanyCardSettings apiUrl={publicApiUrl()} role="supervisor" />
         {centralSite && !siteId ? chooseSite : <>
         <SupervisorSchedule apiUrl={publicApiUrl()} selectedSiteId={selectedSiteId} />
         <RouteEditor
@@ -334,7 +342,6 @@ export default async function RoleDashboard({
   } else if (!isSupervisor && view === 'personas') {
     panel = (
       <div className="panel-view" data-view="personas">
-        <CompanyCardSettings apiUrl={publicApiUrl()} role="admin" />
         <AdminManagement
           users={users}
           sites={sites}
@@ -348,6 +355,8 @@ export default async function RoleDashboard({
   } else if (!isSupervisor && view === 'recintos') {
     panel = (
       <div className="panel-view" data-view="recintos">
+        <TrialCompanyForm apiUrl={publicApiUrl()} />
+        <CompanyCardSettings apiUrl={publicApiUrl()} role="admin" />
         <SiteManagement
           sites={sites}
           apiUrl={publicApiUrl()}
@@ -383,7 +392,7 @@ export default async function RoleDashboard({
   } else if (!isSupervisor && view === 'facturacion') {
     panel = <BillingPanel apiUrl={publicApiUrl()} />;
   } else if (!isSupervisor && view === 'cumplimiento') {
-    panel = <div className="panel-view" data-view="cumplimiento"><ConsentimientoAdmin apiUrl={publicApiUrl()} /></div>;
+    panel = <div className="panel-view" data-view="cumplimiento"><ConsentimientoAdmin apiUrl={publicApiUrl()} collapsePolicy={isWeb} /></div>;
   } else if (!isSupervisor && view === 'diagnostico') {
     panel = (
       <div className="panel-view" data-view="diagnostico">
@@ -408,11 +417,8 @@ export default async function RoleDashboard({
       siteId={isSupervisor ? siteId : undefined}
       overviewScope={centralSite ? overviewScope : undefined}
     >
-      {/* El SUPERVISOR tambien opera desde la app y tambien se le registra el
-          recorrido, asi que le corresponde el mismo aviso previo que al guardia.
-          Al ADMIN no: no se le registra ubicacion, y por eso no aparece en el
-          padron que arma el servidor. */}
-      {isSupervisor ? (
+      {/* La app solicita el aviso antes de operar en terreno. */}
+      {isSupervisor && !isWeb && view !== 'consentimiento' ? (
         <ConsentimientoTrabajador apiUrl={publicApiUrl()}>{panel}</ConsentimientoTrabajador>
       ) : (
         panel
@@ -421,8 +427,8 @@ export default async function RoleDashboard({
   );
 }
 
-function resolveGuardView(value: string | undefined): 'turno' | 'puntos' | 'sesiones' {
-  return value === 'puntos' || value === 'sesiones' ? value : 'turno';
+function resolveGuardView(value: string | undefined): 'turno' | 'puntos' | 'sesiones' | 'novedades' {
+  return value === 'puntos' || value === 'sesiones' || value === 'novedades' ? value : 'turno';
 }
 
 function firstParameter(value: string | string[] | undefined): string | undefined {
@@ -555,7 +561,7 @@ function formatTime(value: string) {
   return new Intl.DateTimeFormat('es-CL', {
     hour: '2-digit',
     minute: '2-digit',
-    hour12: false,
+    hourCycle: 'h23',
     timeZone: 'America/Santiago',
   }).format(new Date(value));
 }

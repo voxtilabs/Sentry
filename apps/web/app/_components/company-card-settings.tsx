@@ -37,7 +37,7 @@ export function CompanyCardSettings({ apiUrl, role, tenantId, initialCode }: {
   }
   return <section className="management-card management-wide">
     <div className="card-heading"><h3>Acceso de la empresa</h3></div>
-    <CompanyCodeSettings endpoint={endpoint.replace(/company-card$/, 'company-code')} initialCode={initialCode} />
+    <CompanyCodeSettings endpoint={endpoint.replace(/company-card$/, 'company-code')} initialCode={initialCode} canRemember={role !== 'superadmin'} />
     <h4>Tarjeta NFC opcional</h4>
     <p>La tarjeta permite abrir la misma lista de guardias sin escribir el código.</p>
     <form className="management-form" onSubmit={(event) => void save(event)}>
