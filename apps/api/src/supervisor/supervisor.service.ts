@@ -459,10 +459,9 @@ export class SupervisorService {
     }));
   }
 
-  async createRoute(siteId: string, supervisorId: string, input: CreateRouteDto) {
-    await this.ensureAssignedSite(siteId, supervisorId);
+  async createRoute(siteId: string, supervisorId: string | null, input: CreateRouteDto, routeId: string = randomUUID()) {
+    if (supervisorId) await this.ensureAssignedSite(siteId, supervisorId);
     const seq = this.normalizeSequence(input.checkpoints);
-    const routeId = randomUUID();
     await this.tenantContext.manager.query(
       `INSERT INTO routes (id, tenant_id, site_id, name, estimated_duration_min, tolerance_min, order_mode)
        VALUES ($1, app_tenant_id(), $2, $3, $4, $5, $6)`,

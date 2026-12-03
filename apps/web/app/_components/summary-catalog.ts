@@ -8,6 +8,7 @@ const components = {
     label: z.string(), value: z.union([z.number(), z.string()]), detail: z.string(),
     icon: z.enum(['route', 'check', 'review', 'target', 'gps', 'tasks', 'company', 'users', 'sites']),
     attention: z.boolean().optional(),
+    href: z.literal('#revisiones').optional(),
   })) }) },
   PatrolStates: { props: z.object({
     completed: z.number(), active: z.number(), waiting: z.number(), incomplete: z.number(), expired: z.number(), upcoming: z.number(),

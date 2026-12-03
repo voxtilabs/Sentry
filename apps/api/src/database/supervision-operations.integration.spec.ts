@@ -4,6 +4,7 @@ import type { AuditService } from '../audit/audit.service';
 import type { TenantContextService } from './tenant-context/tenant-context.service';
 import type { RulesService } from '../rules/rules.service';
 import { SupervisorService } from '../supervisor/supervisor.service';
+import { OperationsService } from '../operations/operations.service';
 import { SchedulingService } from '../scheduling/scheduling.service';
 
 const database = process.env.DATABASE_TEST_URL;
@@ -107,6 +108,16 @@ conBase('operación de supervisión con PostgreSQL y rol de aplicación', () => 
     })).rejects.toThrow('ya tiene rondas programadas');
     const generated = await scheduling.generateForDate({siteId: site, serviceDate},{kind:'supervisor',supervisorId:supervisor});
     expect(generated.generated).toBe(0);
+    await db.query("UPDATE patrols SET scheduled_start_at=now()-interval '90 minutes',scheduled_end_at=now()-interval '10 minutes' WHERE route_id=$1",[route]);
+    const operations=new OperationsService(ctx,rules);
+    const supervisorActor={sub:supervisor,role:'SUPERVISOR' as const};
+    const queue=await operations.reviews({limit:50,offset:0,siteId:site},supervisorActor);
+    expect(queue).toHaveLength(1);
+    expect(queue[0]).toMatchObject({status:'pendiente'});
+    await operations.finishReview(queue[0].id,'Turno terminó sin marcas.',supervisorActor);
+    expect(await operations.reviews({limit:50,offset:0,siteId:site},supervisorActor)).toHaveLength(0);
+    expect((await db.query('SELECT status,compliance_pct FROM patrols WHERE id=$1',[queue[0].id])).rows[0])
+      .toMatchObject({status:'vencida',compliance_pct:'0.00'});
   });
 
 });

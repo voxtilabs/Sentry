@@ -6,7 +6,7 @@ import { staffViewQuery } from './panel-navigation';
 
 export const STAFF_COMPANY_CHANGE_KEY='sentrycore.staff.company';
 
-export async function openStaffCompany(apiUrl:string,company:StaffCompany,currentTenantId:string|null,view='recintos',siteId?:string,overviewScope?:string):Promise<void> {
+export async function openStaffCompany(apiUrl:string,company:StaffCompany,currentTenantId:string|null,view='recintos',siteId?:string,overviewScope?:string, range?:{from:string;to:string}):Promise<void> {
  if(company.tenantId!==currentTenantId) {
   await withSessionChange(async()=>{
    const session=await operationRequest<{expiresIn:number}>(`${apiUrl}/auth/switch-company`,'POST',{tenantId:company.tenantId});
@@ -17,5 +17,7 @@ export async function openStaffCompany(apiUrl:string,company:StaffCompany,curren
   });
  }
  const targetView=company.role==='ADMIN' && view==='terreno'?'recintos':view;
- window.location.assign(`/app/${company.role.toLowerCase()}${staffViewQuery(targetView,siteId,overviewScope)}`);
+ const params = new URLSearchParams(staffViewQuery(targetView,siteId,overviewScope));
+ if (range) { params.set('desde', range.from); params.set('hasta', range.to); }
+ window.location.assign(`/app/${company.role.toLowerCase()}?${params}`);
 }

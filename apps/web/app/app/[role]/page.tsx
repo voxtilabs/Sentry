@@ -1,3 +1,4 @@
+import { ReviewQueue } from '../../_components/review-queue';
 import { TrialCompanyForm } from '../../_components/trial-company-form';
 import { BillingPanel, BillingPlatformPanel } from '../../_components/billing-panel';
 import { StaffSites } from '../../_components/staff-companies';
@@ -325,6 +326,8 @@ export default async function RoleDashboard({
     );
   } else if (view === 'visitas') {
     panel = <VisitsManagement apiUrl={publicApiUrl()} initialSiteId={siteId} scopeInHeader={isSupervisor} />;
+  } else if (view === 'revisiones') {
+    panel = <ReviewQueue apiUrl={publicApiUrl()} siteId={siteId} from={firstParameter(query.desde)} to={firstParameter(query.hasta)} />;
   } else if (view === 'informes') {
     panel = (
       <div className="panel-view" data-view="informes">
@@ -399,8 +402,8 @@ export default async function RoleDashboard({
         <CrashReportsSummary apiUrl={publicApiUrl()} />
       </div>
     );
-  } else if (isSupervisor && view === 'ronda-patron') {
-    panel = <div className="panel-view" data-view="ronda-patron"><ReferencePatrol apiUrl={publicApiUrl()} siteId={selectedSiteId} /></div>;
+  } else if (view === 'ronda-patron') {
+    panel = <div className="panel-view" data-view="ronda-patron"><ReferencePatrol apiUrl={publicApiUrl()} inApp={!isWeb} /></div>;
   } else if (isSupervisor && view === 'consentimiento') {
     panel=<div className="panel-view" data-view="consentimiento"><ConsentimientoTrabajador apiUrl={publicApiUrl()} /></div>;
   } else {

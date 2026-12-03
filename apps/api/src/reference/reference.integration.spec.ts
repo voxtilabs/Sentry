@@ -10,6 +10,7 @@ import type { AuthenticatedUser } from '../auth/auth.guard';
 import type { AuditService } from '../audit/audit.service';
 import { CompanyContext } from '../auth/company-context';
 import type Redis from 'ioredis';
+import type { AdminService } from '../admin/admin.service';
 import { ReferenceService } from './reference.service';
 import type { ReferencePointDto } from './reference.dto';
 const describeDb=process.env.DATABASE_TEST_URL?describe:describe.skip;
@@ -40,7 +41,7 @@ describeDb('ronda patrón y relevo con PostgreSQL/RLS reales',()=>{
     }
     await q.query('SET LOCAL ROLE sentrycore_app');ctx=new TenantContextService();
     policy.mockResolvedValue({consent:{granted:true}});
-    service=new ReferenceService(ctx,new SupervisorService(ctx,rules,{} as AuditService),{policy} as unknown as GpsPolicyService,rules);
+    service=new ReferenceService(ctx,new SupervisorService(ctx,rules,{} as AuditService),{policy} as unknown as GpsPolicyService,rules,{} as AdminService);
     walk=await ctx.run(q,tenant,async()=> (await service.start(route,user)).id);
   });
   afterEach(async()=>{await q.rollbackTransaction();await q.release()});
@@ -74,6 +75,15 @@ describeDb('ronda patrón y relevo con PostgreSQL/RLS reales',()=>{
     expect(await q.query('SELECT latitude,longitude FROM checkpoints WHERE id=$1',[points[0]])).toEqual([{latitude:null,longitude:null}]);
     await expect(service.samples(walk,[sample()],user)).rejects.toBeInstanceOf(ConflictException);
     await expect(service.samples(walk,[p],user)).resolves.toEqual({acknowledged:[p.clientPointId]});
+  }));
+  it('registra la autorización expresa de la captura para una cuenta de demo sin GPS operativo',async()=>ctx.run(q,tenant,async()=>{
+    await service.finish(walk,user,true);
+    policy.mockResolvedValue({consent:{granted:false}});
+    await expect(service.start(route,user)).rejects.toBeInstanceOf(ForbiddenException);
+    const active=await service.start(route,user,true);
+    expect(active.location_notice_acknowledged_at).toBeInstanceOf(Date);
+    const point=sample();
+    await expect(service.samples(active.id,[point],user)).resolves.toEqual({acknowledged:[point.clientPointId]});
   }));
   it('rechaza otro supervisor, otro tenant, recinto no asignado y guardia',async()=>ctx.run(q,tenant,async()=>{
     await expect(service.detail(walk,{...user,sub:guard})).rejects.toBeInstanceOf(NotFoundException);

@@ -395,3 +395,14 @@
   transform-origin: left center;
   transition: transform 240ms var(--ease-out);
 }
+
+.workspace[data-web-panel] :global(.primary-button) {
+  border-color: #147447;
+  color: #fff;
+  background: #147447;
+}
+.workspace[data-web-panel] :global(.primary-button:hover:not(:disabled)) {
+  border-color: #0d5c37;
+  background: #0d5c37;
+}
+.workspace :global(.reference-setup-point) { display: grid; gap: .6rem; padding-block: .8rem; }

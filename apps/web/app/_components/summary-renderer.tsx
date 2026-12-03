@@ -19,7 +19,8 @@ export default createRenderer(summaryCatalog, {
     {props.items.map(item => {
       const Icon = icons[item.icon];
       return <div key={item.label} className={styles.metric} data-attention={item.attention || undefined}>
-        <dt><Icon size={18} stroke={1.7} aria-hidden="true" />{item.label}</dt>
+        <dt><Icon size={18} stroke={1.7} aria-hidden="true" />
+          {item.href ? <a href={item.href}>{item.label}</a> : item.label}</dt>
         <dd><strong>{typeof item.value === 'number' ? formatearEntero(item.value) : item.value}</strong>
           <small>{item.detail}</small></dd>
       </div>;

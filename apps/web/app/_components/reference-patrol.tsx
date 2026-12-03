@@ -2,16 +2,18 @@
 import { useEffect, useRef, useState } from 'react';
 import { crearClientePuente, type ClientePuente } from '../_lib/bridge/web-client';
 import type { ReferenceState } from '../_lib/bridge/protocol';
+import { ReferenceSetup } from './reference-setup';
 import { pedirApi } from './guard-outbox';
-interface Walk { site_id: string; checkpoints?:Array<{uids:string[]}>; id:string; deadline:string; target_accuracy_m:number; status:string }
+interface Walk { site_id: string; checkpoints?:Array<{id:string;name:string;uids:string[]}>; id:string; deadline:string; target_accuracy_m:number; status:string }
 interface Detail { walk:Walk; checkpoints:Array<{id:string;name:string;position:number;scans:number;estimate:{accuracyM:number;samples:number;stationary:boolean}|null}>;
   points:Array<{latitude:number;longitude:number}> }
 interface Scan {clientScanId:string;uid:string;scannedAt:string}
 const scanKey=(id:string)=>`sentrycore.reference.scans:${id}`;
 const readScans=(id:string):Scan[]=>JSON.parse(localStorage.getItem(scanKey(id))??'[]') as Scan[];
 
-export function ReferencePatrol({apiUrl,siteId}:{apiUrl:string;siteId?:string}) {
-  const bridge=useRef<ClientePuente|null>(null),busySync=useRef(false),walkRef=useRef<Walk|null>(null);
+export function ReferencePatrol({apiUrl,inApp}:{apiUrl:string;inApp:boolean}) {
+  const bridge=useRef<ClientePuente|null>(null),signatureReady=useRef(false),busySync=useRef(false),walkRef=useRef<Walk|null>(null);
+  const [setup,setSetup]=useState(false),[consent,setConsent]=useState(false);
   const [supported,setSupported]=useState(false),[walk,setWalk]=useState<Walk|null>(null);
   const [routes,setRoutes]=useState<Array<{id:string;name:string;site_name:string;site_id:string}>>([]),[route,setRoute]=useState('');
   const [state,setState]=useState<ReferenceState|null>(null),[detail,setDetail]=useState<Detail|null>(null);
@@ -22,7 +24,7 @@ export function ReferencePatrol({apiUrl,siteId}:{apiUrl:string;siteId?:string}) 
     if(!r.ok){if(r.status===401||r.status===403)void bridge.current?.referencia({action:'stop'}).catch(()=>undefined);const b=await r.json().catch(()=>null) as {message?:string}|null;throw new Error(typeof b?.message==='string'?b.message:'No pudimos sincronizar la ronda patrón.');}
     return await r.json() as T;
   }
-  async function load(){const c=await api<{routes:typeof routes;active:Walk|null}>('');setRoutes(siteId ? c.routes.filter(r=>r.site_id===siteId) : c.routes);setCurrent(c.active);if(c.active)setDetail(await api<Detail>(`/${c.active.id}`));}
+  async function load(){const c=await api<{routes:typeof routes;active:Walk|null}>('');setRoutes(c.routes);setCurrent(c.active);if(c.active)setDetail(await api<Detail>(`/${c.active.id}`));}
   async function flush(id:string,all=false){
     if(busySync.current)return false;busySync.current=true;
     try{
@@ -42,10 +44,10 @@ export function ReferencePatrol({apiUrl,siteId}:{apiUrl:string;siteId?:string}) 
   }
   useEffect(()=>{
     const b=crearClientePuente();bridge.current=b;let alive=true,ticks=0,polling=false;
-    void b.conectar().then(s=>{if(alive)setSupported(s.clase==='listo'&&s.info.dispositivo.gpsReferencia===true)}).catch(()=>undefined);
+    if(inApp) void b.conectar().then(s=>{if(alive)setSupported(s.clase==='listo'&&s.info.dispositivo.gpsReferencia===true)}).catch(()=>undefined);
     void load().catch(e=>{if(alive)setError(e instanceof Error?e.message:'Sin conexión')});
     const timer=setInterval(()=>{
-      const w=walkRef.current;if(!w||polling)return;polling=true;
+      const w=walkRef.current;if(!inApp||!w||polling)return;polling=true;
       void (async()=>{const s=await b.referencia({action:'state',walkId:w.id});if(alive)setState(s);
         if(++ticks%5===0&&await flush(w.id)){const d=await api<Detail>(`/${w.id}`);if(alive)setDetail(d)}
       })().catch(()=>{if(alive)setMessage('Las posiciones quedan guardadas en el teléfono y se envían al recuperar conexión.')}).finally(()=>{polling=false});
@@ -53,14 +55,22 @@ export function ReferencePatrol({apiUrl,siteId}:{apiUrl:string;siteId?:string}) 
     return()=>{alive=false;clearInterval(timer);void b.referencia({action:'stop'}).catch(()=>undefined);b.desconectar();bridge.current=null};
     // Una sola conexión al puente; la captura nativa continúa si Android duerme el WebView.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  },[apiUrl]);
+  },[apiUrl,inApp]);
+  async function scanUid(title: string) {
+    if (!bridge.current || !supported) throw new Error('Abre SentryCore en un Android con NFC.');
+    if (!signatureReady.current && navigator.onLine) {
+      await bridge.current.registrarFirma({ apiUrl:new URL(apiUrl,window.location.origin).href.replace(/\/$/, ''),
+        portalOrigin:window.location.origin }).then(()=>{signatureReady.current=true;}).catch(()=>undefined);
+    }
+    return bridge.current.escanearNfc({titulo:title,timeoutMs:20000});
+  }
   async function start(resume=false){
     setBusy(true);setError('');
     let created:Walk|null=null;
     try{
       const permission=await bridge.current!.pedirPermiso('ubicacion',true);
       if(permission.estado!=='concedido')throw new Error('Activa la ubicación precisa para capturar la ronda patrón.');
-      const w=resume?walkRef.current!:await api<Walk>('',{routeId:route});
+      const w=resume?walkRef.current!:await api<Walk>('',{routeId:route,noticeAccepted:consent});
       if(!resume)created=w;setCurrent(w);
       const remaining=Math.floor((Date.parse(w.deadline)-Date.now())/1000);
       if(remaining<60)throw new Error('La ventana de captura terminó. Cancela esta captura e inicia otra.');
@@ -72,7 +82,7 @@ export function ReferencePatrol({apiUrl,siteId}:{apiUrl:string;siteId?:string}) 
   async function scan(){
     if(!walk)return;setBusy(true);setError('');
     try{
-      const s=await bridge.current!.escanearNfc({titulo:'Ronda patrón · acerca el NFC',timeoutMs:60000});
+      const s=await scanUid('Ronda patrón · acerca el NFC');
       if(!walk.checkpoints?.some(p=>p.uids.includes(s.uid)))throw new Error('Esta etiqueta no pertenece a la ruta seleccionada. Escanea un punto de esta ronda patrón.');
       if(Date.parse(s.scannedAt)>Date.parse(walk.deadline))throw new Error('La ventana de captura terminó. Finaliza o cancela esta captura.');
       const pending=readScans(walk.id);
@@ -95,30 +105,50 @@ export function ReferencePatrol({apiUrl,siteId}:{apiUrl:string;siteId?:string}) 
       localStorage.removeItem(scanKey(walk.id));
     }catch(e){setError(e instanceof Error?e.message:'No pudimos finalizar. La captura sigue guardada.')}finally{setBusy(false)}
   }
-  if (siteId && walk && walk.site_id !== siteId) {
-    return <section className="activity-card"><h2>Ronda patrón</h2><p>Hay una captura en otro recinto. Selecciona ese recinto en el encabezado para verla.</p></section>;
-  }
   const coordinates=detail?.points??[];
   const latitudes=coordinates.map(p=>p.latitude),longitudes=coordinates.map(p=>p.longitude);
   const minLat=Math.min(...latitudes),maxLat=Math.max(...latitudes),minLng=Math.min(...longitudes),maxLng=Math.max(...longitudes);
   const path=coordinates.filter((_,i)=>i%Math.max(1,Math.ceil(coordinates.length/1500))===0).map(p=>`${10+380*(p.longitude-minLng)/(maxLng-minLng||1)},${190-180*(p.latitude-minLat)/(maxLat-minLat||1)}`).join(' ');
   return <section className="activity-card reference-patrol">
-    <h2>Ronda patrón</h2>
-    <p>1. Instala y vincula las etiquetas en <a href={siteId ? `?vista=terreno&siteId=${encodeURIComponent(siteId)}` : '?vista=terreno'}>Puntos y etiquetas</a>. 2. Inicia la captura y recorre la ruta escaneando cada NFC.</p>
-    <p>Durante esta captura se usa GPS continuo de alta precisión, acelerómetro y giroscopio. El consumo de batería será elevado. Solo se registra mientras activas este modo; puedes detenerlo desde la notificación del teléfono.</p>
-    {!supported?<p role="status">Actualiza la app Android para utilizar la captura GPS de ronda patrón.</p>:null}
-    {!walk?<><label>Ruta<select value={route} onChange={e=>setRoute(e.target.value)}><option value="">Selecciona una ruta</option>{routes.map(r=><option key={r.id} value={r.id}>{r.site_name} · {r.name}</option>)}</select></label>
-      <button className="primary-button" type="button" disabled={!supported||!route||busy} onClick={()=>void start()}>Iniciar ronda patrón</button></>:<>
+    {!inApp && <p className="form-note">Puedes preparar la ruta aquí. Para grabar el recorrido, abre Ronda patrón en SentryCore para Android.</p>}
+    {inApp && !supported && <p role="status">Comprueba que tienes una versión de SentryCore con captura de Ronda patrón.</p>}
+    {!walk ? <>
+      {!setup && <div className="row-actions">
+        <button type="button" className="primary-button" onClick={()=>setSetup(true)}>Crear recinto y ruta nueva</button>
+      </div>}
+      {setup && <>
+        <ReferenceSetup {...(supported ? {readTag:async()=> (await scanUid('Acerca la etiqueta del punto')).uid} : {})}
+          create={async input => {
+            const created=await api<{routeId:string}>('/setup',input);
+            await load();
+            setRoute(created.routeId);
+            setConsent(false);
+            setSetup(false);
+            setMessage('Recinto, ruta y etiquetas guardados. La ruta está lista para grabar.');
+          }} />
+        <button type="button" className="text-button" onClick={()=>setSetup(false)}>Volver a las rutas</button>
+      </>}
+      {!setup && routes.length>0 && <label>Usar una ruta existente<select value={route} onChange={event=>setRoute(event.target.value)}>
+        <option value="">Seleccionar ruta</option>{routes.map(item=><option key={item.id} value={item.id}>{item.site_name} · {item.name}</option>)}
+      </select></label>}
+      {!setup && inApp && !!route && <>
+        <label><input type="checkbox" checked={consent} onChange={event=>setConsent(event.target.checked)} />
+          Acepto registrar la ubicación y los datos del acelerómetro y giroscopio durante esta captura.
+          La grabación termina al finalizar, cancelar o al llegar al límite de tiempo.
+        </label>
+        <button className="primary-button" type="button" disabled={!supported||!route||!consent||busy} onClick={()=>void start()}>Iniciar ronda patrón</button>
+      </>}
+    </>: <>
       <p><strong>{state?.active?'Capturando GPS':'GPS detenido'}</strong> · Objetivo ≤ {walk.target_accuracy_m} m · {state?.pending??0} posiciones por enviar</p>
       <dl><dt>Precisión informada por el GPS</dt><dd>{state?.accuracyM===null||state?.accuracyM===undefined?'Esperando señal':`± ${state.accuracyM.toFixed(1)} m`}</dd>
       <dt>Velocidad</dt><dd>{state?.speedMps===null||state?.speedMps===undefined?'Sin dato':`${(state.speedMps*3.6).toFixed(1)} km/h`}</dd>
       <dt>Satélites utilizados</dt><dd>{state?.satellitesUsed??0}</dd><dt>Acelerómetro / giroscopio</dt><dd>{state?.accelerometer?'Activo':'No disponible'} / {state?.gyroscope?'Activo':'No disponible'} · {state?.accelSamples??0} / {state?.gyroSamples??0} muestras</dd>
       <dt>GNSS continuo</dt><dd>{state?.fullGnss?'Activado':'GPS de alta precisión; GNSS continuo no disponible en este dispositivo'}</dd></dl>
       {state?.error?<p role="alert">La captura se detuvo ({state.error}). Revisa el GPS y retoma la captura.</p>:null}
-      {!state?.active?<button className="primary-button" disabled={busy||!supported} onClick={()=>void start(true)}>Retomar captura</button>:null}
-      <button className="primary-button" type="button" disabled={busy||!state?.active} onClick={()=>void scan()}>{busy?'Procesando…':'Escanear punto NFC'}</button>
-      <button className="primary-button" type="button" disabled={busy} onClick={()=>void finish()}>Finalizar ronda patrón</button>
-      <button className="secondary-button" type="button" disabled={busy} onClick={()=>void finish(true)}>Cancelar captura</button>
+      {inApp&&!state?.active?<button className="primary-button" disabled={busy||!supported} onClick={()=>void start(true)}>Retomar captura</button>:null}
+      <button className="primary-button" type="button" disabled={busy||!state?.active||!inApp} onClick={()=>void scan()}>{busy?'Procesando…':'Escanear punto NFC'}</button>
+      <button className="primary-button" type="button" disabled={busy||!inApp} onClick={()=>void finish()}>Finalizar ronda patrón</button>
+      <button className="secondary-button" type="button" disabled={busy||!inApp} onClick={()=>void finish(true)}>Cancelar captura</button>
     </>}
     {message?<p role="status">{message}</p>:null}{error?<p role="alert">{error}</p>:null}
     {path?<svg viewBox="0 0 400 200" role="img" aria-label="Recorrido GPS registrado" style={{width:'100%',maxHeight:300}}><polyline points={path} fill="none" stroke="currentColor" strokeWidth="2"/></svg>:null}

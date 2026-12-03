@@ -39,6 +39,7 @@ export function SupervisorSchedule({ apiUrl, selectedSiteId }: { apiUrl: string;
   const [message, setMessage] = useState('');
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
+  const [shiftHours, setShiftHours] = useState({ starts: '', ends: '' });
   const [planningMode, setPlanningMode] = useState('fixed');
   const dates = useMemo(() => weekDates(monday), [monday]);
 
@@ -154,7 +155,7 @@ export function SupervisorSchedule({ apiUrl, selectedSiteId }: { apiUrl: string;
         }),
       });
       setMessage('Turno reutilizable creado. Ya puedes seleccionarlo en el paso 2 para programar la semana.');
-      formElement.reset(); await loadWeek();
+      formElement.reset(); setShiftHours({starts:'',ends:''}); await loadWeek();
     } catch (cause) { setError(messageOf(cause)); } finally { setBusy(false); }
   }
 
@@ -338,7 +339,14 @@ export function SupervisorSchedule({ apiUrl, selectedSiteId }: { apiUrl: string;
                 Define la ventana de horario base (ej. Diurno 08:00 a 16:00 o Nocturno 22:00 a 06:00).
               </p>
               <label>Nombre del turno<input name="name" required minLength={2} placeholder="Ej: Diurno, Noche, Ronda Continua" /></label>
-              <div className="schedule-inline"><label>Inicio<input name="startsAt" type="time" required /></label><label>Fin<input name="endsAt" type="time" required /></label></div>
+              <div className="row-actions">
+                <button type="button" className="secondary-button" onClick={()=>setShiftHours({starts:'08:00',ends:'20:00'})}>Día · 12 h</button>
+                <button type="button" className="secondary-button" onClick={()=>setShiftHours({starts:'20:00',ends:'08:00'})}>Noche · 12 h</button>
+              </div>
+              <div className="schedule-inline"><label>Inicio<input name="startsAt" type="time" required value={shiftHours.starts}
+                onChange={event=>setShiftHours(current=>({...current,starts:event.target.value}))} /></label>
+                <label>Fin<input name="endsAt" type="time" required value={shiftHours.ends}
+                onChange={event=>setShiftHours(current=>({...current,ends:event.target.value}))} /></label></div>
               <fieldset><legend>Recurrencia semanal</legend>{DAY_NAMES.map((day, i) => <label key={day}><input type="checkbox" name="weekday" value={(i + 1) % 7} defaultChecked={i < 5} />{day}</label>)}</fieldset>
               <button disabled={busy || !siteId} type="submit">{busy ? 'Creando turno…' : 'Crear turno'}</button>
 

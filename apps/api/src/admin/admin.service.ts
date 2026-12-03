@@ -596,24 +596,34 @@ export class AdminService {
   }
 
   async trialCompanyStatus() {
-    const [trial] = await this.tenantContext.manager.query<Array<{ allowed: boolean }>>(
-      'SELECT COALESCE(billing_trial_deadline()>now(),false) AS allowed',
+    const manager = this.tenantContext.manager;
+    const [status] = await manager.query<Array<{ is_trial: boolean; is_contractor: boolean }>>(
+      'SELECT COALESCE(billing_trial_deadline()>now(),false) AS is_trial, can_manage_client_companies() AS is_contractor',
     );
-    return { canCreate: trial?.allowed === true };
+    const clients = await manager.query(`SELECT id,name,contractor_name AS "contractorName",group_name AS "groupName"
+      FROM staff_client_companies() WHERE contractor_id=app_tenant_id()`);
+    return { canCreate: Boolean(status?.is_trial || status?.is_contractor), isTrial: status?.is_trial === true, clients };
   }
 
   async createTrialCompany(input: CreateTrialCompanyDto) {
+    const manager = this.tenantContext.manager;
+    const [scope] = await manager.query<Array<{ contractor: boolean }>>('SELECT can_manage_client_companies() AS contractor');
     const id = randomUUID();
-    const slug = 'prueba-' + id;
+    const slug = (scope?.contractor ? 'cliente-' : 'prueba-') + id;
     const code = generateCompanyCode();
     const hash = companyCodeLookup(code);
-    const [trial] = await this.tenantContext.manager.query<Array<{ expires_at: Date | null }>>(
-      'SELECT trial_create_company($1,$2,$3,$4,$5,$6) AS expires_at',
-      [id, slug, input.legalName, input.displayName, hash, encryptCompanyCode(code, hash)],
-    );
-    if (!trial?.expires_at) throw new ForbiddenException('El alta de empresas está disponible durante la prueba activa.');
-    return { tenantId: id, tenantSlug: slug, tenantName: input.displayName, role: 'ADMIN' as const,
-      sites: [], expiresAt: trial.expires_at };
+    const params = [id, slug, input.legalName, input.displayName, hash, encryptCompanyCode(code, hash)];
+    if (scope?.contractor) {
+      const [result] = await manager.query<Array<{ created: boolean }>>(
+        'SELECT contractor_create_client($1,$2,$3,$4,$5,$6) AS created', params);
+      if (!result?.created) throw new ForbiddenException('La cuenta no puede crear empresas cliente.');
+    } else {
+      const [trial] = await manager.query<Array<{ expires_at: Date | null }>>(
+        'SELECT trial_create_company($1,$2,$3,$4,$5,$6) AS expires_at', params);
+      if (!trial?.expires_at) throw new ForbiddenException('El alta de empresas está disponible durante la prueba activa.');
+      await manager.query('SELECT remember_company_contractor($1,app_tenant_id())', [id]);
+    }
+    return { tenantId: id, tenantSlug: slug, tenantName: input.displayName, role: 'ADMIN' as const, sites: [] };
   }
 
   async createSite(input: CreateSiteDto, supervisorId?: string) {

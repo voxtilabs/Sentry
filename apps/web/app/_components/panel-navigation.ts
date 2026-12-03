@@ -1,6 +1,6 @@
 export type PanelRole = 'ADMIN' | 'SUPERVISOR' | 'SUPERADMIN';
 
-const SITE_VIEWS = new Set(['recintos', 'terreno', 'monitoreo', 'visitas', 'informes', 'correos']);
+const SITE_VIEWS = new Set(['recintos', 'terreno', 'monitoreo', 'visitas', 'informes', 'revisiones', 'correos']);
 
 export function supervisorSiteView(view: string): string {
   return SITE_VIEWS.has(view) ? view : 'recintos';
@@ -35,8 +35,10 @@ export const PANEL_NAVIGATION: Record<PanelRole, PanelNavigationGroup[]> = {
     {
       label: 'Operación',
       items: [
+        { view: 'ronda-patron', icon: '⌖', label: 'Ronda patrón' },
         { view: 'visitas', icon: '+', label: 'Registro de visitas' },
         { view: 'informes', icon: '▤', label: 'Informes' },
+        { view: 'revisiones', icon: '▤', label: 'Revisiones' },
         { view: 'envios', icon: '✉', label: 'Envíos de correo' },
         { view: 'correos', icon: '✉', label: 'Correos e informes' },
       ],
@@ -82,6 +84,7 @@ export const PANEL_NAVIGATION: Record<PanelRole, PanelNavigationGroup[]> = {
         { view: 'monitoreo', icon: '●', label: 'Monitoreo en vivo' },
         { view: 'visitas', icon: '+', label: 'Registro de visitas' },
         { view: 'informes', icon: '▤', label: 'Informes' },
+        { view: 'revisiones', icon: '▤', label: 'Revisiones' },
         { view: 'correos', icon: '✉', label: 'Correos e informes' },
         { view: 'personas', icon: '♙', label: 'Guardias' },
       ],
@@ -127,7 +130,9 @@ export function panelViewCopy(role: PanelRole, view: string): { title: string; s
       facturacion: { title: 'Facturación', subtitle: 'Suscripción, datos tributarios y documentos de tu empresa.' },
       supervision: {title:'Accesos de supervisión',subtitle:'Asigna los recintos de tus empresas a cada supervisor.'},
       resumen: { title: 'Resumen de la empresa', subtitle: 'Lo que requiere atención en la operación actual.' },
+      'ronda-patron': { title: 'Ronda patrón', subtitle: 'Prepara el recinto, la ruta y las etiquetas antes de grabar.' },
       visitas: { title: 'Registro de visitas', subtitle: 'Ingresos y salidas de los recintos autorizados.' },
+      revisiones: { title: 'Revisiones', subtitle: 'Cierra rondas pendientes y revisa las incompletas.' },
       informes: { title: 'Informes de operación', subtitle: 'Cumplimiento, tendencias y evidencia de las rondas.' },
       envios: { title: 'Envíos de correo', subtitle: 'Confirma qué comunicaciones salieron y si llegaron.' },
       correos: {title:'Correos e informes',subtitle:'Configura alertas y resúmenes diarios, semanales o mensuales por recinto.'},
@@ -149,6 +154,7 @@ export function panelViewCopy(role: PanelRole, view: string): { title: string; s
       terreno: { title: 'Puntos y etiquetas', subtitle: 'Da de alta puntos de control y vincula sus etiquetas NFC en tus recintos.' },
       monitoreo: { title: 'Monitoreo en vivo', subtitle: 'Sigue las rondas activas de tus recintos asignados.' },
       visitas: { title: 'Registro de visitas', subtitle: 'Ingresos y salidas de los recintos autorizados.' },
+      revisiones: { title: 'Revisiones', subtitle: 'Cierra rondas pendientes y revisa las incompletas.' },
       informes: { title: 'Informes', subtitle: 'Analiza cumplimiento y revisa rondas por recinto.' },
       consentimiento: { title: 'Mi ubicación', subtitle: 'Revisa el aviso aplicable al trabajo en terreno.' },
       sesiones: { title: 'Sesiones activas', subtitle: 'Revisa y revoca dispositivos con acceso a tu cuenta.' },

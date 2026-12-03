@@ -1,5 +1,5 @@
 import { Transform, Type } from 'class-transformer';
-import { ArrayMaxSize, IsArray, IsBoolean, IsEmail, IsIn, IsInt, IsISO8601, IsOptional, IsString, IsUUID, Matches, Max, MaxLength, Min } from 'class-validator';
+import { ArrayMaxSize, IsArray, IsBoolean, IsEmail, IsIn, IsInt, IsISO8601, IsOptional, Length, IsString, IsUUID, Matches, Max, MaxLength, Min } from 'class-validator';
 export class SiteFilter {
   @IsOptional() @IsUUID() siteId?:string;
 }
@@ -43,4 +43,10 @@ export class GuardContactDto {
 }
 export class PatrolPdfQuery {
   @IsOptional() @IsIn(['true','false']) photos?:'true'|'false';
+}
+
+
+export class CloseReviewDto {
+  @Transform(({ value }: { value: unknown }) => typeof value === 'string' ? value.trim() : value)
+  @IsString() @Length(3, 300) note!: string;
 }
