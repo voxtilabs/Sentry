@@ -106,6 +106,15 @@ describeDatabase('ConsentService.publishPolicy (RLS y permisos reales)', () => {
     expect(vigentes.map((fila) => fila.version)).toEqual(['integracion-2']);
   });
 
+  it('publica un aviso predefinido una sola vez y conserva la versión vigente', async () => {
+    await comoAdmin(async (service, runner) => {
+      const input = {version:'ubicacion-estandar-1',body:AVISO,privacyPolicyUrl:'https://sentry.voxtilabs.cl/privacidad/',onlyIfMissing:true};
+      await service.publishPolicy(actor,input);
+      await expect(service.publishPolicy(actor,{...input,version:'ubicacion-estandar-2'})).rejects.toMatchObject({status:409});
+      expect(await runner.query('SELECT version FROM consent_policies WHERE retired_at IS NULL')).toEqual([{version:input.version}]);
+    });
+  });
+
   it('deja el rastro en la auditoria dentro de la misma transaccion', async () => {
     // `AuditService.record` se traga sus errores, pero eso NO desaborta una
     // transaccion que PostgreSQL ya marco: si el INSERT de auditoria falla, el

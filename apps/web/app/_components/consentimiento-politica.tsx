@@ -47,14 +47,15 @@ export function ConsentimientoPolitica({
   apiUrl: string;
 }) {
   const [historial, setHistorial] = useState(historialInicial);
-  const [version, setVersion] = useState('');
-  const [texto, setTexto] = useState('');
-  const [url, setUrl] = useState(historialInicial[0]?.privacyPolicyUrl ?? '');
-  const [abierto, setAbierto] = useState(historialInicial.length === 0);
+  const [publicada, setPublicada] = useState(versionVigente);
+  const [texto, setTexto] = useState(PLANTILLA);
+  const [url, setUrl] = useState(historialInicial[0]?.privacyPolicyUrl ?? PRIVACIDAD_SENTRYCORE);
+  const [abierto, setAbierto] = useState(false);
   const [guardando, setGuardando] = useState(false);
   const [aviso, setAviso] = useState<Aviso | null>(null);
 
-  async function publicar() {
+  async function publicar(estandar = false) {
+    if (guardando) return;
     setGuardando(true);
     setAviso(null);
     try {
@@ -63,13 +64,15 @@ export function ConsentimientoPolitica({
         credentials: 'include',
         headers: { 'content-type': 'application/json' },
         body: JSON.stringify({
-          version: version.trim(),
-          body: texto,
-          privacyPolicyUrl: url.trim(),
+          version: `ubicacion-${new Date().toISOString().slice(0,10)}-${crypto.randomUUID().slice(0,8)}`,
+          body: estandar ? PLANTILLA : texto,
+          privacyPolicyUrl: estandar ? PRIVACIDAD_SENTRYCORE : url.trim(),
+          ...(estandar ? { onlyIfMissing: true } : {}),
         }),
       });
       if (!respuesta.ok) {
         setAviso({ tono: 'error', texto: await mensajeDeError(respuesta) });
+        if (estandar && respuesta.status === 409) await recargarHistorial();
         return;
       }
       const creada = (await respuesta.json()) as {
@@ -78,8 +81,7 @@ export function ConsentimientoPolitica({
         reacceptanceEnforced: boolean;
       };
       setAviso({ tono: 'ok', texto: resumenDePublicacion(creada) });
-      setVersion('');
-      setTexto('');
+      setPublicada(creada.version);
       setAbierto(false);
       await recargarHistorial();
     } catch {
@@ -93,21 +95,22 @@ export function ConsentimientoPolitica({
     try {
       const respuesta = await fetch(`${apiUrl}/consent/policies`, { credentials: 'include' });
       if (!respuesta.ok) return;
-      setHistorial((await respuesta.json()) as VersionAviso[]);
+      const versiones = (await respuesta.json()) as VersionAviso[];
+      setHistorial(versiones);
+      setPublicada(versiones.find(entrada => entrada.isCurrent)?.version ?? null);
     } catch {
       // El aviso ya se publico: no poder refrescar la lista no es un fallo de la
       // operacion, y borrar lo que se ve seria peor que dejarlo desactualizado.
     }
   }
 
-  const listo = version.trim().length > 0 && texto.trim().length > 0 && url.trim().length > 0;
+  const listo = texto.trim().length >= 100 && url.trim().length > 0;
 
   return (
     <section className="management-card management-wide" id="aviso-geolocalizacion">
       <div className="card-heading">
         <div>
-          <span className="eyebrow">Cumplimiento legal</span>
-          <h2>Aviso de geolocalización</h2>
+          <h2>Aviso de ubicación para la app</h2>
         </div>
         <button
           type="button"
@@ -115,25 +118,23 @@ export function ConsentimientoPolitica({
           disabled={guardando}
           onClick={() => setAbierto((previo) => !previo)}
         >
-          {abierto ? 'Cerrar' : 'Publicar versión nueva'}
+          {abierto ? 'Cerrar edición' : 'Personalizar aviso'}
         </button>
       </div>
 
-      <p className="section-explanation">
-        Es el texto que el trabajador lee y acepta antes de que se registre su recorrido. Registrar
-        la ubicación de un trabajador exige aviso previo, así que sin este texto publicado las
-        aceptaciones no acreditan nada.
-      </p>
-
-      {!versionVigente ? (
-        <div className="dashboard-empty">
-          <strong>Todavía no hay un aviso publicado</strong>
-          <span>
-            Mientras no exista, nadie puede aceptar y no se acumula recorrido. Publica la primera
-            versión para dejar el rastreo en regla.
-          </span>
+      {!publicada ? (
+        <div className="management-form">
+          <p>Publica el texto predefinido que verán los guardias antes de compartir su recorrido.</p>
+          <details>
+            <summary>Ver texto y política de privacidad</summary>
+            <p style={{ whiteSpace:'pre-wrap' }}>{PLANTILLA}</p>
+            <a href={PRIVACIDAD_SENTRYCORE} target="_blank" rel="noreferrer noopener">Política de privacidad de SentryCore</a>
+          </details>
+          <button type="button" className="primary-button" disabled={guardando} onClick={() => void publicar(true)}>
+            {guardando ? 'Publicando…' : 'Publicar aviso predefinido'}
+          </button>
         </div>
-      ) : null}
+      ) : <p className="form-note">Aviso vigente · versión {publicada}</p>}
 
       {aviso ? (
         <p className="management-message" role="status">
@@ -143,15 +144,6 @@ export function ConsentimientoPolitica({
 
       {abierto ? (
         <div className="management-form">
-          <label>
-            <span>Nombre de la versión</span>
-            <input
-              value={version}
-              disabled={guardando}
-              placeholder="2026-v1"
-              onChange={(evento) => setVersion(evento.target.value)}
-            />
-          </label>
           <label>
             <span>Política de privacidad (dirección pública https)</span>
             <input
@@ -167,7 +159,6 @@ export function ConsentimientoPolitica({
               value={texto}
               rows={12}
               disabled={guardando}
-              placeholder={PLANTILLA}
               onChange={(evento) => setTexto(evento.target.value)}
             />
           </label>
@@ -176,22 +167,21 @@ export function ConsentimientoPolitica({
             vez publicado no se edita: si hay que corregirlo, se publica otra versión y esta queda en
             el historial.
           </p>
-          <p className="form-note">
-            Al publicar, quienes habían aceptado una versión anterior quedan pendientes de aceptar la
-            nueva y su recorrido deja de registrarse hasta que lo hagan.
-          </p>
+          {publicada && <p className="form-note">Si la empresa exige aceptar los cambios, publicar otra versión solicitará una nueva aceptación en Android.</p>}
           <button
             type="button"
             className="primary-button"
             disabled={!listo || guardando}
-            onClick={publicar}
+            onClick={() => void publicar()}
           >
             {guardando ? 'Publicando…' : 'Publicar aviso'}
           </button>
         </div>
       ) : null}
 
-      <div className="management-list">
+      {!!historial.length && <details>
+        <summary>Historial de avisos publicados</summary>
+        <div className="management-list">
         {historial.map((entrada) => (
           <article className="management-row" key={entrada.id}>
             <div>
@@ -219,13 +209,8 @@ export function ConsentimientoPolitica({
             </a>
           </article>
         ))}
-        {!historial.length ? (
-          <div className="dashboard-empty">
-            <strong>Sin versiones publicadas</strong>
-            <span>El historial guarda cada texto y su fecha, aunque después se reemplace.</span>
-          </div>
-        ) : null}
-      </div>
+        </div>
+      </details>}
     </section>
   );
 }
@@ -252,8 +237,9 @@ function formatearFecha(valor: string) {
   return new Intl.DateTimeFormat('es-CL', { dateStyle: 'medium' }).format(new Date(valor));
 }
 
-const PLANTILLA = `Durante tu turno, y solo mientras tu ronda está en curso, la aplicación registra tu ubicación para verificar que los puntos de control se marcaron en terreno y para poder auxiliarte ante una emergencia.
+const PRIVACIDAD_SENTRYCORE = 'https://sentry.voxtilabs.cl/privacidad/';
+const PLANTILLA = `Cuando tu empresa tiene habilitado el registro de ubicación y das tu autorización, SentryCore guarda posiciones durante tu ronda para verificar el recorrido y apoyar la respuesta ante una emergencia. La frecuencia de registro y el plazo de conservación se indican en esta pantalla.
 
-No se registra tu ubicación fuera del turno. No se guarda tu número de teléfono ni el identificador de tu equipo.
+El personal autorizado de la empresa responsable puede consultar el recorrido para esos fines. Puedes retirar tu autorización en la aplicación. Las posiciones registradas anteriormente se conservan hasta el vencimiento del plazo aplicable.
 
-Puedes retirar tu consentimiento en cualquier momento desde la misma aplicación.`;
+Para consultar tus datos o solicitar una corrección o eliminación, contacta a tu empleador. También puedes escribir a services@voxtilabs.cl para que SentryCore canalice tu solicitud con la empresa responsable.`;
