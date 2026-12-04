@@ -21,7 +21,8 @@ const CODIGO = '483920';
 const EMPRESA = '11111111-1111-4111-8111-111111111111';
 
 function crearServicio(query: jest.Mock, redisMock: Partial<Redis> = {}) {
-  const ds = { query } as unknown as DataSource;
+  const ds = { query, createQueryRunner: () => ({ manager:{query:jest.fn().mockResolvedValue([])},
+    connect:jest.fn(),startTransaction:jest.fn(),rollbackTransaction:jest.fn(),release:jest.fn() }) } as unknown as DataSource;
   const jwt = { signAsync: jest.fn().mockResolvedValue('jwt') } as unknown as JwtService;
   const redis = {
     get: jest.fn().mockResolvedValue(null),

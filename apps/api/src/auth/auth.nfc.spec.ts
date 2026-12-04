@@ -37,6 +37,7 @@ function crearServicio(
 ) {
   const ds = {
     query,
+    createQueryRunner: () => ({ manager:{query:jest.fn().mockResolvedValue([])},connect:jest.fn(),startTransaction:jest.fn(),rollbackTransaction:jest.fn(),release:jest.fn() }),
     ...dataSourceExtra,
   } as unknown as DataSource;
 
