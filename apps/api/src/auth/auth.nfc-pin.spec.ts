@@ -25,7 +25,8 @@ import type { MailService } from './mail.service';
  * - **El PIN nunca se compara en claro**: lo guardado es argon2id.
  */
 function crearServicio(query: jest.Mock, redisMock: Partial<Redis> = {}) {
-  const ds = { query } as unknown as DataSource;
+  const ds = { query, createQueryRunner: () => ({ manager:{query:jest.fn().mockResolvedValue([])},
+    connect:jest.fn(),startTransaction:jest.fn(),rollbackTransaction:jest.fn(),release:jest.fn() }) } as unknown as DataSource;
   const jwt = {
     signAsync: jest.fn().mockResolvedValue('jwt-token-valido'),
   } as unknown as JwtService;
