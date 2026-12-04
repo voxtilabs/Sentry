@@ -2,18 +2,20 @@
 
 import { useRef, useState, type FormEvent } from 'react';
 
-interface Point { name: string; uid: string; requiresPhoto?: boolean }
+export interface ReferenceFix { latitude: number; longitude: number; accuracyM: number }
+interface Point { name: string; uid: string; requiresPhoto?: boolean; fix?: ReferenceFix }
 interface SetupInput {
   setupId: string; name: string; branchName: string; address: string;
   routeName: string; estimatedDurationMin: number; points: Point[];
 }
 
 export function ReferenceSetup({ readTag, create }: {
-  readTag?: () => Promise<string>;
+  readTag?: () => Promise<{ uid: string; fix?: ReferenceFix }>;
   create: (values: SetupInput) => Promise<void>;
 }) {
   const [points, setPoints] = useState<Point[]>([{name:'',uid:''},{name:'',uid:''}]);
   const [busy, setBusy] = useState(false);
+  const [scanningPoint, setScanningPoint] = useState<number | null>(null);
   const [error, setError] = useState('');
   const setupId = useRef<string | undefined>(undefined);
   const set = <K extends keyof Point>(index: number, field: K, value: Point[K]) =>
@@ -22,14 +24,15 @@ export function ReferenceSetup({ readTag, create }: {
   async function scan(index: number) {
     if (!readTag || busy) return;
     setBusy(true);
+    setScanningPoint(index);
     setError('');
     try {
-      const uid = await readTag();
+      const {uid,fix} = await readTag();
       if (points.some((point,i) => point.uid===uid && i!==index)) throw new Error('Esta etiqueta ya está asignada a otro punto de la ruta.');
-      set(index,'uid',uid);
+      setPoints(previous => previous.map((point,i) => i===index ? {...point,uid,fix} : point));
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : 'No pudimos leer la etiqueta.');
-    } finally { setBusy(false); }
+    } finally { setBusy(false); setScanningPoint(null); }
   }
 
   async function submit(event: FormEvent<HTMLFormElement>) {
@@ -43,7 +46,8 @@ export function ReferenceSetup({ readTag, create }: {
     try {
       await create({ setupId: setupId.current, name: name('siteName'), branchName: name('branchName'),
         address: name('address'), routeName: name('routeName'), estimatedDurationMin: Number(form.get('duration')),
-        points: points.map(point => ({ name: point.name.trim(), uid: point.uid.toUpperCase(), requiresPhoto: point.requiresPhoto ?? false })) });
+        points: points.map(point => ({ name: point.name.trim(), uid: point.uid.toUpperCase(),
+          requiresPhoto: point.requiresPhoto ?? false, ...(point.fix ? {fix:point.fix} : {}) })) });
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : 'No pudimos guardar la ruta.');
     } finally { setBusy(false); }
@@ -63,19 +67,25 @@ export function ReferenceSetup({ readTag, create }: {
     </fieldset>
     <fieldset>
       <legend>Puntos en orden de recorrido</legend>
+      {readTag && <p className="form-note">Al leer el NFC se toma la ubicación del punto. Mantén el teléfono junto a la etiqueta hasta ver la precisión del GPS.</p>}
       {points.map((point,index) => <div key={index} className="reference-setup-point">
         <label>Punto {index+1}<input value={point.name} onChange={event => set(index,'name',event.target.value)}
           required minLength={2} maxLength={120} /></label>
-        <label>Etiqueta NFC del punto {index+1}<input value={point.uid} onChange={event =>
-          set(index,'uid',event.target.value.replace(/[^a-fA-F0-9]/g,'').toUpperCase())}
+        <label>Etiqueta NFC del punto {index+1}<input value={point.uid} onChange={event => {
+          const uid=event.target.value.replace(/[^a-fA-F0-9]/g,'').toUpperCase();
+          setPoints(previous=>previous.map((current,i)=>i===index && current.uid!==uid ? {...current,uid,fix:undefined} : current));
+        }}
           required maxLength={20} pattern="([A-F0-9]{8}|[A-F0-9]{14}|[A-F0-9]{20})" /></label>
         <label><input type="checkbox" checked={point.requiresPhoto ?? false} onChange={event=>set(index,'requiresPhoto',event.target.checked)} /> Requerir foto durante la ronda</label>
         <div className="row-actions">
           {readTag && <button type="button" className="secondary-button" disabled={busy}
-            onClick={() => void scan(index)}>{point.uid ? 'Volver a leer NFC' : 'Leer NFC'}</button>}
+            onClick={() => void scan(index)}>{scanningPoint===index ? 'Leyendo NFC y GPS…' : point.uid ? 'Volver a leer NFC' : 'Leer NFC'}</button>}
           {points.length>2 && <button type="button" className="text-button" disabled={busy}
             onClick={() => setPoints(previous => previous.filter((_,i)=>i!==index))}>Quitar punto</button>}
         </div>
+        {point.uid && <p className="form-note" role="status">{point.fix
+          ? `Ubicación medida · precisión ±${point.fix.accuracyM.toFixed(1)} m`
+          : 'Etiqueta vinculada · ubicación pendiente. Vuelve a leerla o mídela al grabar la ronda.'}</p>}
       </div>)}
       {points.length<50 && <button type="button" className="secondary-button" disabled={busy}
         onClick={() => setPoints(previous => [...previous,{name:'',uid:''}])}>Agregar punto</button>}

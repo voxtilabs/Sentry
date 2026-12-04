@@ -57,15 +57,16 @@ describeDb('ronda patrón y relevo con PostgreSQL/RLS reales',()=>{
     const input={
       setupId:randomUUID(),name:'Recinto de prueba',branchName:'Santiago',address:'Avenida Prueba 100',
       routeName:'Ronda nueva',estimatedDurationMin:15,
-      points:[{name:'Entrada',uid:firstUid,requiresPhoto:true},{name:'Patio',uid:secondUid}],
+      points:[{name:'Entrada',uid:firstUid,requiresPhoto:true,fix:{latitude:-33.39,longitude:-70.59,accuracyM:14}},
+        {name:'Patio',uid:secondUid}],
     };
     const setup=await service.setup(input,user);
     expect(await service.setup(input,user)).toEqual(setup);
     expect(await q.query('SELECT site_id FROM supervisor_sites WHERE site_id=$1 AND supervisor_id=$2',[setup.siteId,user.sub]))
       .toEqual([{site_id:setup.siteId}]);
-    const [first,second]=await q.query(`SELECT c.id,c.requires_photo FROM checkpoints c JOIN route_checkpoints rc
+    const [first,second]=await q.query(`SELECT c.id,c.requires_photo,c.latitude,c.longitude FROM checkpoints c JOIN route_checkpoints rc
       ON rc.checkpoint_id=c.id WHERE rc.route_id=$1 ORDER BY rc.position`,[setup.routeId]);
-    expect(first.requires_photo).toBe(true);
+    expect(first).toMatchObject({requires_photo:true,latitude:'-33.390000',longitude:'-70.590000'});
     await q.query('UPDATE checkpoints SET latitude=-33.5,longitude=-70.7 WHERE id=$1',[second.id]);
     await service.finish(walk,user,true);
     const capture=await service.start(setup.routeId,user,true);
@@ -78,6 +79,21 @@ describeDb('ronda patrón y relevo con PostgreSQL/RLS reales',()=>{
     expect(await q.query(`SELECT c.latitude,c.longitude FROM checkpoints c JOIN route_checkpoints rc
       ON rc.checkpoint_id=c.id WHERE rc.route_id=$1 ORDER BY rc.position`,[setup.routeId]))
       .toEqual([{latitude:'-33.400000',longitude:'-70.600000'},{latitude:'-33.500000',longitude:'-70.700000'}]);
+  }));
+  it('usa la ubicación del NFC cuando el GPS continuo aún no es preciso en ese punto',async()=>ctx.run(q,tenant,async()=>{
+    const approximate={...sample(),accuracyM:18};
+    await service.samples(walk,[approximate, {...approximate,clientPointId:randomUUID()}],user);
+    for(const [index,uid] of uids.entries()) {
+      await service.scan(walk,{uid,clientScanId:randomUUID(),scannedAt:approximate.recordedAt,
+        fix:{latitude:-33.41-index*0.001,longitude:-70.61,accuracyM:4}},user);
+    }
+    const result=await service.finish(walk,user);
+    expect(result.walk.status).toBe('completed');
+    expect(result.checkpoints.map(point=>point.estimate?.accuracyM)).toEqual([4,4]);
+    expect(result.checkpoints[0]?.estimate?.latitude).toBeCloseTo(-33.41,6);
+    expect(result.checkpoints[1]?.estimate?.latitude).toBeCloseTo(-33.411,6);
+    expect(result.points).toHaveLength(2);
+    expect(await q.query('SELECT count(gps_fix)::int AS fixes FROM reference_scans WHERE walk_id=$1',[walk])).toEqual([{fixes:2}]);
   }));
   it('guarda etiquetas en orden y calcula una coordenada distinta por punto antes de finalizar',async()=>ctx.run(q,tenant,async()=>{
     const now=Date.now();

@@ -5,8 +5,9 @@ import { TenantContextService } from '../database/tenant-context/tenant-context.
 import { GpsPolicyService } from '../geo/gps-policy.service';
 import { RulesService } from '../rules/rules.service';
 import { SupervisorService } from '../supervisor/supervisor.service';
-import type { ReferencePointDto, ReferenceScanDto, ReferenceSetupDto } from './reference.dto';
+import type { ReferenceNfcFixDto, ReferencePointDto, ReferenceScanDto, ReferenceSetupDto } from './reference.dto';
 interface Point { id: string; name: string; position: number; uids: string[] }
+interface ScanRow { checkpoint_id: string; scanned_at: Date; gps_fix: ReferenceNfcFixDto | null }
 interface Walk { id: string; site_id: string; route_id: string; operator_id: string; status: string;
   started_at: Date; deadline: Date; ended_at: Date | null; target_accuracy_m: number; checkpoints: Point[]; location_notice_acknowledged_at: Date | null }
 
@@ -42,7 +43,11 @@ export class ReferenceService {
     const checkpoints = [];
     for (const [index, point] of input.points.entries()) {
       const created = await this.admin.createCheckpoint(site.id,
-        { name: point.name.trim(), suggestedOrder: index+1, ...(point.requiresPhoto ? { requiresPhoto:true } : {}) }, context);
+        { name: point.name.trim(), suggestedOrder: index+1, ...(point.requiresPhoto ? { requiresPhoto:true } : {}),
+          ...(point.fix ? { latitude:point.fix.latitude, longitude:point.fix.longitude } : {}) }, context);
+      if (point.fix) await this.db.query(`UPDATE checkpoints SET reference_initial_fix=
+        jsonb_build_object('latitude',latitude,'longitude',longitude,'accuracy',$2::numeric) WHERE id=$1`,
+      [created.id,point.fix.accuracyM]);
       await this.admin.registerTag(created.id, { uid: point.uid, tech: 'nfc' }, context);
       checkpoints.push({ checkpointId: created.id });
     }
@@ -116,25 +121,27 @@ export class ReferenceService {
     if (!marked.has(point.id) && nextPoint?.id !== point.id) {
       throw new ConflictException({ code: 'REFERENCE_SCAN_ORDER', message: `Primero escanea ${nextPoint?.name ?? 'el siguiente punto'}.` });
     }
-    const rows = await this.db.query(`INSERT INTO reference_scans(tenant_id,walk_id,client_scan_id,checkpoint_id,scanned_at)
-      VALUES(app_tenant_id(),$1,$2,$3,$4) RETURNING *`,[id,input.clientScanId,point.id,input.scannedAt]);
+    const rows = await this.db.query(`INSERT INTO reference_scans(tenant_id,walk_id,client_scan_id,checkpoint_id,scanned_at,gps_fix)
+      VALUES(app_tenant_id(),$1,$2,$3,$4,$5::jsonb) RETURNING *`,[id,input.clientScanId,point.id,input.scannedAt,input.fix ?? null]);
     return rows[0];
   }
   async detail(id: string, user: AuthenticatedUser) {
     const walk=await this.own(id,user);
     const samples=await this.db.query<Array<{point: ReferencePointDto}>>('SELECT point FROM reference_samples WHERE walk_id=$1 ORDER BY recorded_at',[id]);
-    const scans=await this.db.query('SELECT * FROM reference_scans WHERE walk_id=$1 ORDER BY scanned_at',[id]);
+    const scans=await this.db.query<ScanRow[]>('SELECT checkpoint_id,scanned_at,gps_fix FROM reference_scans WHERE walk_id=$1 ORDER BY scanned_at',[id]);
     const checkpoints=walk.checkpoints.map(cp=>{
-      const observations=scans.filter((s: { checkpoint_id: string })=>s.checkpoint_id===cp.id);
-      const candidates=samples.map(s=>s.point).filter(p=>observations.some((s: {scanned_at: Date})=>Math.abs(Date.parse(p.recordedAt)-new Date(s.scanned_at).getTime())<=6000));
-      const stable=candidates.filter(p=>p.stationary && p.accelSamples>=20 && p.gyroSamples>=20);
-      const group=(stable.length?stable:candidates).sort((a,b)=>a.accuracyM-b.accuracyM).slice(0,5);
+      const observations=scans.filter(s=>s.checkpoint_id===cp.id);
+      const candidates=samples.map(s=>s.point).filter(p=>observations.some(s=>Math.abs(Date.parse(p.recordedAt)-new Date(s.scanned_at).getTime())<=6000));
+      const stable=candidates.filter(p=>p.stationary && p.accelSamples>=20 && p.gyroSamples>=20 && p.accuracyM<=walk.target_accuracy_m);
+      const nfc=observations.flatMap(scan=>scan.gps_fix ? [scan.gps_fix] : []);
+      const group=(stable.length?stable:[...candidates,...nfc]).sort((a,b)=>a.accuracyM-b.accuracyM).slice(0,5);
       const best=group[0];
       const good=best ? group.filter(p=>{
         const lat=(p.latitude-best.latitude)*Math.PI/180,lng=(p.longitude-best.longitude)*Math.PI/180;
         const a=Math.sin(lat/2)**2+Math.cos(p.latitude*Math.PI/180)*Math.cos(best.latitude*Math.PI/180)*Math.sin(lng/2)**2;
         const distance=12742000*Math.asin(Math.min(1,Math.sqrt(a)));
-        return p.accuracyM<=Math.max(best.accuracyM*1.5,walk.target_accuracy_m) && distance<=Math.max(best.accuracyM+p.accuracyM,walk.target_accuracy_m*2);
+        const accuracyLimit=best.accuracyM<=walk.target_accuracy_m ? walk.target_accuracy_m : best.accuracyM*1.5;
+        return p.accuracyM<=accuracyLimit && distance<=Math.max(best.accuracyM+p.accuracyM,walk.target_accuracy_m*2);
       }) : [];
       const weight=good.reduce((a,p)=>a+1/(p.accuracyM*p.accuracyM),0);
       return { id:cp.id,name:cp.name,position:cp.position,scans:observations.length,
@@ -151,11 +158,14 @@ export class ReferenceService {
     if (!cancel && (data.points.length<2 || data.checkpoints.some(p=>!p.estimate || p.estimate.accuracyM>data.walk.target_accuracy_m)))
       throw new ConflictException('Falta escanear puntos con la precisión objetivo. Revisa los puntos marcados y vuelve a escanearlos.');
     if (!cancel) await this.db.query(`
-      UPDATE checkpoints c SET latitude=p.latitude, longitude=p.longitude
-      FROM routes r, jsonb_to_recordset($2::jsonb) AS p(id uuid, latitude double precision, longitude double precision)
+      UPDATE checkpoints c SET latitude=p.latitude, longitude=p.longitude, reference_initial_fix=NULL
+      FROM routes r, jsonb_to_recordset($2::jsonb) AS p(id uuid, latitude double precision, longitude double precision, "accuracyM" double precision)
       WHERE r.id=$1 AND c.tenant_id=r.tenant_id AND c.site_id=r.site_id
         AND c.id=p.id AND c.id=ANY(r.reference_setup_points) AND c.is_active
-        AND c.latitude IS NULL AND c.longitude IS NULL`,
+        AND ((c.latitude IS NULL AND c.longitude IS NULL)
+          OR (c.latitude=(c.reference_initial_fix->>'latitude')::numeric
+            AND c.longitude=(c.reference_initial_fix->>'longitude')::numeric
+            AND p."accuracyM"<(c.reference_initial_fix->>'accuracy')::numeric))`,
     [data.walk.route_id, JSON.stringify(data.checkpoints.map(point => ({ id:point.id, ...point.estimate })))]);
     await this.db.query(`UPDATE reference_walks SET status=$2,ended_at=least(now(),deadline) WHERE id=$1`,[id,cancel?'cancelled':'completed']);
     return this.detail(id,user);
