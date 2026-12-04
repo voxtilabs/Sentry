@@ -9,6 +9,9 @@ interface Walk { site_id: string; checkpoints?:Array<{id:string;name:string;uids
 interface Detail { walk:Walk; checkpoints:Array<{id:string;name:string;position:number;scans:number;estimate:{accuracyM:number;samples:number;stationary:boolean}|null}>;
   points:Array<{latitude:number;longitude:number}> }
 interface Scan {clientScanId:string;uid:string;scannedAt:string}
+class ReferenceApiError extends Error {
+  constructor(message: string, readonly code?: string) { super(message); }
+}
 const scanKey=(id:string)=>`sentrycore.reference.scans:${id}`;
 const readScans=(id:string):Scan[]=>JSON.parse(localStorage.getItem(scanKey(id))??'[]') as Scan[];
 
@@ -23,7 +26,7 @@ export function ReferencePatrol({apiUrl,inApp,canSetTasks}:{apiUrl:string;inApp:
   const setCurrent=(w:Walk|null)=>{walkRef.current=w;setWalk(w)};
   async function api<T>(path:string,body?:unknown):Promise<T> {
     const r=await pedirApi(apiUrl,`/reference-patrols${path}`,body===undefined?{}:{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify(body)});
-    if(!r.ok){if(r.status===401||r.status===403)void bridge.current?.referencia({action:'stop'}).catch(()=>undefined);const b=await r.json().catch(()=>null) as {message?:string}|null;throw new Error(typeof b?.message==='string'?b.message:'No pudimos sincronizar la ronda patrón.');}
+    if(!r.ok){if(r.status===401||r.status===403)void bridge.current?.referencia({action:'stop'}).catch(()=>undefined);const b=await r.json().catch(()=>null) as {message?:string;code?:string}|null;throw new ReferenceApiError(typeof b?.message==='string'?b.message:'No pudimos sincronizar la ronda patrón.',b?.code);}
     return await r.json() as T;
   }
   async function load(){const c=await api<{routes:typeof routes;active:Walk|null}>('');setRoutes(c.routes);setCurrent(c.active);if(c.active)setDetail(await api<Detail>(`/${c.active.id}`));}
@@ -38,7 +41,11 @@ export function ReferencePatrol({apiUrl,inApp,canSetTasks}:{apiUrl:string;inApp:
         await bridge.current!.referencia({action:'ack',walkId:id,pointIds:ack.acknowledged});
       }
       for(const scan of readScans(id)){
-        await api(`/${id}/scans`,scan);
+        try { await api(`/${id}/scans`,scan); }
+        catch (cause) {
+          if (!(cause instanceof ReferenceApiError) || cause.code !== 'REFERENCE_SCAN_ORDER') throw cause;
+          setError(cause.message);
+        }
         localStorage.setItem(scanKey(id),JSON.stringify(readScans(id).filter(s=>s.clientScanId!==scan.clientScanId)));
       }
       return true;
@@ -85,9 +92,15 @@ export function ReferencePatrol({apiUrl,inApp,canSetTasks}:{apiUrl:string;inApp:
     if(!walk)return;setBusy(true);setError('');
     try{
       const s=await scanUid('Ronda patrón · acerca el NFC');
-      if(!walk.checkpoints?.some(p=>p.uids.includes(s.uid)))throw new Error('Esta etiqueta no pertenece a la ruta seleccionada. Escanea un punto de esta ronda patrón.');
+      const checkpoints=walk.checkpoints??[];
+      const point=checkpoints.find(p=>p.uids.includes(s.uid));
+      if(!point)throw new Error('Esta etiqueta no pertenece a la ruta seleccionada. Escanea un punto de esta ronda patrón.');
       if(Date.parse(s.scannedAt)>Date.parse(walk.deadline))throw new Error('La ventana de captura terminó. Finaliza o cancela esta captura.');
       const pending=readScans(walk.id);
+      const marked=new Set(detail?.walk.id===walk.id ? detail.checkpoints.filter(p=>p.scans>0).map(p=>p.id) : []);
+      for (const checkpoint of checkpoints) if (pending.some(item=>checkpoint.uids.includes(item.uid))) marked.add(checkpoint.id);
+      const next=checkpoints.find(checkpoint=>!marked.has(checkpoint.id));
+      if (next && !marked.has(point.id) && next.id!==point.id) throw new Error(`Primero escanea ${next.name}.`);
       localStorage.setItem(scanKey(walk.id),JSON.stringify([...pending,{clientScanId:crypto.randomUUID(),uid:s.uid,scannedAt:s.scannedAt}]));
       setMessage('Etiqueta guardada. Mantén el teléfono quieto unos segundos para medir la posición del punto.');
       await new Promise(resolve=>setTimeout(resolve,6000));
@@ -103,7 +116,7 @@ export function ReferencePatrol({apiUrl,inApp,canSetTasks}:{apiUrl:string;inApp:
       const pending=await bridge.current!.referencia({action:'pending',walkId:walk.id});
       if(pending.pending||readScans(walk.id).length)throw new Error('GPS detenido. Espera a que termine la sincronización y vuelve a finalizar.');
       const result=await api<Detail>(`/${walk.id}/${cancel?'cancel':'finish'}`,{});setDetail(result);setCurrent(null);
-      setMessage(cancel?'Captura cancelada; GPS y sensores detenidos.':'Ronda patrón guardada con su recorrido y observaciones de los puntos. GPS y sensores detenidos.');
+      setMessage(cancel?'Captura cancelada. GPS y sensores detenidos.':'Ronda patrón guardada con las mediciones y las coordenadas de los puntos nuevos.');
       localStorage.removeItem(scanKey(walk.id));
     }catch(e){setError(e instanceof Error?e.message:'No pudimos finalizar. La captura sigue guardada.')}finally{setBusy(false)}
   }
@@ -159,6 +172,6 @@ export function ReferencePatrol({apiUrl,inApp,canSetTasks}:{apiUrl:string;inApp:
     {message?<p role="status">{message}</p>:null}{error?<p role="alert">{error}</p>:null}
     {path?<svg viewBox="0 0 400 200" role="img" aria-label="Recorrido GPS registrado" style={{width:'100%',maxHeight:300}}><polyline points={path} fill="none" stroke="currentColor" strokeWidth="2"/></svg>:null}
     {detail?<ol>{detail.checkpoints.map(p=><li key={p.id}>{p.name} · {p.estimate?`± ${p.estimate.accuracyM.toFixed(1)} m · ${p.estimate.samples} muestras${p.estimate.stationary?' en reposo':''}`:'Pendiente de escaneo y señal GPS'} {p.estimate&&p.estimate.accuracyM<=detail.walk.target_accuracy_m?'✓':''}</li>)}</ol>:null}
-    <p className="muted">La precisión depende de la señal y del equipo. Esta captura conserva las mediciones originales y no modifica las coordenadas de los puntos ni los informes anteriores.</p>
+    <p className="muted">Escanea los puntos en orden. Al finalizar, se guardan las mediciones y las coordenadas de los puntos nuevos creados aquí. Se conservan las coordenadas que ya tenían los puntos.</p>
   </section>;
 }

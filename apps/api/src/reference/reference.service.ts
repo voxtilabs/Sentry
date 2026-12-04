@@ -10,7 +10,7 @@ interface Point { id: string; name: string; position: number; uids: string[] }
 interface Walk { id: string; site_id: string; route_id: string; operator_id: string; status: string;
   started_at: Date; deadline: Date; ended_at: Date | null; target_accuracy_m: number; checkpoints: Point[]; location_notice_acknowledged_at: Date | null }
 
-/** Separate versioned observations: never changes checkpoints or historic guard traces. */
+/** Versioned observations that can fill the initial positions of newly created points. */
 @Injectable()
 export class ReferenceService {
   constructor(private readonly ctx: TenantContextService, private readonly supervisors: SupervisorService,
@@ -50,6 +50,8 @@ export class ReferenceService {
       name: input.routeName.trim(), estimatedDurationMin: input.estimatedDurationMin,
       orderMode: 'fijo', checkpoints,
     }, input.setupId);
+    await this.db.query('UPDATE routes SET reference_setup_points=$2 WHERE id=$1',
+      [route.id, checkpoints.map(checkpoint => checkpoint.checkpointId)]);
     return { routeId: route.id, siteId: site.id };
   }
 
@@ -107,6 +109,13 @@ export class ReferenceService {
     this.time(w,input.scannedAt);
     const point = w.checkpoints.find(p=>p.uids.includes(input.uid));
     if (!point) throw new ConflictException('La etiqueta no pertenece a esta ronda patrón.');
+    const marked = new Set((await this.db.query<Array<{ checkpoint_id: string }>>(
+      'SELECT DISTINCT checkpoint_id FROM reference_scans WHERE walk_id=$1', [id],
+    )).map(row => row.checkpoint_id));
+    const nextPoint = w.checkpoints.find(checkpoint => !marked.has(checkpoint.id));
+    if (!marked.has(point.id) && nextPoint?.id !== point.id) {
+      throw new ConflictException({ code: 'REFERENCE_SCAN_ORDER', message: `Primero escanea ${nextPoint?.name ?? 'el siguiente punto'}.` });
+    }
     const rows = await this.db.query(`INSERT INTO reference_scans(tenant_id,walk_id,client_scan_id,checkpoint_id,scanned_at)
       VALUES(app_tenant_id(),$1,$2,$3,$4) RETURNING *`,[id,input.clientScanId,point.id,input.scannedAt]);
     return rows[0];
@@ -141,6 +150,13 @@ export class ReferenceService {
     if (data.walk.status!=='recording') return data;
     if (!cancel && (data.points.length<2 || data.checkpoints.some(p=>!p.estimate || p.estimate.accuracyM>data.walk.target_accuracy_m)))
       throw new ConflictException('Falta escanear puntos con la precisión objetivo. Revisa los puntos marcados y vuelve a escanearlos.');
+    if (!cancel) await this.db.query(`
+      UPDATE checkpoints c SET latitude=p.latitude, longitude=p.longitude
+      FROM routes r, jsonb_to_recordset($2::jsonb) AS p(id uuid, latitude double precision, longitude double precision)
+      WHERE r.id=$1 AND c.tenant_id=r.tenant_id AND c.site_id=r.site_id
+        AND c.id=p.id AND c.id=ANY(r.reference_setup_points) AND c.is_active
+        AND c.latitude IS NULL AND c.longitude IS NULL`,
+    [data.walk.route_id, JSON.stringify(data.checkpoints.map(point => ({ id:point.id, ...point.estimate })))]);
     await this.db.query(`UPDATE reference_walks SET status=$2,ended_at=least(now(),deadline) WHERE id=$1`,[id,cancel?'cancelled':'completed']);
     return this.detail(id,user);
   }

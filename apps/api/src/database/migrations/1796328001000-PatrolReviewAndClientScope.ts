@@ -5,6 +5,7 @@ export class PatrolReviewAndClientScope1796328001000 implements MigrationInterfa
 
   async up(query: QueryRunner) {
     await query.query('ALTER TABLE reference_walks ADD COLUMN location_notice_acknowledged_at timestamptz');
+    await query.query('ALTER TABLE routes ADD COLUMN reference_setup_points uuid[]');
     await query.query(`ALTER TABLE tenants ADD COLUMN contracting_tenant_id uuid REFERENCES tenants(id) ON DELETE SET NULL
       CHECK (contracting_tenant_id != id), ADD COLUMN contractor_enabled boolean NOT NULL DEFAULT false`);
     await query.query('CREATE INDEX tenants_contracting_tenant_idx ON tenants(contracting_tenant_id) WHERE contracting_tenant_id IS NOT NULL');
@@ -100,6 +101,7 @@ export class PatrolReviewAndClientScope1796328001000 implements MigrationInterfa
     await query.query('DROP FUNCTION can_manage_client_companies()');
     await query.query('DROP TABLE patrol_reviews');
     await query.query('ALTER TABLE tenants DROP COLUMN contracting_tenant_id, DROP COLUMN contractor_enabled');
+    await query.query('ALTER TABLE routes DROP COLUMN reference_setup_points');
     await query.query('ALTER TABLE reference_walks DROP COLUMN location_notice_acknowledged_at');
   }
 }
