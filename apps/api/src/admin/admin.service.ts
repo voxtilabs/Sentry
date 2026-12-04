@@ -339,17 +339,18 @@ export class AdminService {
   }
 
   async createUser(input: CreateTenantUserDto) {
-    if (!input.email && !input.username) {
+    const companyCodeOnly = input.role === 'GUARDIA' && !input.email && !input.username && !input.password;
+    if (!companyCodeOnly && !input.email && !input.username) {
       throw new BadRequestException('Debes indicar correo o nombre de usuario');
     }
-    if (!input.email && !input.password) {
+    if (!companyCodeOnly && !input.email && !input.password) {
       throw new BadRequestException('La credencial sin correo requiere una clave inicial');
     }
     if (input.role === 'GUARDIA') {
       await this.assertGuardQuotaAvailable();
     }
     const userId = randomUUID();
-    const provisionalPassword = input.email
+    const provisionalPassword = input.email || companyCodeOnly
       ? randomBytes(32).toString('base64url')
       : input.password!;
     const passwordHash = await hash(provisionalPassword, {
@@ -365,7 +366,7 @@ export class AdminService {
         [
           userId,
           input.email?.toLowerCase() ?? null,
-          input.username?.toLowerCase() ?? null,
+          companyCodeOnly ? `guard.${userId}` : input.username?.toLowerCase() ?? null,
           passwordHash,
           input.givenName,
           input.familyName,

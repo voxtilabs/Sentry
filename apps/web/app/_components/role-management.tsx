@@ -3,7 +3,7 @@
 import { GuardContactFields, guardContactInput, type GuardContact } from './guard-contact-fields';
 import { operationRequest } from './operations-client';
 
-import { FormEvent, useEffect, useDeferredValue, useMemo, useState, useTransition } from 'react';
+import { FormEvent, useEffect, useDeferredValue, useMemo, useRef, useState, useTransition } from 'react';
 import { useRouter } from 'next/navigation';
 import { SummaryStats } from './summary-stats';
 import { formatearEntero } from './stats-charts-data';
@@ -319,6 +319,10 @@ export function AdminManagement({
   const [editingUserId, setEditingUserId] = useState<string | null>(null);
   const [guardProfile, setGuardProfile] = useState<GuardContact>();
   const [createRole, setCreateRole] = useState('GUARDIA');
+  const [guardCredentials, setGuardCredentials] = useState(false);
+  const [creatingUser, setCreatingUser] = useState(false);
+  const creatingRef = useRef(false);
+  const [createFeedback, setCreateFeedback] = useState<{ text:string; error?:boolean }>();
   useEffect(() => {
     setGuardProfile(undefined);
     const target = users.find(user => user.id === editingUserId);
@@ -353,29 +357,45 @@ export function AdminManagement({
 
   async function createUser(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
+    if (creatingRef.current) return;
     const form = event.currentTarget;
     const data = new FormData(form);
     const nfcCardUid = data.get('nfcCardUid')?.toString().trim();
-    const response = await apiRequest(`${apiUrl}/admin/users`, 'POST', {
-      ...(data.get('role') === 'GUARDIA' ? guardContactInput(data) : {}),
-      givenName: data.get('givenName'),
-      familyName: data.get('familyName'),
-      email: data.get('email') || undefined,
-      username: data.get('username') || undefined,
-      role: data.get('role'),
-      password: data.get('password') || undefined,
-      nfcCardUid: nfcCardUid || undefined,
-    });
-    if (!response.ok) return setMessage(await responseMessage(response));
-    const result = (await response.json()) as { invitationSent: boolean };
-    form.reset();
-    setCreateRole('GUARDIA');
-    setMessage(
-      result.invitationSent
+    const role = data.get('role');
+    const usePersonalAccess = role !== 'GUARDIA' || guardCredentials;
+    creatingRef.current = true;
+    setCreatingUser(true);
+    setCreateFeedback(undefined);
+    try {
+      const response = await apiRequest(`${apiUrl}/admin/users`, 'POST', {
+        ...(role === 'GUARDIA' ? guardContactInput(data) : {}),
+        givenName: data.get('givenName')?.toString().trim(),
+        familyName: data.get('familyName')?.toString().trim(),
+        ...(usePersonalAccess ? {
+          email: data.get('email')?.toString().trim() || undefined,
+          username: data.get('username')?.toString().trim() || undefined,
+          password: data.get('password') || undefined,
+        } : {}),
+        role,
+        nfcCardUid: nfcCardUid || undefined,
+      });
+      if (!response.ok) return setCreateFeedback({ text:await responseMessage(response), error:true });
+      const result = (await response.json()) as { invitationSent: boolean };
+      form.reset();
+      setCreateRole('GUARDIA');
+      setGuardCredentials(false);
+      setCreateFeedback({ text: result.invitationSent
         ? 'Usuario creado. La invitación fue enviada a su correo.'
-        : 'Usuario creado. Entrega la credencial por un canal seguro.',
-    );
-    startTransition(() => router.refresh());
+        : role === 'GUARDIA' && !usePersonalAccess
+          ? 'Guardia creado. Asígnale un recinto para que pueda hacer rondas con el código de empresa.'
+          : 'Usuario creado. Entrega la credencial por un canal seguro.' });
+      startTransition(() => router.refresh());
+    } catch {
+      setCreateFeedback({ text:'Se interrumpió la conexión al crear el usuario. Revisa la lista antes de volver a intentarlo.', error:true });
+    } finally {
+      creatingRef.current = false;
+      setCreatingUser(false);
+    }
   }
 
   async function toggleUser(user: TenantUser) {
@@ -512,16 +532,23 @@ export function AdminManagement({
             </div>
           ) : null}
           <form className="management-form" onSubmit={createUser}>
-            <label>Nombre<input name="givenName" required /></label>
-            <label>Apellido<input name="familyName" required /></label>
+            <label>Nombre<input name="givenName" required minLength={2} maxLength={80} /></label>
+            <label>Apellido<input name="familyName" required minLength={2} maxLength={80} /></label>
             <label>Rol<select name="role" value={createRole} onChange={event => setCreateRole(event.target.value)}>
               <option value="GUARDIA">Guardia</option><option value="SUPERVISOR">Supervisor</option></select></label>
             {createRole === 'GUARDIA' && <GuardContactFields />}
             <label>Tarjeta NFC (código físico opcional)<input name="nfcCardUid" placeholder="Ej: 04A1B2C3D4" /></label>
-            <label>Correo (opcional)<input name="email" type="email" /></label>
-            <label>Usuario (si no tiene correo)<input name="username" minLength={4} /></label>
-            <label>Clave inicial (solo sin correo)<input name="password" type="password" minLength={12} autoComplete="new-password" /></label>
-            <button className="primary-button" disabled={pending}>Crear usuario</button>
+            {createRole === 'GUARDIA' && <label><input type="checkbox" checked={guardCredentials}
+              onChange={event => setGuardCredentials(event.target.checked)} /> Agregar credenciales personales (opcional)</label>}
+            {(createRole !== 'GUARDIA' || guardCredentials) && <>
+              <label>Correo (opcional)<input name="email" type="email" /></label>
+              <label>Usuario (si no tiene correo)<input name="username" minLength={4} /></label>
+              <label>Clave inicial (solo sin correo)<input name="password" type="password" minLength={12} autoComplete="new-password" /></label>
+            </>}
+            <button className="primary-button" disabled={pending || creatingUser}>
+              {creatingUser ? 'Creando…' : createRole === 'GUARDIA' ? 'Crear guardia' : 'Crear supervisor'}
+            </button>
+            {createFeedback && <p className="management-message" role={createFeedback.error ? 'alert' : 'status'}>{createFeedback.text}</p>}
           </form>
         </section>
       </div>
