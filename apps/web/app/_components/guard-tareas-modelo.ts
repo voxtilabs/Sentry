@@ -159,12 +159,7 @@ export interface RespuestaTareaEnCola {
   checkpointId: string | null;
   value: string;
   notes?: string;
-  /**
-   * Hora del TELÉFONO al responder. **No viaja en el POST**: la API valida con
-   * `forbidNonWhitelisted`, así que un campo que el DTO no declara devuelve 400
-   * y se lleva el lote entero. Queda acá para que la pantalla pueda decir cuándo
-   * se respondió mientras el servidor no acepte ese dato.
-   */
+  /** Hora del teléfono al responder. Vacía si se recuperó un borrador sin esa hora. */
   respondidaAt: string;
   /** Clave de la foto en el almacén persistente, si la tarea exige foto. */
   clientPhotoId?: string;
@@ -452,7 +447,7 @@ export function recuperarCapturasTareas(estado: EstadoTareas, items: readonly It
       (item.responseType === 'ok_falla' && ['ok', 'falla'].includes(value));
     if (automatica && (!tareaExigeFoto(item, value) || borrador.fotos.length >= cantidadesDeFotos(item).min)) {
       siguiente = responderTarea(siguiente, { item, value, fotos: borrador.fotos,
-        clientScanId: borrador.clientScanId, respondidaAt: new Date().toISOString() });
+        clientScanId: borrador.clientScanId, respondidaAt: '' });
     }
   }
   return siguiente;
