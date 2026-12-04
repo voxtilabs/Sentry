@@ -12,7 +12,7 @@ import { CompanyContext } from '../auth/company-context';
 import type Redis from 'ioredis';
 import { AdminService } from '../admin/admin.service';
 import type { AuthService } from '../auth/auth.service';
-import type { MailService } from '../mail/mail.service';
+import type { MailService } from '../auth/mail.service';
 import type { GuardQuotaService } from '../operations/guard-quota.service';
 import { ReferenceService } from './reference.service';
 import type { ReferencePointDto } from './reference.dto';
@@ -53,10 +53,11 @@ describeDb('ronda patrón y relevo con PostgreSQL/RLS reales',()=>{
   const sample=():ReferencePointDto=>({clientPointId:randomUUID(),recordedAt:new Date().toISOString(),latitude:-33.4,longitude:-70.6,accuracyM:3,
     stationary:true,accelSamples:200,gyroSamples:200,satellitesUsed:12,speedMps:0,accelRmsG:0.01,gyroRmsRadS:0.01});
   it('crea recinto y ruta con permisos reales y guarda las primeras coordenadas del punto',async()=>ctx.run(q,tenant,async()=>{
+    const firstUid='0445ABABABCDEF', secondUid='0445ABABABCDF0';
     const input={
       setupId:randomUUID(),name:'Recinto de prueba',branchName:'Santiago',address:'Avenida Prueba 100',
       routeName:'Ronda nueva',estimatedDurationMin:15,
-      points:[{name:'Entrada',uid:'0445ABABABCDEF',requiresPhoto:true},{name:'Patio',uid:'0445ABABABCDF0'}],
+      points:[{name:'Entrada',uid:firstUid,requiresPhoto:true},{name:'Patio',uid:secondUid}],
     };
     const setup=await service.setup(input,user);
     expect(await service.setup(input,user)).toEqual(setup);
@@ -71,7 +72,7 @@ describeDb('ronda patrón y relevo con PostgreSQL/RLS reales',()=>{
     const point=sample();
     await service.samples(capture.id,[point,sample()],user);
     const mark=(uid:string)=>({uid,clientScanId:randomUUID(),scannedAt:point.recordedAt});
-    await expect(service.scan(capture.id,mark(input.points[1].uid),user)).rejects.toBeInstanceOf(ConflictException);
+    await expect(service.scan(capture.id,mark(secondUid),user)).rejects.toBeInstanceOf(ConflictException);
     for(const checkpoint of input.points) await service.scan(capture.id,mark(checkpoint.uid),user);
     await service.finish(capture.id,user);
     expect(await q.query(`SELECT c.latitude,c.longitude FROM checkpoints c JOIN route_checkpoints rc
