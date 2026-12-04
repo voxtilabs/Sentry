@@ -20,7 +20,7 @@ import { QueryFailedError } from 'typeorm';
 import { AuditService } from '../audit/audit.service';
 import { AuthService } from '../auth/auth.service';
 import { readCompanyCard, writeCompanyCard } from '../auth/company-card-management';
-import { companyCodeLookup, companyCodeStatus, generateCompanyCode, renewCompanyCode, renewSiteCode, siteCodeStatus } from '../auth/company-code';
+import { companyCodeLookup, companyCodeStatus, generateCompanyCode, newSiteAccessCode, renewCompanyCode } from '../auth/company-code';
 import { createAuthActionToken } from '../auth/auth-action-token';
 import { MailService } from '../auth/mail.service';
 import { filasDe } from '../consent/sql-result';
@@ -166,12 +166,6 @@ export const SQL_ASIGNAR_TARJETA_NFC_ADMIN =
 export class AdminService {
   companyCard() { return readCompanyCard(this.tenantContext.manager); }
   companyCode() { return companyCodeStatus(this.tenantContext.manager); }
-  guardSiteCode(siteId: string) { return siteCodeStatus(this.tenantContext.manager,siteId); }
-  async renewGuardSiteCode(siteId: string, contexto: ContextoEscritura) {
-    const result=await renewSiteCode(this.tenantContext.manager,siteId);
-    await this.registrar(contexto,'recinto.codigo_actualizado','site','Se actualizó el código de acceso del recinto',siteId);
-    return result;
-  }
   rememberCode(code: string) { return rememberCompanyCode(this.tenantContext.manager, code, companyCodeLookup(code)); }
   renewCompanyCode() { return renewCompanyCode(this.tenantContext.manager); }
   setCompanyCard(cardUid: string) { return writeCompanyCard(this.tenantContext.manager, cardUid); }
@@ -635,10 +629,12 @@ export class AdminService {
 
   async createSite(input: CreateSiteDto, supervisorId?: string) {
     const siteId = randomUUID();
+    const access = newSiteAccessCode();
     await this.tenantContext.manager.query(
       `INSERT INTO sites (
-        id, tenant_id, branch_name, name, address, latitude, longitude, timezone
-      ) VALUES ($1, app_tenant_id(), $2, $3, $4, $5, $6, $7)`,
+        id, tenant_id, branch_name, name, address, latitude, longitude, timezone,
+        guard_access_code_hash, guard_access_code_encrypted
+      ) VALUES ($1, app_tenant_id(), $2, $3, $4, $5, $6, $7, $8, $9)`,
       [
         siteId,
         input.branchName,
@@ -647,6 +643,8 @@ export class AdminService {
         input.latitude ?? null,
         input.longitude ?? null,
         input.timezone ?? 'America/Santiago',
+        access.lookup,
+        access.encrypted,
       ],
     );
     if (supervisorId) {
@@ -1222,8 +1220,7 @@ export class AdminService {
       | 'punto.modificado'
       | 'etiqueta.registrada'
       | 'etiqueta.retirada'
-      | 'recinto.eliminado'
-      | 'recinto.codigo_actualizado',
+      | 'recinto.eliminado',
     entityType: 'checkpoint' | 'tag' | 'site',
     resumen: string,
     entityId?: string,

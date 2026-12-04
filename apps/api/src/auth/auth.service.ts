@@ -38,6 +38,7 @@ import type {
 import { AUTH_REDIS } from './redis.provider';
 import { CompanyContext, companyContextKey, type CompanyGuard } from './company-context';
 import { companyCodeLookup, siteCodeLookup } from './company-code';
+import { decryptCompanyCode } from './company-code-display';
 import { DEFAULT_GUARD_SITE } from './guard-site';
 import type { AuthenticatedUser } from './auth.guard';
 
@@ -319,6 +320,19 @@ export class AuthService {
     return {currentTenantId:user.tenant_id,companies:rows.map(row=>({tenantId:row.tenant_id,tenantName:row.tenant_name,tenantSlug:row.tenant_slug,role:row.role_key,sites:row.sites})),
       groups: groups.map(group => ({ id: group.id, name: group.name, companyIds: group.company_ids }))};
 
+  }
+
+  async staffSiteCodes(user: AuthenticatedUser) {
+    if (user.role !== 'ADMIN' && user.role !== 'SUPERVISOR') {
+      throw new ForbiddenException('Acceso de administración o supervisión requerido.');
+    }
+    const rows = await this.actorQuery<Array<{ site_id:string; lookup:string; encrypted:Buffer }>>(
+      user,'SELECT * FROM staff_guard_site_codes()',
+    );
+    return rows.flatMap(row=>{
+      const code=decryptCompanyCode(row.encrypted,row.lookup);
+      return code ? [{siteId:row.site_id,code}] : [];
+    });
   }
   async switchCompany(user: AuthenticatedUser, tenantId: string, device: string) {
     const portfolio = await this.staffCompanies(user);

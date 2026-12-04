@@ -176,14 +176,6 @@ export class AdminController {
     return this.admin.updateSite(params.siteId, input);
   }
 
-  @Get('sites/:siteId/guard-code') @Header('Cache-Control','no-store') @Permissions('tenant:sites:manage')
-  guardSiteCode(@Param() params: SiteParam) { return this.admin.guardSiteCode(params.siteId); }
-
-  @Post('sites/:siteId/guard-code') @Header('Cache-Control','no-store') @Permissions('tenant:sites:manage')
-  renewGuardSiteCode(@Param() params: SiteParam, @Req() request: Autenticado) {
-    return this.admin.renewGuardSiteCode(params.siteId,{actorId:request.user.sub});
-  }
-
   @Patch('sites/:siteId/active')
   @Permissions('tenant:sites:manage')
   setSiteActive(@Param() params: SiteParam, @Body() input: UpdateActiveDto) {

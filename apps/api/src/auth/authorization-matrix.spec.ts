@@ -135,6 +135,7 @@ const ENDPOINT_AUTHORIZATION: readonly EndpointAuthorization[] = [
   secured(AuthController, 'revokeAllSessions', ['account:sessions:manage'], ALL_ROLES),
   // The service and actor-bound SQL functions further restrict staff/owner scope.
   secured(AuthController, 'companies', ['account:sessions:manage'], ALL_ROLES),
+  secured(AuthController, 'siteCodes', ['tenant:dashboard:read'], ['ADMIN','SUPERVISOR']),
   secured(AuthController, 'switchCompany', ['account:sessions:manage'], ALL_ROLES),
   secured(AuthController, 'supervisionDirectory', ['account:sessions:manage'], ALL_ROLES),
   secured(AuthController, 'setSupervisionAccess', ['account:sessions:manage'], ALL_ROLES),
@@ -157,8 +158,6 @@ const ENDPOINT_AUTHORIZATION: readonly EndpointAuthorization[] = [
   secured(AdminController, 'updateSite', ['tenant:sites:manage'], ['ADMIN'], true),
   secured(AdminController, 'setSiteActive', ['tenant:sites:manage'], ['ADMIN'], true),
   secured(AdminController, 'deleteSite', ['tenant:sites:manage'], ['ADMIN'], true),
-  secured(AdminController, 'guardSiteCode', ['tenant:sites:manage'], ['ADMIN'], true),
-  secured(AdminController, 'renewGuardSiteCode', ['tenant:sites:manage'], ['ADMIN'], true),
   secured(AdminController, 'listBusinessHours', ['tenant:sites:manage'], ['ADMIN'], true),
   secured(AdminController, 'replaceBusinessHours', ['tenant:sites:manage'], ['ADMIN'], true),
   secured(AdminController, 'listHolidays', ['tenant:sites:manage'], ['ADMIN'], true),

@@ -77,6 +77,9 @@ export class AuthController {
   @Get('companies') @Header('Cache-Control','no-store') @Permissions('account:sessions:manage')
   companies(@Req() request: Request & {user:AuthenticatedUser}) {return this.auth.staffCompanies(request.user);}
 
+  @Get('site-codes') @Header('Cache-Control','no-store') @Permissions('tenant:dashboard:read')
+  siteCodes(@Req() request: Request & {user:AuthenticatedUser}) {return this.auth.staffSiteCodes(request.user);}
+
   @Post('switch-company') @HttpCode(HttpStatus.OK) @Permissions('account:sessions:manage')
   async switchCompany(@Body() input:SwitchCompanyDto,@Req() request:Request & {user:AuthenticatedUser},@Res({passthrough:true}) response:Response) {
     const session=await this.auth.switchCompany(request.user,input.tenantId,request.get('user-agent')??'Dispositivo desconocido');

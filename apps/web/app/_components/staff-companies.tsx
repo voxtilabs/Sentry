@@ -6,6 +6,7 @@ import { operationRequest, operationError } from './operations-client';
 import { openStaffCompany, STAFF_COMPANY_CHANGE_KEY } from './company-navigation';
 import { staffViewQuery, supervisorSiteView } from './panel-navigation';
 import { useSummaryGroups } from './supervisor-summary-groups';
+import { SiteGuardCode, useSiteGuardCodes } from './site-guard-codes';
 import { staffCompanyLabel, staffSiteLabel } from './staff-site-labels';
 
 const API = process.env.NEXT_PUBLIC_API_URL ?? '/api';
@@ -113,6 +114,7 @@ export function CompanySwitcher({ role, activeView, siteId, webSupervisor, overv
 }
 
 export function StaffSites({ apiUrl, siteId }: { apiUrl: string; siteId?: string | undefined }) {
+  const { codes, codeError } = useSiteGuardCodes(apiUrl);
   const { data, error, setError } = useStaffPortfolio(apiUrl);
   const [busy, setBusy] = useState('');
   const current = data?.companies.find(company => company.tenantId === data.currentTenantId);
@@ -160,6 +162,7 @@ export function StaffSites({ apiUrl, siteId }: { apiUrl: string; siteId?: string
   return <section className="management-card management-wide staff-sites">
     <div className="card-heading"><h2>{siteId ? 'Acciones del recinto' : 'Todos mis recintos'}</h2></div>
     {error && <p role="alert">{error}</p>}
+    {codeError && <p className="form-note" role="alert">No se pudieron consultar los códigos de los recintos.</p>}
     {!data && !error && <p role="status">Consultando tus recintos…</p>}
     {current?.role === 'SUPERVISOR' && (!siteId || editable?.id === siteId) && <details>
       <summary>{siteId ? 'Editar datos del recinto' : `Crear recinto en ${staffCompanyLabel(current)}`}</summary>
@@ -178,7 +181,10 @@ export function StaffSites({ apiUrl, siteId }: { apiUrl: string; siteId?: string
           return <div key={company.tenantId}>
             {!sites.length && <p className="form-note">Sin recintos asignados.</p>}
             {sites.map(site => <article className="staff-site-row" key={site.id}>
-              <div><strong>{site.name}</strong><small>{section.companies.length > 1 ? staffCompanyLabel(company) : site.branchName}</small></div>
+              <div>
+                <strong>{site.name}</strong><small>{section.companies.length > 1 ? staffCompanyLabel(company) : site.branchName}</small>
+                <SiteGuardCode code={codes.get(site.id)} />
+              </div>
               <div className="row-actions">
                 <button type="button" className="secondary-button" disabled={!!busy} onClick={() => void open(company, site.id, 'terreno')}>Puntos y etiquetas</button>
                 <button type="button" className="secondary-button" disabled={!!busy} onClick={() => void open(company, site.id, 'monitoreo')}>Seguimiento en vivo</button>
