@@ -21,13 +21,13 @@ function usableFix({latitude,longitude,accuracyM}:Partial<ReferenceFix>):Referen
   return {latitude,longitude,accuracyM};
 }
 
-async function retryPointLocation(client:ClientePuente):Promise<ReferenceFix|undefined> {
+async function retryPointLocation(client:ClientePuente, timeoutMs: number):Promise<ReferenceFix|undefined> {
   const walkId=crypto.randomUUID();
   const started=Date.now();
   try {
     const state=await client.referencia({action:'start',walkId,maxDurationSeconds:60});
     if (!state.active) return;
-    while (Date.now()-started<9000) {
+    while (Date.now()-started < timeoutMs) {
       const pending=await client.referencia({action:'pending',walkId});
       const fix=pending.points.find(point=>Date.parse(point.recordedAt)>=started && usableFix(point));
       if(fix) return usableFix(fix);
@@ -105,7 +105,16 @@ export function ReferencePatrol({apiUrl,inApp,admin}:{apiUrl:string;inApp:boolea
     if(!client) throw new Error('Abre SentryCore en Android para leer la etiqueta.');
     const permission=await client.pedirPermiso('ubicacion',true).catch(()=>undefined);
     const scan=await scanUid('Acerca el teléfono a la etiqueta y mantenlo quieto');
-    return {uid:scan.uid,fix:usableFix(scan) ?? (permission?.estado==='concedido' ? await retryPointLocation(client) : undefined)};
+    return {uid:scan.uid,fix:usableFix(scan) ?? (permission?.estado==='concedido' ? await retryPointLocation(client,12000) : undefined)};
+  }
+  async function measureSetupPoint() {
+    const client=bridge.current;
+    if(!client) throw new Error('Abre SentryCore en Android para medir la ubicación.');
+    const permission=await client.pedirPermiso('ubicacion',true);
+    if(permission.estado!=='concedido') throw new Error('Activa el permiso de ubicación precisa para SentryCore.');
+    const fix=await retryPointLocation(client,20000);
+    if(!fix) throw new Error('El GPS no alcanzó 30 m de precisión. Quédate junto al punto, comprueba que la ubicación esté activa y vuelve a medir.');
+    return fix;
   }
   async function start(resume=false){
     setBusy(true);setError('');
@@ -168,7 +177,7 @@ export function ReferencePatrol({apiUrl,inApp,admin}:{apiUrl:string;inApp:boolea
         <button type="button" className="primary-button" onClick={()=>setSetup(true)}>Crear recinto y ruta nueva</button>
       </div>}
       {setup && <>
-        <ReferenceSetup {...(supported ? {readTag:scanSetupPoint} : {})}
+        <ReferenceSetup {...(supported ? {readTag:scanSetupPoint,measureFix:measureSetupPoint} : {})}
           create={async input => {
             const created=await api<{routeId:string}>('/setup',input);
             await load();

@@ -138,7 +138,7 @@ export function SiteManagement({
       isActive: !site.isActive,
     });
     if (!response.ok) return setMessage(await responseMessage(response));
-    setMessage(site.isActive ? 'Recinto dado de baja.' : 'Recinto reactivado.');
+    setMessage(site.isActive ? 'Recinto dado de baja. Sus etiquetas, configuración e historial siguen guardados.' : 'Recinto reactivado.');
     startTransition(() => router.refresh());
   }
 
@@ -153,10 +153,9 @@ export function SiteManagement({
    */
   async function deleteSite(site: TenantSite) {
     const seguro = window.confirm(
-      `¿Eliminar el recinto "${site.name}"?\n\n` +
-        'Se borran sus puntos de control, etiquetas, rutas y horarios. No se puede deshacer.\n\n' +
-        'Si el recinto tiene rondas o novedades registradas, el sistema no va a dejar: ' +
-        'en ese caso dalo de baja.',
+      `¿Eliminar definitivamente el recinto "${site.name}"?\n\n` +
+        'Se borran sus puntos, rutas, horarios y capturas de ronda patrón. Sus etiquetas quedan disponibles para reutilizarlas. No se puede deshacer.\n\n' +
+        'Para conservar rondas operativas, novedades o visitas registradas, usa Dar de baja.',
     );
     if (!seguro) return;
     const response = await jsonRequest(`${apiUrl}/admin/sites/${site.id}`, 'DELETE');
@@ -314,7 +313,7 @@ export function SiteManagement({
                     {/* Eliminar va al final y en ultimo lugar visual: dar de
                         baja es lo que resuelve casi todos los casos, y esto
                         solo funciona en recintos sin historia. */}
-                    <button className="danger-button" onClick={() => void deleteSite(site)}>Eliminar</button>
+                    <button className="danger-button" onClick={() => void deleteSite(site)}>Eliminar definitivamente</button>
                   </div>
                 </article>
               ))}

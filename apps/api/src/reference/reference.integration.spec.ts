@@ -11,14 +11,18 @@ import type { AuditService } from '../audit/audit.service';
 import { CompanyContext } from '../auth/company-context';
 import type Redis from 'ioredis';
 import { AdminService } from '../admin/admin.service';
+import { ChecklistsService } from '../checklists/checklists.service';
+import type { EventsStreamService } from '../events-stream/events-stream.service';
+import type { MailQueueService } from '../mail/mail-queue.service';
 import type { AuthService } from '../auth/auth.service';
 import type { MailService } from '../auth/mail.service';
 import type { GuardQuotaService } from '../operations/guard-quota.service';
 import { ReferenceService } from './reference.service';
-import type { ReferencePointDto } from './reference.dto';
+import type { ReferencePointDto, ReferenceSetupDto } from './reference.dto';
 const describeDb=process.env.DATABASE_TEST_URL?describe:describe.skip;
 describeDb('ronda patrón y relevo con PostgreSQL/RLS reales',()=>{
   let db:DataSource,q:QueryRunner,ctx:TenantContextService,service:ReferenceService;
+  let admin: AdminService;
   let tenant:string,otherTenant:string,site:string,route:string,user:AuthenticatedUser,guard:string,walk:string;
   let points:string[],uids:string[];
   const policy=jest.fn(),rules={effective:jest.fn(async()=>DEFAULT_PATROL_RULES)} as unknown as RulesService;
@@ -45,8 +49,9 @@ describeDb('ronda patrón y relevo con PostgreSQL/RLS reales',()=>{
     await q.query('SET LOCAL ROLE sentrycore_app');ctx=new TenantContextService();
     policy.mockResolvedValue({consent:{granted:true}});
     const audit={record:jest.fn().mockResolvedValue(undefined)} as unknown as AuditService;
-    const admin=new AdminService(ctx,{} as AuthService,{} as MailService,audit,{} as GuardQuotaService);
-    service=new ReferenceService(ctx,new SupervisorService(ctx,rules,audit),{policy} as unknown as GpsPolicyService,rules,admin);
+    admin=new AdminService(ctx,{} as AuthService,{} as MailService,audit,{} as GuardQuotaService);
+    const checklists = new ChecklistsService(ctx, {} as MailQueueService, rules, {} as EventsStreamService);
+    service=new ReferenceService(ctx,new SupervisorService(ctx,rules,audit),{policy} as unknown as GpsPolicyService,rules,admin,checklists);
     walk=await ctx.run(q,tenant,async()=> (await service.start(route,user)).id);
   });
   afterEach(async()=>{await q.rollbackTransaction();await q.release()});
@@ -94,6 +99,45 @@ describeDb('ronda patrón y relevo con PostgreSQL/RLS reales',()=>{
     expect(result.checkpoints[1]?.estimate?.latitude).toBeCloseTo(-33.411,6);
     expect(result.points).toHaveLength(2);
     expect(await q.query('SELECT count(gps_fix)::int AS fixes FROM reference_scans WHERE walk_id=$1',[walk])).toEqual([{fixes:2}]);
+  }));
+  it('guarda las preguntas y sus fotos por punto, y permite reutilizar los NFC al eliminar la configuración', async () => ctx.run(q, tenant, async () => {
+    const input: ReferenceSetupDto = {
+      setupId: randomUUID(), name: 'Recinto con tareas', branchName: 'Santiago', address: 'Avenida Prueba 101',
+      routeName: 'Ruta con evidencia', estimatedDurationMin: 15, points: [
+        { name: 'Portón', uid: '0445ABABABCD11', tasks: [{ label: '¿Quedó cerrado?', responseType: 'si_no', requiresPhoto: true }] },
+        { name: 'Patio', uid: '0445ABABABCD22', tasks: [{ label: '¿Alguna observación?', responseType: 'texto' }] },
+        { name: 'Salida', uid: '0445ABABABCD33', fix: { latitude: -33.39, longitude: -70.59, accuracyM: 8 },
+          tasks: [{ label: 'Fotografía la salida', responseType: 'foto' }] },
+      ],
+    };
+    const setup = await service.setup(input, user);
+    expect(await service.setup(input, user)).toEqual(setup);
+    const items = await q.query(`SELECT c.name, c.latitude, i.response_type, i.requires_photo
+      FROM checklist_items i JOIN checkpoints c ON c.id=i.checkpoint_id
+      JOIN checklist_templates t ON t.id=i.template_id WHERE t.site_id=$1 ORDER BY i.position`, [setup.siteId]);
+    expect(items).toEqual([
+      { name: 'Portón', latitude: null, response_type: 'si_no', requires_photo: true },
+      { name: 'Patio', latitude: null, response_type: 'texto', requires_photo: false },
+      { name: 'Salida', latitude: '-33.390000', response_type: 'foto', requires_photo: true },
+    ]);
+    const shift = randomUUID();
+    await q.query(`INSERT INTO shifts(id,tenant_id,site_id,name,starts_at,ends_at)
+      VALUES($1,$2,$3,'Noche','20:00','08:00')`, [shift, tenant, setup.siteId]);
+    await q.query(`INSERT INTO shift_patterns(tenant_id,shift_id,route_id,patrols_per_shift,min_gap_minutes)
+      VALUES($1,$2,$3,4,10)`, [tenant, shift, setup.routeId]);
+    await service.finish(walk, user, true);
+    const capture = await service.start(setup.routeId, user, true);
+    const observation = sample();
+    await service.samples(capture.id, [observation], user);
+    await service.scan(capture.id, { uid: input.points[0].uid, clientScanId: randomUUID(), scannedAt: observation.recordedAt }, user);
+    await service.finish(capture.id, user, true);
+    await expect(admin.deleteSite(setup.siteId)).resolves.toEqual({ deleted: true, id: setup.siteId });
+    expect(await q.query('SELECT id FROM reference_walks WHERE id=$1', [capture.id])).toEqual([]);
+    expect(await q.query('SELECT id FROM checklist_templates WHERE site_id=$1', [setup.siteId])).toEqual([]);
+    expect(await q.query('SELECT id FROM tags WHERE uid=ANY($1)', [input.points.map(point => point.uid)])).toEqual([]);
+    const recreated = await service.setup({ ...input, setupId: randomUUID() }, user);
+    expect(recreated.siteId).not.toBe(setup.siteId);
+    await expect(admin.deleteSite(site)).resolves.toEqual({ deleted: true, id: site });
   }));
   it('guarda etiquetas en orden y calcula una coordenada distinta por punto antes de finalizar',async()=>ctx.run(q,tenant,async()=>{
     const now=Date.now();
