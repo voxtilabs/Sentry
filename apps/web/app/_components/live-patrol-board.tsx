@@ -15,7 +15,9 @@ interface LivePatrol {
   gpsEnabled: boolean;
   position: null | { latitude: number; longitude: number; recordedAt: string; accuracyM: number | null;maxAccuracyM?:number|null };
 }
-interface LiveResponse { refreshedAt: string; pollAfterMs: number; patrols: LivePatrol[]; guardArrivals?: Array<{ guardId: string; guardName: string; enteredAt: string }> }
+interface LiveResponse { refreshedAt: string; pollAfterMs: number; patrols: LivePatrol[]; guardArrivals?: Array<{
+  guardId:string;guardName:string;enteredAt:string;expectedExitAt?:string;exitedAt?:string|null;siteName?:string|null;
+}> }
 
 export function LivePatrolBoard({
   apiUrl,
@@ -60,9 +62,12 @@ export function LivePatrolBoard({
     <div className="card-heading"><div><span className="eyebrow">Actualización cada 5 segundos</span><h2>Rondas en vivo</h2></div><span className="status-pill">{patrols.filter((p) => p.status === 'en_curso').length} en curso</span></div>
     {error && <p className="live-error" role="alert">{error}</p>}
     {data?.guardArrivals?.length ? <details className="guard-arrivals" open>
-      <summary>Ingresos de guardias · últimas 24 h</summary>
+      <summary>Jornadas de guardias · últimas 24 h</summary>
       <ul>{data.guardArrivals.map(entry => <li key={entry.guardId}>
-        <strong>{entry.guardName}</strong> ingresó a las <time dateTime={entry.enteredAt}>{clock(entry.enteredAt)}</time>
+        <strong>{entry.guardName}</strong>{entry.siteName ? ` · ${entry.siteName}` : ''}
+        {' · Ingreso '}<time dateTime={entry.enteredAt}>{clock(entry.enteredAt)}</time>
+        {entry.exitedAt ? <> · Salida registrada <time dateTime={entry.exitedAt}>{clock(entry.exitedAt)}</time></>
+          : entry.expectedExitAt ? <> · Salida estimada <time dateTime={entry.expectedExitAt}>{clock(entry.expectedExitAt)}</time> · Sin cierre registrado</> : null}
       </li>)}</ul>
     </details> : null}
     {tileUrl && positions.length > 0 ? <LiveGuardMap positions={positions} tileUrl={tileUrl} attribution={attribution} /> : (

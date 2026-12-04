@@ -4,7 +4,7 @@ import { useRouter } from 'next/navigation';
 
 import { forgetOfflineRound, prepareOfflineScreen } from './guard-offline-session';
 import { DivulgacionUbicacion } from './divulgacion-ubicacion';
-import { useEffect, useState, useTransition } from 'react';
+import { useEffect, useState } from 'react';
 
 import type { CheckpointKind } from '@sentrycore/shared';
 
@@ -117,7 +117,6 @@ export function GuardHome({ data, apiUrl }: { data: GuardHomeData; apiUrl: strin
   const { guardarRutaOffline, pedirPermiso, fase } = puente;
   const [starting, setStarting] = useState(false);
   const [error, setError] = useState<string>();
-  const [cambiandoRecinto, cambiarRecinto] = useTransition();
   const recintoElegido = data.assignedSites?.find((site) => site.id === data.selectedSiteId);
   const rutasVoluntarias = (data.voluntaryRoutes ?? []).filter((ruta) => ruta.siteId === recintoElegido?.id);
   const [rutaElegida, setRutaElegida] = useState<string>('');
@@ -233,31 +232,7 @@ export function GuardHome({ data, apiUrl }: { data: GuardHomeData; apiUrl: strin
       ) : null}
       <section className="empty-assignment" aria-live="polite">
         <span className="empty-icon">✓</span>
-        {data.assignedSites && data.assignedSites.length > 1 ? (
-          <div className="guard-site-selector-row" style={{ marginBottom: '1.25rem', width: '100%', maxWidth: '340px' }}>
-            <label style={{ fontSize: '0.85rem', fontWeight: 600, color: '#334155', display: 'flex', flexDirection: 'column', gap: '0.35rem', textAlign: 'left' }}>
-              <span>📍 Seleccionar recinto asignado:</span>
-              <select
-                value={data.selectedSiteId ?? ''}
-                disabled={cambiandoRecinto || iniciandoVoluntaria || enRecorridoLibre}
-                onChange={(e) => {
-                  const nuevoRecinto = e.target.value;
-                  setRutaElegida('');
-                  setErrorVoluntaria(undefined);
-                  cambiarRecinto(() => router.push(`/app/guardia?siteId=${nuevoRecinto}`));
-                }}
-                style={{ width: '100%', padding: '0.5rem 0.75rem', borderRadius: '0.375rem', border: '1px solid #cbd5e1', fontSize: '0.95rem', backgroundColor: '#f8fafc', color: '#0f172a' }}
-              >
-                <option value="" disabled>Elige tu recinto</option>
-                {data.assignedSites.map((site) => (
-                  <option key={site.id} value={site.id}>
-                    {site.branchName ? `${site.branchName} · ${site.name}` : site.name}
-                  </option>
-                ))}
-              </select>
-            </label>
-          </div>
-        ) : null}
+        {recintoElegido ? <strong className="guard-site">{recintoElegido.name}</strong> : null}
         <h2>No tienes una ronda asignada</h2>
         <p>{data.message ?? 'Cuando te asignen una ronda, aparecerá aquí automáticamente.'}</p>
 
@@ -269,26 +244,6 @@ export function GuardHome({ data, apiUrl }: { data: GuardHomeData; apiUrl: strin
           * dice para que sirve, porque un guardia no tiene por que adivinar por
           * que le conviene salir a una hora que nadie le fijo.
           */}
-        {/*
-          * Que no haya ninguna en ESTE recinto no es lo mismo que no haber
-          * ninguna. Reportado en terreno: «eliminó el botón de ronda
-          * voluntaria, quedó solo el de ronda libre» — era cierto, el recinto
-          * recien creado no tenia rutas, pero la seccion desaparecia sin decir
-          * nada y se leyo como que el sistema se habia roto.
-          */}
-        {rutasVoluntarias.length === 0 && (data.voluntaryRoutesElsewhere ?? 0) > 0 ? (
-          <div className="ronda-voluntaria vacia">
-            <h3>Ronda voluntaria</h3>
-            <p>
-              {data.selectedSiteName
-                ? `En ${data.selectedSiteName} todavía no hay rondas configuradas para recorrer por tu cuenta.`
-                : 'En este recinto todavía no hay rondas configuradas para recorrer por tu cuenta.'}{' '}
-              Hay {data.voluntaryRoutesElsewhere === 1 ? 'una' : data.voluntaryRoutesElsewhere} en
-              otro recinto: cámbialo arriba para verla.
-            </p>
-          </div>
-        ) : null}
-
         {rutasVoluntarias.length > 0 ? (
           <div className="ronda-voluntaria">
             <h3>Ronda voluntaria</h3>
@@ -315,7 +270,7 @@ export function GuardHome({ data, apiUrl }: { data: GuardHomeData; apiUrl: strin
             <button
               className="primary-button"
               disabled={
-                iniciandoVoluntaria || cambiandoRecinto ||
+                iniciandoVoluntaria ||
                 (rutasVoluntarias.length > 1 && !rutasVoluntarias.some((ruta) => ruta.id === rutaElegida))
               }
               onClick={() =>
@@ -351,7 +306,7 @@ export function GuardHome({ data, apiUrl }: { data: GuardHomeData; apiUrl: strin
             </p>
             <button
               className="secondary-button"
-              disabled={enRecorridoLibre || cambiandoRecinto}
+              disabled={enRecorridoLibre}
               onClick={() =>
                 iniciarRecorridoLibre(recintoElegido.id)
               }
@@ -451,26 +406,7 @@ export function GuardHome({ data, apiUrl }: { data: GuardHomeData; apiUrl: strin
           <ConnectionStatus pendingItems={data.synchronization.pendingItems} compact />
         </div>
 
-        {data.assignedSites && data.assignedSites.length > 1 ? (
-          <div className="guard-site-selector-row" style={{ marginTop: '0.5rem', marginBottom: '0.75rem' }}>
-            <label style={{ fontSize: '0.85rem', fontWeight: 600, color: '#475569', display: 'flex', flexDirection: 'column', gap: '0.25rem' }}>
-              <span>📍 Cambiar de recinto asignado:</span>
-              <select
-                value={data.selectedSiteId ?? patrol.siteId ?? ''}
-                onChange={(e) => {
-                  router.push(`/app/guardia?siteId=${e.target.value}`);
-                }}
-                style={{ padding: '0.45rem 0.7rem', borderRadius: '0.375rem', border: '1px solid #cbd5e1', fontSize: '0.9rem', backgroundColor: '#f8fafc', color: '#0f172a' }}
-              >
-                {data.assignedSites.map((site) => (
-                  <option key={site.id} value={site.id}>
-                    {site.branchName ? `${site.branchName} · ${site.name}` : site.name}
-                  </option>
-                ))}
-              </select>
-            </label>
-          </div>
-        ) : null}
+
 
         <span className="eyebrow">Tu tarea ahora</span>
         <h2>Ronda en {patrol.siteName}</h2>

@@ -11,6 +11,7 @@ import { isUUID } from 'class-validator';
 import type { Request } from 'express';
 import { from, lastValueFrom, type Observable } from 'rxjs';
 import { DataSource } from 'typeorm';
+import { DEFAULT_GUARD_SITE } from '../../auth/guard-site';
 
 import {
   SKIP_TENANT_CONTEXT,
@@ -22,6 +23,8 @@ interface AuthenticatedRequest extends Request {
   user?: {
     sub?: string;
     tenant_id?: string;
+    role?: string;
+    site_id?: string;
   };
 }
 
@@ -80,7 +83,8 @@ export class TenantContextInterceptor implements NestInterceptor {
       throw new UnauthorizedException('Se requiere una sesion con tenant valido');
     }
 
-    return from(this.executeInTenantTransaction(userId, tenantId, next));
+    const site = request.user?.role==='GUARDIA' ? request.user.site_id??null : undefined;
+    return from(this.executeInTenantTransaction(userId, tenantId, next, undefined, site));
   }
 
   private async executeInTenantTransaction(
@@ -88,6 +92,7 @@ export class TenantContextInterceptor implements NestInterceptor {
     tenantId: string,
     next: CallHandler,
     supportAccessId?: string,
+    guardSiteId?: string|null,
   ): Promise<unknown> {
     const queryRunner = this.dataSource.createQueryRunner();
     await queryRunner.connect();
@@ -110,9 +115,15 @@ export class TenantContextInterceptor implements NestInterceptor {
       // Soporte auditado conserva el camino fail-safe: opera bajo RLS, pero no
       // comparte cache con una sesion tenant ordinaria.
       const operation = () => lastValueFrom(next.handle());
+      if(guardSiteId===null) {
+        const [site]=await queryRunner.query<Array<{id:string}>>(DEFAULT_GUARD_SITE,[userId]);
+        guardSiteId=site?.id;
+      }
       const result = supportAccessId
         ? await this.context.run(queryRunner, operation)
-        : await this.context.run(queryRunner, tenantId, operation);
+        : guardSiteId
+          ? await this.context.run(queryRunner,tenantId,operation,guardSiteId)
+          : await this.context.run(queryRunner, tenantId, operation);
       await queryRunner.commitTransaction();
       await this.context.transactionCommitted(queryRunner);
       return result;

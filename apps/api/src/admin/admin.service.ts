@@ -20,7 +20,7 @@ import { QueryFailedError } from 'typeorm';
 import { AuditService } from '../audit/audit.service';
 import { AuthService } from '../auth/auth.service';
 import { readCompanyCard, writeCompanyCard } from '../auth/company-card-management';
-import { companyCodeLookup, companyCodeStatus, generateCompanyCode, renewCompanyCode } from '../auth/company-code';
+import { companyCodeLookup, companyCodeStatus, generateCompanyCode, renewCompanyCode, renewSiteCode, siteCodeStatus } from '../auth/company-code';
 import { createAuthActionToken } from '../auth/auth-action-token';
 import { MailService } from '../auth/mail.service';
 import { filasDe } from '../consent/sql-result';
@@ -166,6 +166,12 @@ export const SQL_ASIGNAR_TARJETA_NFC_ADMIN =
 export class AdminService {
   companyCard() { return readCompanyCard(this.tenantContext.manager); }
   companyCode() { return companyCodeStatus(this.tenantContext.manager); }
+  guardSiteCode(siteId: string) { return siteCodeStatus(this.tenantContext.manager,siteId); }
+  async renewGuardSiteCode(siteId: string, contexto: ContextoEscritura) {
+    const result=await renewSiteCode(this.tenantContext.manager,siteId);
+    await this.registrar(contexto,'recinto.codigo_actualizado','site','Se actualizó el código de acceso del recinto',siteId);
+    return result;
+  }
   rememberCode(code: string) { return rememberCompanyCode(this.tenantContext.manager, code, companyCodeLookup(code)); }
   renewCompanyCode() { return renewCompanyCode(this.tenantContext.manager); }
   setCompanyCard(cardUid: string) { return writeCompanyCard(this.tenantContext.manager, cardUid); }
@@ -1216,7 +1222,8 @@ export class AdminService {
       | 'punto.modificado'
       | 'etiqueta.registrada'
       | 'etiqueta.retirada'
-      | 'recinto.eliminado',
+      | 'recinto.eliminado'
+      | 'recinto.codigo_actualizado',
     entityType: 'checkpoint' | 'tag' | 'site',
     resumen: string,
     entityId?: string,

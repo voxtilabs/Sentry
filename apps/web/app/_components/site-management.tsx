@@ -338,6 +338,7 @@ export function SiteManagement({
                   setCoordinates={setSiteEditCoordinates}
                   onSubmit={updateSite}
                 />
+                {selected.isActive && <SiteGuardCode apiUrl={apiUrl} siteId={selected.id} key={selected.id} />}
               </div>
               {/* Horario habil y feriados del recinto (#68). El panel carga,
                   guarda y comprueba por su cuenta: no necesita estado del
@@ -378,6 +379,33 @@ export function SiteManagement({
       ) : null}
     </section>
   );
+}
+
+function SiteGuardCode({apiUrl,siteId}:{apiUrl:string;siteId:string}) {
+  const [status,setStatus]=useState<{configured:boolean;code:string|null}>();
+  const [busy,setBusy]=useState(false);
+  const [error,setError]=useState('');
+  const url=`${apiUrl}/admin/sites/${siteId}/guard-code`;
+  async function load(renew=false) {
+    if(renew&&status?.configured&&!window.confirm('¿Renovar el código de este recinto? El código anterior dejará de servir para abrir una sesión nueva.')) return;
+    setBusy(true);setError('');
+    try {
+      const response=await fetch(url,{...requestOptions(), ...(renew ? {method:'POST'} : {})});
+      if(!response.ok) throw new Error(await responseMessage(response));
+      setStatus(await response.json() as {configured:boolean;code:string|null});
+    } catch(cause) {
+      setError(cause instanceof Error ? cause.message : 'No pudimos consultar el código.');
+    } finally {setBusy(false);}
+  }
+  return <section className="management-card">
+    <h3>Acceso del teléfono del recinto</h3>
+    <p className="form-note">Ingresa este código en el teléfono del recinto. Los guardias usan sus cuentas asignadas.</p>
+    {status?.configured && status.code ? <p><strong>{status.code}</strong></p> : null}
+    {status && !status.configured ? <p>Este recinto todavía no tiene código propio.</p> : null}
+    {!status ? <button type="button" className="secondary-button" disabled={busy} onClick={()=>void load()}>Consultar código</button>
+      : <button type="button" className="secondary-button" disabled={busy} onClick={()=>void load(true)}>{status.configured ? 'Renovar código' : 'Generar código'}</button>}
+    {error ? <p role="alert">{error}</p> : null}
+  </section>;
 }
 
 function SiteGeneralForm({ site, pending, coordinates, setCoordinates, onSubmit }: { site: TenantSite; pending: boolean; coordinates: Coordinates; setCoordinates: (value: Coordinates) => void; onSubmit: (event: FormEvent<HTMLFormElement>) => void }) {

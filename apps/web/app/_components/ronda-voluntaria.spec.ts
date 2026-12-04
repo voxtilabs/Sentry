@@ -38,10 +38,11 @@ describe('ronda voluntaria en la app del guardia', () => {
         })),
       },
     }));
-    expect(render()).toContain('Elige tu recinto');
+    expect(render()).not.toContain('Elige tu recinto');
     expect(render()).not.toContain('Iniciar ronda voluntaria');
     expect(render()).not.toContain('Empezar recorrido libre');
     for (const site of sites) {
+      expect(render(site.id)).not.toContain('Seleccionar recinto asignado');
       expect(render(site.id)).toContain('Iniciar ronda voluntaria en ' + site.name);
       expect(render(site.id)).not.toContain('¿Qué ronda vas a hacer?');
     }

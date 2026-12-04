@@ -12,6 +12,7 @@ interface TenantExecutionContext {
    * Nunca se obtiene de DTOs, query params ni de RulesService.
    */
   tenantId: string | null;
+  guardSiteId?: string | undefined;
   afterCommit: AfterCommitCallback[];
 }
 
@@ -26,11 +27,13 @@ export class TenantContextService {
     queryRunner: QueryRunner,
     authenticatedTenantId: string,
     operation: () => Promise<T>,
+    guardSiteId?: string,
   ): Promise<T>;
   run<T>(
     queryRunner: QueryRunner,
     tenantOrOperation: string | (() => Promise<T>),
     maybeOperation?: () => Promise<T>,
+    guardSiteId?: string,
   ): Promise<T> {
     const authenticatedTenantId =
       typeof tenantOrOperation === 'string' ? tenantOrOperation : null;
@@ -47,6 +50,7 @@ export class TenantContextService {
     const context: TenantExecutionContext = {
       queryRunner,
       tenantId: authenticatedTenantId,
+      guardSiteId,
       afterCommit: [],
     };
     this.pendingByRunner.set(queryRunner, context);
@@ -56,6 +60,10 @@ export class TenantContextService {
   /** Tenant autenticado del contexto servidor; null fuera de una transaccion enlazada. */
   get tenantId(): string | null {
     return this.storage.getStore()?.tenantId ?? null;
+  }
+
+  get guardSiteId(): string | undefined {
+    return this.storage.getStore()?.guardSiteId;
   }
 
   /**
