@@ -181,7 +181,7 @@ describe('responder sin señal', () => {
     });
 
     expect(tareasPendientesDeSubir(estado)).toBe(1);
-    expect(loteParaEnviar(estado)).toEqual([{ itemId: 'tarea-temperatura', value: '4' }]);
+    expect(loteParaEnviar(estado)).toEqual([{ itemId: 'tarea-temperatura', value: '4', respondedAtDevice: RESPONDIDA_AT }]);
   });
 
   it('sin señal la cola queda INTACTA: no se pierde una sola respuesta', async () => {
@@ -247,7 +247,7 @@ describe('responder sin señal', () => {
 
     // La corrección vale mientras no haya salido: esa respuesta no llegó a
     // ninguna parte todavía.
-    expect(loteParaEnviar(estado)).toEqual([{ itemId: 'tarea-temperatura', value: '5' }]);
+    expect(loteParaEnviar(estado)).toEqual([{ itemId: 'tarea-temperatura', value: '5', respondedAtDevice: RESPONDIDA_AT }]);
   });
 
   it('lo que el servidor ya aceptó no se vuelve a encolar', () => {
@@ -317,7 +317,7 @@ describe('la foto obligatoria de la tarea', () => {
     const estado = anotarFotoDeTarea(respondidaConFoto(), 'foto-cliente-1', 'foto-servidor-1');
 
     expect(loteParaEnviar(estado)).toEqual([
-      { itemId: 'tarea-refrigerador', value: 'ok', photoId: 'foto-servidor-1' },
+      { itemId: 'tarea-refrigerador', value: 'ok', photoId: 'foto-servidor-1', respondedAtDevice: RESPONDIDA_AT },
     ]);
   });
 
@@ -379,6 +379,7 @@ describe('la foto obligatoria de la tarea', () => {
         value: 'falla',
         notes: 'Portón forzado',
         photoId: 'foto-servidor-2',
+        respondedAtDevice: RESPONDIDA_AT,
       },
     ]);
   });

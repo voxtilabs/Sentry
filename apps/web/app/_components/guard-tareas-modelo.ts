@@ -196,6 +196,7 @@ export interface EstadoTareas {
 export interface RespuestaParaEnviar {
   itemId: string;
   value: string;
+  respondedAtDevice?: string;
   notes?: string;
   photoId?: string;
   photoIds?: string[];
@@ -306,6 +307,8 @@ export function loteParaEnviar(estado: EstadoTareas): RespuestaParaEnviar[] {
     .map((respuesta) => ({
       itemId: respuesta.itemId,
       value: respuesta.value,
+      ...(Number.isFinite(Date.parse(respuesta.respondidaAt))
+        ? { respondedAtDevice: new Date(respuesta.respondidaAt).toISOString() } : {}),
       ...(respuesta.notes ? { notes: respuesta.notes } : {}),
       ...(respuesta.photoId ? { photoId: respuesta.photoId } : {}),
       ...(respuesta.fotos?.length ? { photoIds: respuesta.fotos.map((foto) => foto.photoId!) } : {}),

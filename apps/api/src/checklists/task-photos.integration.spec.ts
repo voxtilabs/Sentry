@@ -75,6 +75,31 @@ conBase('fotos múltiples y versiones contra PostgreSQL con RLS', () => {
     expect(r.results[0]?.status).toBe('rechazado');
     expect(await runner.query(`SELECT * FROM checklist_responses WHERE item_id=$1`, [t.itemId])).toEqual([]);
   }));
+  it('conserva la hora de respuesta del lote y rechaza horas del teléfono incompatibles con la ronda', async () => transaccion(async (service, runner) => {
+    await runner.query(`UPDATE checklist_templates SET is_active=false`);
+    await runner.query(`UPDATE patrols SET started_at=now()-interval '20 minutes' WHERE id=$1`, [patrol]);
+    await service.createTemplate({ name: 'Hora de respuesta', siteId: site, items: [
+      { label: 'Primera respuesta', responseType: 'si_no' },
+      { label: 'Segunda respuesta', responseType: 'si_no' },
+      { label: 'Versión anterior', responseType: 'si_no' },
+    ] });
+    const vista = await service.templateForPatrol(patrol, guard);
+    if (!vista.hasChecklist) throw new Error('Falta plantilla');
+    const [a,b,c] = vista.template.items;
+    const [reloj]: Array<{ registrada: Date; futura: Date }> = await runner.query(
+      `SELECT now()-interval '5 minutes' AS registrada,now()+interval '3 hours' AS futura`);
+    if (!reloj) throw new Error('Falta el reloj del servidor');
+    const { registrada, futura } = reloj;
+    const guardadas = await service.saveResponses(patrol, guard, { responses: [
+      { itemId: a!.id, value: 'si', respondedAtDevice: registrada.toISOString() },
+      { itemId: b!.id, value: 'si', respondedAtDevice: futura.toISOString() },
+      { itemId: c!.id, value: 'si' },
+    ] });
+    expect(guardadas.results.map(r => r.status)).toEqual(['aplicado','aplicado','aplicado']);
+    const rows = await runner.query(SQL_TAREAS_DEL_TURNO, [patrol]);
+    expect(rows.map((r: { responded_at_device: Date | null }) => r.responded_at_device)).toEqual([registrada,null,null]);
+    expect(rows[0].responded_at.getTime()-registrada.getTime()).toBe(5*60_000);
+  }));
   it('dos tareas del mismo punto necesitan tres fotos cada una, seis en total, y conservan el reenvío offline', async () => transaccion(async (service, runner) => {
     await runner.query('UPDATE checklist_templates SET is_active=false');
     await service.createTemplate({ name: 'Tres fotos por tarea', siteId: site, items: [

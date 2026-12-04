@@ -777,6 +777,11 @@ function lineasDeEntrada(
   if (entrada.tipo === 'tarea' && entrada.tarea) {
     const tarea = entrada.tarea;
     lineas.push({ texto: tarea.etiqueta, negrita: true });
+    if (tarea.origenHora === 'foto') {
+      lineas.push({ texto: 'Hora de la última foto de esta tarea', tamano: 8 });
+    } else if (tarea.origenHora === 'servidor') {
+      lineas.push({ texto: 'Hora de recepción · sin hora registrada de respuesta', tamano: 8 });
+    }
     if (tarea.respuesta !== null) {
       // El valor va TAL CUAL quedo guardado: el informe no puede decir algo
       // distinto de lo que el guardia vio en el teléfono.

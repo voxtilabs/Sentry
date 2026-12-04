@@ -528,7 +528,7 @@ async function subirFoto(
 export async function enviarRespuestasDeTareas(
   apiUrl: string,
   patrolId: string,
-  responses: readonly { itemId: string; value: string; notes?: string; photoId?: string; photoIds?: string[] }[],
+  responses: readonly { itemId: string; value: string; respondedAtDevice?: string; notes?: string; photoId?: string; photoIds?: string[] }[],
 ): Promise<ResultadoTareaSync[] | undefined> {
   if (sinRed()) return undefined;
 
