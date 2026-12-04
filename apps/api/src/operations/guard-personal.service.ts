@@ -2,7 +2,7 @@ import { filasDe } from '../consent/sql-result';
 import { BadRequestException, ConflictException, ForbiddenException, Injectable, NotFoundException } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { createCipheriv, createDecipheriv, createHash, randomBytes } from 'node:crypto';
-import { normalizarRun } from '@sentrycore/shared';
+import { MENSAJE_RUT_GUARDIA, normalizarRutGuardia } from '@sentrycore/shared';
 import type { AuthenticatedUser } from '../auth/auth.guard';
 import { TenantContextService } from '../database/tenant-context/tenant-context.service';
 import { AuditService } from '../audit/audit.service';
@@ -12,10 +12,9 @@ type Contacts = { phone: string; emergencyName: string; emergencyPhone: string }
 const emptyContacts: Contacts = { phone: '', emergencyName: '', emergencyPhone: '' };
 type Actor=Pick<AuthenticatedUser,'sub'|'role'>;
 export function normalizeGuardRut(value:string):string|null {
-  const raw=value.trim().toUpperCase().replace(/[.\s-]/g,'');
-  if(!raw)return null;
-  const valid=normalizarRun(raw.slice(0,-1)+'-'+raw.slice(-1));
-  if(!valid)throw new BadRequestException('Revisa el RUT y su dígito verificador.');
+  if(!value.trim())return null;
+  const valid=normalizarRutGuardia(value);
+  if(!valid)throw new BadRequestException(MENSAJE_RUT_GUARDIA);
   return valid;
 }
 export function encryptGuardRut(value:string,key:Buffer,context:string):Buffer {

@@ -12,5 +12,6 @@ export * from './branding';
 export * from './domain';
 
 export * from './visits';
+export * from './guard-rut';
 
 export * from './staff-access';
