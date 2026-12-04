@@ -413,6 +413,23 @@ describe('construirInformeRonda · tareas del turno', () => {
     expect(informe.tareas[0]!.horaPedida).toBe('11:00');
   });
 
+  it('distingue hora de respuesta, foto y recepción en un lote sincronizado al cierre', () => {
+    const recepcion = new Date('2026-12-03T04:43:12-03:00');
+    const captura = new Date('2026-12-03T04:26:47-03:00');
+    const respuesta = new Date('2026-12-03T04:26:51-03:00');
+    const informe = construirInformeRonda(entrada({
+      tareas: [
+        respondida({ item_id: 'hora-dispositivo', responded_at: recepcion, responded_at_device: respuesta }),
+        respondida({ item_id: 'hora-foto', responded_at: recepcion, photo_id: 'foto-1' }),
+        respondida({ item_id: 'hora-recepcion', responded_at: recepcion }),
+      ],
+      fotos: [foto('foto-1', 'pt-1', { taken_at_device: captura })],
+    }));
+    expect(informe.tareas.map(t => [t.respondidaEn, t.origenHora])).toEqual([
+      [respuesta, 'dispositivo'], [captura, 'foto'], [recepcion, 'servidor'],
+    ]);
+  });
+
   it('sin hora pedida la tarea vale para cualquier momento de la ronda', () => {
     const informe = construirInformeRonda(entrada({ tareas: [tarea()] }));
     expect(informe.tareas[0]!.horaPedida).toBeNull();

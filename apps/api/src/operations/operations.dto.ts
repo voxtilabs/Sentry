@@ -48,5 +48,7 @@ export class PatrolPdfQuery {
 
 export class CloseReviewDto {
   @Transform(({ value }: { value: unknown }) => typeof value === 'string' ? value.trim() : value)
-  @IsString() @Length(3, 300) note!: string;
+  @IsString()
+  @Length(3, 300)
+  note!: string;
 }

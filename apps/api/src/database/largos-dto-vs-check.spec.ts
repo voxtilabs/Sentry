@@ -56,6 +56,7 @@ type Cobertura =
  * migracion, no cuando la API devuelva 500 en produccion.
  */
 const COBERTURA: Record<string, Cobertura> = {
+  '1796328001000-PatrolReviewAndClientScope.ts:note': { via: 'dto', archivo: 'operations/operations.dto.ts', campo: 'note' },
   '1795284000000-CompanyGroups.ts:name': { via: 'dto', archivo: 'platform/company-groups.controller.ts', campo: 'name' },
   '1792706402000-VisitorAccess.ts:given_names': { via: 'dto', archivo: 'visits/visits.dto.ts', campo: 'givenNames' },
   '1792706402000-VisitorAccess.ts:family_names': { via: 'dto', archivo: 'visits/visits.dto.ts', campo: 'familyNames' },

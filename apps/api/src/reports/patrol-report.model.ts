@@ -113,6 +113,7 @@ export interface TareaRow {
   photo_ids?: string[] | null;
   late_minutes: number | string | null;
   responded_at: Date | null;
+  responded_at_device?: Date | null;
 }
 
 // ------------------------------------------------------------------- modelo
@@ -185,6 +186,7 @@ export interface TareaInforme {
   readonly respuesta: string | null;
   readonly observacion: string | null;
   readonly respondidaEn: Date | null;
+  readonly origenHora: 'dispositivo' | 'foto' | 'servidor' | null;
   /** Si esta respuesta tenia que traer foto (por la tarea o por ser falla). */
   readonly exigeFoto: boolean;
   readonly fotoId: string | null;
@@ -350,7 +352,8 @@ export function construirInformeRonda(entrada: EntradaModelo): InformeRonda {
 
   // El orden de las tareas lo decide la consulta (hora pedida, despues posicion
   // en la plantilla) y aca se respeta: reordenar seria una segunda verdad.
-  const tareasInforme = tareas.map((tarea) => armarTarea(tarea, numeroPorPunto));
+  const capturas = new Map(fotos.map(foto => [foto.id, foto.taken_at_device]));
+  const tareasInforme = tareas.map((tarea) => armarTarea(tarea, numeroPorPunto, capturas));
   const tareaPorFoto = new Map<string, TareaInforme>();
   for (const tarea of tareasInforme) {
     for (const id of tarea.fotoIds) tareaPorFoto.set(id, tarea);
@@ -464,6 +467,7 @@ function minutosEntre(inicio: Date | null, fin: Date | null): number | null {
 function armarTarea(
   tarea: TareaRow,
   numeroPorPunto: ReadonlyMap<string, number>,
+  capturas: ReadonlyMap<string, Date | null>,
 ): TareaInforme {
   const respondida = tarea.response_id !== null && tarea.response_id !== undefined;
   const fallo = respondida && tarea.failed === true;
@@ -476,6 +480,13 @@ function armarTarea(
     respondida &&
     (tarea.requires_photo === true || (fallo && tarea.requires_photo_on_fail === true));
   const atrasoMinutos = aMinutos(tarea.late_minutes);
+  let ultimaFoto: Date | null = null;
+  if (respondida && !tarea.responded_at_device) {
+    for (const id of fotoIds) {
+      const captura = capturas.get(id);
+      if (captura && (!ultimaFoto || captura > ultimaFoto)) ultimaFoto = captura;
+    }
+  }
 
   return {
     itemId: tarea.item_id,
@@ -489,7 +500,8 @@ function armarTarea(
       : tarea.response_type === 'si_no' ? tarea.value === 'si' ? 'Sí' : 'No'
         : tarea.response_type === 'foto' ? 'Fotos registradas' : tarea.value : null,
     observacion: tarea.notes?.trim() || null,
-    respondidaEn: tarea.responded_at ?? null,
+    respondidaEn: tarea.responded_at_device ?? ultimaFoto ?? tarea.responded_at ?? null,
+    origenHora: tarea.responded_at_device ? 'dispositivo' : ultimaFoto ? 'foto' : tarea.responded_at ? 'servidor' : null,
     exigeFoto,
     fotoId,
     fotoIds,

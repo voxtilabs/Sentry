@@ -101,6 +101,7 @@ interface FilaPlantilla {
 interface FilaRonda {
   id: string;
   status?: string;
+  started_at: Date | null;
   tenant_id: string;
   site_id: string;
   shift_id: string | null;
@@ -418,8 +419,10 @@ export class ChecklistsService {
 
       const insertadas = await this.tenantContext.manager.query<Array<{ id: string }>>(
         `INSERT INTO checklist_responses (
-          tenant_id, patrol_id, item_id, value, notes, failed, photo_id, late_minutes
-        ) VALUES (app_tenant_id(), $1, $2, $3, $4, $5, $6, $7)
+          tenant_id, patrol_id, item_id, value, notes, failed, photo_id, late_minutes, responded_at_device
+        ) VALUES (app_tenant_id(), $1, $2, $3, $4, $5, $6, $7,
+          CASE WHEN $8::timestamptz BETWEEN $9::timestamptz - interval '2 minutes' AND now() + interval '2 minutes'
+            THEN $8::timestamptz ELSE NULL END)
         ON CONFLICT (tenant_id, patrol_id, item_id) DO NOTHING
         RETURNING id`,
         [
@@ -433,6 +436,8 @@ export class ChecklistsService {
           // REVOKE UPDATE sobre checklist_responses, asi que no existe la opcion
           // de "calcularlo despues".
           veredicto.minutosDeAtraso,
+          respuesta.respondedAtDevice ?? null,
+          ronda.started_at ?? null,
         ],
       );
       const guardada = insertadas[0];
@@ -534,7 +539,7 @@ export class ChecklistsService {
 
   private async rondaDelGuardia(patrolId: string, guardId: string): Promise<FilaRonda> {
     const filas = await this.tenantContext.manager.query<FilaRonda[]>(
-      `SELECT p.id, p.status, p.tenant_id, p.site_id, a.shift_id, p.checklist_template_id
+      `SELECT p.id, p.status, p.started_at, p.tenant_id, p.site_id, a.shift_id, p.checklist_template_id
        FROM patrols p
        LEFT JOIN shift_assignments a
          ON a.tenant_id = p.tenant_id AND a.id = p.shift_assignment_id
@@ -571,11 +576,9 @@ export class ChecklistsService {
    *    en una sola transaccion (`TenantContextInterceptor`). Asi que este
    *    `ahora` es EXACTAMENTE el que el INSERT dejara en `responded_at`:
    *    `late_minutes` y `responded_at` no pueden contarse historias distintas.
-   *    Es tambien la razon de medir contra el reloj del servidor y no contra el
-   *    del telefono: `checklist_responses` no guarda hora del dispositivo ni
-   *    medicion de desfase, y aceptar la del telefono sin corregirla (ver
-   *    `sync/device-clock.ts`) dejaria que atrasar el reloj sirviera para llegar
-   *    siempre a tiempo.
+   *    La hora declarada por el teléfono se conserva como evidencia de cuándo
+   *    se respondió. El cálculo de atraso usa el reloj del servidor para que
+   *    no dependa de cambios en el reloj del teléfono.
    *
    * La ventana de referencia es la del TURNO cuando la ronda cuelga de una
    * asignacion —el turno es el contenedor, igual que en `app_stats_service_day`—

@@ -5,9 +5,11 @@ import {
   ArrayUnique,
   IsArray,
   IsBoolean,
+  IsISO8601,
   IsOptional,
   IsString,
   IsUUID,
+  Matches,
   MaxLength,
   MinLength,
   ValidateNested,
@@ -22,6 +24,11 @@ export class ChecklistResponseDto {
   @MinLength(1)
   @MaxLength(500)
   value!: string;
+
+  @IsOptional()
+  @IsISO8601({ strict: true })
+  @Matches(/T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:\d{2})$/)
+  respondedAtDevice?: string;
 
   @IsOptional()
   @IsString()

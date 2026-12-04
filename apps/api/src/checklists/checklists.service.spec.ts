@@ -305,6 +305,8 @@ describe('ChecklistsService — respuestas y aviso de falla (#129)', () => {
         false,
         'foto-ronda',
         null,
+        null,
+        null,
       ],
     );
   });

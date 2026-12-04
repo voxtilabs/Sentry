@@ -129,7 +129,8 @@ export const SQL_TAREAS_DEL_TURNO = `
     (SELECT array_agg(rp.photo_id ORDER BY rp.position)
        FROM checklist_response_photos rp WHERE rp.tenant_id = r.tenant_id AND rp.response_id = r.id) AS photo_ids,
     r.late_minutes,
-    r.responded_at
+    r.responded_at,
+    r.responded_at_device
   FROM checklist_items i
   JOIN elegida e ON e.template_id = i.template_id
   LEFT JOIN checklist_responses r
@@ -337,7 +338,7 @@ export class PatrolReportService {
       this.raizEvidencia,
       tenantId,
       patrolId,
-      incluirAnexo ? 'informe-ronda-v2-anexo.pdf' : 'informe-ronda-v2.pdf',
+      incluirAnexo ? 'informe-ronda-v3-anexo.pdf' : 'informe-ronda-v3.pdf',
     );
   }
 
