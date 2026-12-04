@@ -1497,3 +1497,5 @@ a.stats-boton { display: inline-flex; align-items: center; }
 .supervision-company { border: 1px solid var(--line); border-radius: 5px; margin: 1rem 0; padding: 1rem; }
 .staff-site-check { display: flex; gap: .7rem; align-items: center; min-height: 44px; }
 .staff-site-check input[type='checkbox'] { width: 1.15rem; height: 1.15rem; }
+
+.site-guard-code code { margin-inline-start: .3rem; font-weight: 700; letter-spacing: .04em; color: var(--ink); }

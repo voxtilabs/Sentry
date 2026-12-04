@@ -8,6 +8,9 @@ import {AuthService} from './auth.service';
 import type {MailService} from './mail.service';
 import type {AuthenticatedUser} from './auth.guard';
 import {PortfolioService} from '../dashboard/portfolio.service';
+import {siteCodeLookup} from './company-code';
+import {encryptCompanyCode} from './company-code-display';
+import {DEFAULT_GUARD_SITE} from './guard-site';
 const database=process.env.DATABASE_TEST_URL&&process.env.REDIS_TEST_URL?describe:describe.skip;
 database('staff portfolio and assignment permissions on PostgreSQL/RLS + Redis',()=>{
  let db:DataSource,q:QueryRunner,redis:Redis,auth:AuthService;
@@ -32,6 +35,24 @@ database('staff portfolio and assignment permissions on PostgreSQL/RLS + Redis',
   const restricted=await auth.staffCompanies(user(sup,'SUPERVISOR'));expect(restricted.companies).toHaveLength(1);expect(restricted.companies[0]?.sites.map(s=>s.id)).toEqual([siteA]);
   expect(JSON.stringify(own)).not.toContain('password');
   await expect(auth.staffCompanies(user(guard,'GUARDIA'))).rejects.toBeInstanceOf(ForbiddenException);await expect(auth.staffCompanies(user(platform,'SUPERADMIN',null))).rejects.toBeInstanceOf(ForbiddenException);
+ });
+ it('reveals fixed codes only for the administrative or supervisor scope of the actor',async()=>{
+  await q.query('RESET ROLE');
+  const codes=[[siteA,'SITEA12345'],[siteA2,'SITED12345'],[siteB,'SITEB12345'],[siteC,'SITEC12345']] as const;
+  for(const [site,code] of codes){
+   const lookup=siteCodeLookup(code);
+   await q.query('UPDATE sites SET guard_access_code_hash=$2,guard_access_code_encrypted=$3 WHERE id=$1',
+    [site,lookup,encryptCompanyCode(code,lookup)]);
+  }
+  await q.query('UPDATE sites SET guard_access_is_dedicated=true WHERE id=$1',[siteA]);
+  for(const site of [siteA,siteA2]) await q.query('INSERT INTO guard_sites(tenant_id,guard_id,site_id) VALUES($1,$2,$3)',[a,guard,site]);
+  await q.query('SET LOCAL ROLE sentrycore_app');
+  expect(await auth.staffSiteCodes(user(owner,'ADMIN'))).toEqual(expect.arrayContaining(codes.slice(0,3).map(([siteId,code])=>({siteId,code}))));
+  expect(await auth.staffSiteCodes(user(owner,'ADMIN'))).toHaveLength(3);
+  expect(await auth.staffSiteCodes(user(sup,'SUPERVISOR'))).toEqual([{siteId:siteA,code:codes[0][1]}]);
+  await expect(auth.staffSiteCodes(user(guard,'GUARDIA'))).rejects.toBeInstanceOf(ForbiddenException);
+  await q.query("SELECT set_config('app.tenant_id',$1,true)",[a]);
+  expect(await q.query(DEFAULT_GUARD_SITE,[guard])).toEqual([{id:siteA2}]);
  });
  it('abre una empresa autorizada en el acceso web del supervisor y conserva la selección explícita para la app',async()=>{
   const identity=sup+'@example.test';
@@ -82,7 +103,7 @@ database('staff portfolio and assignment permissions on PostgreSQL/RLS + Redis',
  it('fails closed without actor and exposes no PUBLIC function execution',async()=>{
   await q.query("SELECT set_config('app.user_id','',true)");expect(await q.query('SELECT * FROM staff_company_portfolio()')).toEqual([]);
   const [roles]=await q.query('SELECT rolsuper,rolbypassrls FROM pg_roles WHERE rolname=current_user');expect(roles).toEqual({rolsuper:false,rolbypassrls:false});
-  expect(await q.query(`SELECT proname FROM pg_proc p,LATERAL aclexplode(p.proacl) x WHERE proname IN('staff_company_portfolio','supervision_access_directory','set_supervision_access') AND x.grantee=0 AND x.privilege_type='EXECUTE'`)).toEqual([]);
+  expect(await q.query(`SELECT proname FROM pg_proc p,LATERAL aclexplode(p.proacl) x WHERE proname IN('staff_company_portfolio','staff_guard_site_codes','supervision_access_directory','set_supervision_access') AND x.grantee=0 AND x.privilege_type='EXECUTE'`)).toEqual([]);
  });
  it('consolida solo recintos autorizados del grupo con rondas, calidad y tareas históricas',async()=>{
   await q.query("SELECT set_config('app.user_id',$1,true)",[platform]);
