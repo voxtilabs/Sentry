@@ -1,9 +1,10 @@
 import { randomUUID } from 'node:crypto';
-import type { ConfigService } from '@nestjs/config';
+import { ConfigService } from '@nestjs/config';
 import type { Request } from 'express';
 import type Redis from 'ioredis';
 import { Client } from 'pg';
 import type { DataSource, QueryRunner } from 'typeorm';
+import { AdminController } from '../admin/admin.controller';
 import { AdminService } from '../admin/admin.service';
 import type { AuditService } from '../audit/audit.service';
 import { hashAuthActionToken } from '../auth/auth-action-token';
@@ -11,6 +12,7 @@ import type { AuthService } from '../auth/auth.service';
 import type { MailService } from '../auth/mail.service';
 import { TenantContextService } from '../database/tenant-context/tenant-context.service';
 import { GuardQuotaService } from '../operations/guard-quota.service';
+import { GuardPersonalService } from '../operations/guard-personal.service';
 import type { RulesService } from '../rules/rules.service';
 import { DEFAULT_PATROL_RULES } from '@sentrycore/shared';
 import { CommercialTrialController, TRIAL_LANDING_ORIGIN } from './commercial-trial.controller';
@@ -36,6 +38,7 @@ withDatabase('Prueba comercial con PostgreSQL y los permisos reales de aplicaciÃ
   afterAll(async () => { await db.end(); });
 
   beforeEach(async () => {
+    jest.replaceProperty(process, 'env', { ...process.env, LOGIN_CODE_PEPPER: 'commercial-trial-test-pepper-unused-outside-tests' });
     await db.query('BEGIN');
     actor = randomUUID();
     await db.query(`INSERT INTO users(id, email, given_name, family_name, password_hash)
@@ -135,12 +138,25 @@ withDatabase('Prueba comercial con PostgreSQL y los permisos reales de aplicaciÃ
     const ctx = new TenantContextService();
     const rules = { effective: async () => DEFAULT_PATROL_RULES } as unknown as RulesService;
     const invite = jest.fn().mockResolvedValue({estado:'encolado',jobId:'prueba'});
+    const audit = { record: jest.fn().mockResolvedValue(undefined) } as unknown as AuditService;
     const admin = new AdminService(ctx,{} as AuthService,{invitation:invite} as unknown as MailService,
-      {} as AuditService,new GuardQuotaService(ctx,rules));
+      audit,new GuardQuotaService(ctx,rules));
+    const personal = new GuardPersonalService(ctx, new ConfigService({ JWT_SECRET: 'fixture-key' }), audit);
+    const accounts = new AdminController(admin, personal);
+    const demoAdmin = { sub: rows[0].id, tenant_id: tenant, role: 'ADMIN' as const };
+    const adminRequest = { user: demoAdmin } as Parameters<AdminController['createUser']>[1];
     const guard = { givenName:'Guardia',familyName:'De prueba',role:'GUARDIA' as const };
-    const [first, second] = await ctx.run(runner, tenant, async () => [await admin.createUser(guard), await admin.createUser(guard)]);
+    const [first, second] = await ctx.run(runner, tenant, async () => [
+      await accounts.createUser(guard, adminRequest),
+      await accounts.createUser({ ...guard, rut: '12.345.678â€“5' }, adminRequest),
+    ]);
     expect(first.invitationSent || second.invitationSent).toBe(false);
     expect(first.id).not.toBe(second.id);
+    await ctx.run(runner, tenant, async () => {
+      expect((await personal.read(first.id, demoAdmin)).rut).toBeNull();
+      expect((await personal.read(second.id, demoAdmin)).rut).toBe('12345678-5');
+      await expect(accounts.createUser({ ...guard, rut: '12.345.678-1' }, adminRequest)).rejects.toThrow('dÃ­gito verificador');
+    });
     expect(await query(`SELECT u.username::text,u.email::text FROM users u JOIN memberships m ON m.user_id=u.id
       WHERE m.role_key='GUARDIA' AND m.tenant_id=$1 ORDER BY u.username`,[tenant])).toEqual(
       [`guard.${first.id}`,`guard.${second.id}`].sort().map(username=>({username,email:null})),
