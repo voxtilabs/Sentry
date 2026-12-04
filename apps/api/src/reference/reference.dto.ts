@@ -5,10 +5,16 @@ export class StartReferenceDto {
   @IsUUID() routeId!: string;
   @IsOptional() @IsBoolean() noticeAccepted?: boolean;
 }
+export class ReferenceNfcFixDto {
+  @IsNumber() @Min(-90) @Max(90) latitude!: number;
+  @IsNumber() @Min(-180) @Max(180) longitude!: number;
+  @IsNumber() @Min(0.01) @Max(30) accuracyM!: number;
+}
 class ReferenceCheckpointSetup {
   @IsString() @Length(2,120) name!: string;
   @Matches(/^(?:[A-F0-9]{8}|[A-F0-9]{14}|[A-F0-9]{20})$/) uid!: string;
   @IsOptional() @IsBoolean() requiresPhoto?: boolean;
+  @IsOptional() @ValidateNested() @Type(() => ReferenceNfcFixDto) fix?: ReferenceNfcFixDto;
 }
 export class ReferenceSetupDto extends CreateSiteDto {
   @IsUUID() setupId!: string;
@@ -40,4 +46,5 @@ export class ReferenceScanDto {
   @IsUUID() clientScanId!: string;
   @IsString() @Matches(/^[0-9A-F]{4,64}$/) uid!: string;
   @IsISO8601({ strict: true }) scannedAt!: string;
+  @IsOptional() @ValidateNested() @Type(() => ReferenceNfcFixDto) fix?: ReferenceNfcFixDto;
 }

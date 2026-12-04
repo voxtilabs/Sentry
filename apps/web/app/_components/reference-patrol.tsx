@@ -3,17 +3,44 @@ import { useEffect, useRef, useState } from 'react';
 import { crearClientePuente, type ClientePuente } from '../_lib/bridge/web-client';
 import type { ReferenceState } from '../_lib/bridge/protocol';
 import { TareasTurnoEditor } from './tareas-turno-editor';
-import { ReferenceSetup } from './reference-setup';
+import { ReferenceSetup, type ReferenceFix } from './reference-setup';
 import { pedirApi } from './guard-outbox';
 interface Walk { site_id: string; checkpoints?:Array<{id:string;name:string;uids:string[]}>; id:string; deadline:string; target_accuracy_m:number; status:string }
 interface Detail { walk:Walk; checkpoints:Array<{id:string;name:string;position:number;scans:number;estimate:{accuracyM:number;samples:number;stationary:boolean}|null}>;
   points:Array<{latitude:number;longitude:number}> }
-interface Scan {clientScanId:string;uid:string;scannedAt:string}
+interface Scan {clientScanId:string;uid:string;scannedAt:string;fix?:ReferenceFix}
 class ReferenceApiError extends Error {
   constructor(message: string, readonly code?: string) { super(message); }
 }
 const scanKey=(id:string)=>`sentrycore.reference.scans:${id}`;
 const readScans=(id:string):Scan[]=>JSON.parse(localStorage.getItem(scanKey(id))??'[]') as Scan[];
+function usableFix({latitude,longitude,accuracyM}:Partial<ReferenceFix>):ReferenceFix|undefined {
+  if (latitude===undefined || longitude===undefined || accuracyM===undefined ||
+      !Number.isFinite(latitude) || !Number.isFinite(longitude) || !Number.isFinite(accuracyM) ||
+      Math.abs(latitude)>90 || Math.abs(longitude)>180 || accuracyM<0.01 || accuracyM>30) return;
+  return {latitude,longitude,accuracyM};
+}
+
+async function retryPointLocation(client:ClientePuente):Promise<ReferenceFix|undefined> {
+  const walkId=crypto.randomUUID();
+  const started=Date.now();
+  try {
+    const state=await client.referencia({action:'start',walkId,maxDurationSeconds:60});
+    if (!state.active) return;
+    while (Date.now()-started<9000) {
+      const pending=await client.referencia({action:'pending',walkId});
+      const fix=pending.points.find(point=>Date.parse(point.recordedAt)>=started && usableFix(point));
+      if(fix) return usableFix(fix);
+      if(!pending.active) return;
+      await new Promise(resolve=>setTimeout(resolve,750));
+    }
+  } catch { return undefined; }
+  finally {
+    await client.referencia({action:'stop',walkId}).catch(()=>undefined);
+    const pending=await client.referencia({action:'pending',walkId}).catch(()=>undefined);
+    if(pending?.points.length) await client.referencia({action:'ack',walkId,pointIds:pending.points.map(point=>point.clientPointId)}).catch(()=>undefined);
+  }
+}
 
 export function ReferencePatrol({apiUrl,inApp,admin}:{apiUrl:string;inApp:boolean;admin:boolean}) {
   const bridge=useRef<ClientePuente|null>(null),signatureReady=useRef(false),busySync=useRef(false),walkRef=useRef<Walk|null>(null);
@@ -73,6 +100,13 @@ export function ReferencePatrol({apiUrl,inApp,admin}:{apiUrl:string;inApp:boolea
     }
     return bridge.current.escanearNfc({titulo:title,timeoutMs:20000});
   }
+  async function scanSetupPoint() {
+    const client=bridge.current;
+    if(!client) throw new Error('Abre SentryCore en Android para leer la etiqueta.');
+    const permission=await client.pedirPermiso('ubicacion',true).catch(()=>undefined);
+    const scan=await scanUid('Acerca el teléfono a la etiqueta y mantenlo quieto');
+    return {uid:scan.uid,fix:usableFix(scan) ?? (permission?.estado==='concedido' ? await retryPointLocation(client) : undefined)};
+  }
   async function start(resume=false){
     setBusy(true);setError('');
     let created:Walk|null=null;
@@ -101,7 +135,8 @@ export function ReferencePatrol({apiUrl,inApp,admin}:{apiUrl:string;inApp:boolea
       for (const checkpoint of checkpoints) if (pending.some(item=>checkpoint.uids.includes(item.uid))) marked.add(checkpoint.id);
       const next=checkpoints.find(checkpoint=>!marked.has(checkpoint.id));
       if (next && !marked.has(point.id) && next.id!==point.id) throw new Error(`Primero escanea ${next.name}.`);
-      localStorage.setItem(scanKey(walk.id),JSON.stringify([...pending,{clientScanId:crypto.randomUUID(),uid:s.uid,scannedAt:s.scannedAt}]));
+      const fix=usableFix(s);
+      localStorage.setItem(scanKey(walk.id),JSON.stringify([...pending,{clientScanId:crypto.randomUUID(),uid:s.uid,scannedAt:s.scannedAt,...(fix ? {fix} : {})}]));
       setMessage('Etiqueta guardada. Mantén el teléfono quieto unos segundos para medir la posición del punto.');
       await new Promise(resolve=>setTimeout(resolve,6000));
       if(await flush(walk.id))setDetail(await api<Detail>(`/${walk.id}`));
@@ -133,14 +168,16 @@ export function ReferencePatrol({apiUrl,inApp,admin}:{apiUrl:string;inApp:boolea
         <button type="button" className="primary-button" onClick={()=>setSetup(true)}>Crear recinto y ruta nueva</button>
       </div>}
       {setup && <>
-        <ReferenceSetup {...(supported ? {readTag:async()=> (await scanUid('Acerca la etiqueta del punto')).uid} : {})}
+        <ReferenceSetup {...(supported ? {readTag:scanSetupPoint} : {})}
           create={async input => {
             const created=await api<{routeId:string}>('/setup',input);
             await load();
             setRoute(created.routeId);
             setConsent(false);
             setSetup(false);
-            setMessage('Recinto, ruta y etiquetas guardados. La ruta está lista para grabar.');
+            const pending=input.points.filter(point=>!point.fix).length;
+            setMessage(pending ? `Recinto y etiquetas guardados. ${pending} ${pending===1 ? 'punto sigue' : 'puntos siguen'} sin ubicación. Inicia la ronda patrón para medirlos.`
+              : 'Recinto, etiquetas y ubicaciones guardados. Inicia la ronda patrón para grabar el recorrido.');
           }} />
         <button type="button" className="text-button" onClick={()=>setSetup(false)}>Volver a las rutas</button>
       </>}
@@ -173,6 +210,6 @@ export function ReferencePatrol({apiUrl,inApp,admin}:{apiUrl:string;inApp:boolea
     {message?<p role="status">{message}</p>:null}{error?<p role="alert">{error}</p>:null}
     {path?<svg viewBox="0 0 400 200" role="img" aria-label="Recorrido GPS registrado" style={{width:'100%',maxHeight:300}}><polyline points={path} fill="none" stroke="currentColor" strokeWidth="2"/></svg>:null}
     {detail?<ol>{detail.checkpoints.map(p=><li key={p.id}>{p.name} · {p.estimate?`± ${p.estimate.accuracyM.toFixed(1)} m · ${p.estimate.samples} muestras${p.estimate.stationary?' en reposo':''}`:'Pendiente de escaneo y señal GPS'} {p.estimate&&p.estimate.accuracyM<=detail.walk.target_accuracy_m?'✓':''}</li>)}</ol>:null}
-    <p className="muted">Escanea los puntos en orden. Al finalizar, se guardan las mediciones y las coordenadas de los puntos nuevos creados aquí. Se conservan las coordenadas que ya tenían los puntos.</p>
+    <p className="muted">Escanea los puntos en orden. Al finalizar, se guardan el recorrido y las coordenadas nuevas. La grabación puede mejorar la ubicación tomada al vincular una etiqueta.</p>
   </section>;
 }
