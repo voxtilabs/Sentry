@@ -15,7 +15,7 @@ class ReferenceApiError extends Error {
 const scanKey=(id:string)=>`sentrycore.reference.scans:${id}`;
 const readScans=(id:string):Scan[]=>JSON.parse(localStorage.getItem(scanKey(id))??'[]') as Scan[];
 
-export function ReferencePatrol({apiUrl,inApp,canSetTasks}:{apiUrl:string;inApp:boolean;canSetTasks:boolean}) {
+export function ReferencePatrol({apiUrl,inApp,admin}:{apiUrl:string;inApp:boolean;admin:boolean}) {
   const bridge=useRef<ClientePuente|null>(null),signatureReady=useRef(false),busySync=useRef(false),walkRef=useRef<Walk|null>(null);
   const [showTasks,setShowTasks]=useState(false);
   const [setup,setSetup]=useState(false),[consent,setConsent]=useState(false);
@@ -121,6 +121,7 @@ export function ReferencePatrol({apiUrl,inApp,canSetTasks}:{apiUrl:string;inApp:
     }catch(e){setError(e instanceof Error?e.message:'No pudimos finalizar. La captura sigue guardada.')}finally{setBusy(false)}
   }
   const coordinates=detail?.points??[];
+  const taskSite=routes.find(item=>item.id===route)?.site_id;
   const latitudes=coordinates.map(p=>p.latitude),longitudes=coordinates.map(p=>p.longitude);
   const minLat=Math.min(...latitudes),maxLat=Math.max(...latitudes),minLng=Math.min(...longitudes),maxLng=Math.max(...longitudes);
   const path=coordinates.filter((_,i)=>i%Math.max(1,Math.ceil(coordinates.length/1500))===0).map(p=>`${10+380*(p.longitude-minLng)/(maxLng-minLng||1)},${190-180*(p.latitude-minLat)/(maxLat-minLat||1)}`).join(' ');
@@ -146,9 +147,9 @@ export function ReferencePatrol({apiUrl,inApp,canSetTasks}:{apiUrl:string;inApp:
       {!setup && routes.length>0 && <label>Usar una ruta existente<select value={route} onChange={event=>setRoute(event.target.value)}>
         <option value="">Seleccionar ruta</option>{routes.map(item=><option key={item.id} value={item.id}>{item.site_name} · {item.name}</option>)}
       </select></label>}
-      {!setup && canSetTasks && route && <details onToggle={event=>setShowTasks(event.currentTarget.open)}>
+      {!setup && taskSite && <details onToggle={event=>setShowTasks(event.currentTarget.open)}>
         <summary>Configurar tareas de la ruta</summary>
-        {showTasks && <TareasTurnoEditor apiUrl={apiUrl} selectedSiteId={routes.find(item=>item.id===route)?.site_id} />}
+        {showTasks && <TareasTurnoEditor apiUrl={apiUrl} selectedSiteId={taskSite} admin={admin} />}
       </details>}
       {!setup && inApp && !!route && <>
         <label><input type="checkbox" checked={consent} onChange={event=>setConsent(event.target.checked)} />

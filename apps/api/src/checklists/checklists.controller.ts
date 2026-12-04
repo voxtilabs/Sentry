@@ -1,4 +1,4 @@
-import { Body, Controller, DefaultValuePipe, Get, Param, ParseBoolPipe, Patch, Post, Put, Query, Req } from '@nestjs/common';
+import { Body, Controller, DefaultValuePipe, Get, Param, ParseBoolPipe, ParseUUIDPipe, Patch, Post, Put, Query, Req } from '@nestjs/common';
 import { IsUUID } from 'class-validator';
 import type { Request } from 'express';
 
@@ -7,6 +7,7 @@ import type { AuthenticatedUser } from '../auth/auth.guard';
 import { Permissions } from '../auth/decorators/permissions.decorator';
 import { TenantScope } from '../auth/decorators/tenant-scope.decorator';
 import { ChecklistsService } from './checklists.service';
+import { TareasTurnoService } from './tareas-turno.service';
 import {
   CreateChecklistTemplateDto,
   UpdateChecklistTemplateDto,
@@ -35,12 +36,18 @@ type Autenticado = Request & { user: AuthenticatedUser };
 @Controller('checklists')
 @TenantScope()
 export class ChecklistsController {
-  constructor(private readonly checklists: ChecklistsService) {}
+  constructor(private readonly checklists: ChecklistsService, private readonly tareas: TareasTurnoService) {}
+
+  @Get('sites/:siteId')
+  @Permissions('tenant:rules:manage')
+  siteCatalog(@Param('siteId', ParseUUIDPipe) siteId: string) {
+    return this.tareas.catalogo(null, siteId);
+  }
 
   @Get('templates')
   @Permissions('tenant:rules:manage')
-  listTemplates() {
-    return this.checklists.listTemplates();
+  listTemplates(@Query('siteId', new ParseUUIDPipe({ optional: true })) siteId?: string) {
+    return this.checklists.listTemplates(siteId);
   }
 
   @Get('templates/:templateId')

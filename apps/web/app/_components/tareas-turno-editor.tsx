@@ -49,7 +49,7 @@ interface Estado {
   readonly tono: 'ok' | 'aviso';
 }
 
-export function TareasTurnoEditor({ apiUrl, selectedSiteId }: { apiUrl: string; selectedSiteId?: string }) {
+export function TareasTurnoEditor({ apiUrl, selectedSiteId, admin = false }: { apiUrl: string; selectedSiteId?: string; admin?: boolean }) {
   const [recintos, setRecintos] = useState<RecintoDelEditor[]>([]);
   const [cargando, setCargando] = useState(true);
   const [siteId, setSiteId] = useState('');
@@ -62,6 +62,8 @@ export function TareasTurnoEditor({ apiUrl, selectedSiteId }: { apiUrl: string; 
   const [estado, setEstado] = useState<Estado | null>(null);
 
   const recinto = recintos.find((item) => item.id === siteId) ?? null;
+  const templatesUrl = admin ? `${apiUrl}/checklists/templates` : `${apiUrl}/checklists/supervisor/templates`;
+  const siteTemplatesUrl = admin ? `${templatesUrl}?siteId=${siteId}` : `${apiUrl}/checklists/supervisor/sites/${siteId}/templates`;
   const turno = recinto?.shifts.find((item) => item.id === turnoId) ?? null;
   const plantilla = plantillas.find((item) => item.id === templateId) ?? null;
   const revision = useMemo(
@@ -71,7 +73,8 @@ export function TareasTurnoEditor({ apiUrl, selectedSiteId }: { apiUrl: string; 
 
   useEffect(() => {
     let vivo = true;
-    void fetch(`${apiUrl}/checklists/supervisor/sites`, {
+    const catalog = admin ? `${apiUrl}/checklists/sites/${selectedSiteId}` : `${apiUrl}/checklists/supervisor/sites`;
+    void fetch(catalog, {
       credentials: 'include',
       cache: 'no-store',
     })
@@ -92,13 +95,13 @@ export function TareasTurnoEditor({ apiUrl, selectedSiteId }: { apiUrl: string; 
     return () => {
       vivo = false;
     };
-  }, [apiUrl, selectedSiteId]);
+  }, [admin, apiUrl, selectedSiteId]);
 
   useEffect(() => {
     if (!siteId) return;
     let vivo = true;
     nuevaPlantilla();
-    void fetch(`${apiUrl}/checklists/supervisor/sites/${siteId}/templates`, {
+    void fetch(siteTemplatesUrl, {
       credentials: 'include',
       cache: 'no-store',
     })
@@ -114,7 +117,7 @@ export function TareasTurnoEditor({ apiUrl, selectedSiteId }: { apiUrl: string; 
     return () => {
       vivo = false;
     };
-  }, [apiUrl, siteId]);
+  }, [siteId, siteTemplatesUrl]);
 
   function nuevaPlantilla() {
     setTemplateId('');
@@ -175,14 +178,12 @@ export function TareasTurnoEditor({ apiUrl, selectedSiteId }: { apiUrl: string; 
     if (templateId) { delete cuerpo.shiftId; cuerpo.replaceAnswered = true; }
     try {
       const respuesta = await fetch(
-        templateId
-          ? `${apiUrl}/checklists/supervisor/templates/${templateId}`
-          : `${apiUrl}/checklists/supervisor/sites/${recinto.id}/templates`,
+        templateId ? `${templatesUrl}/${templateId}` : admin ? templatesUrl : siteTemplatesUrl,
         {
           method: templateId ? 'PUT' : 'POST',
           credentials: 'include',
           headers: { 'content-type': 'application/json' },
-          body: JSON.stringify(cuerpo),
+          body: JSON.stringify(admin && !templateId ? { ...cuerpo, siteId: recinto.id } : cuerpo),
         },
       );
       if (!respuesta.ok) {
@@ -208,7 +209,7 @@ export function TareasTurnoEditor({ apiUrl, selectedSiteId }: { apiUrl: string; 
     setGuardando(true);
     try {
       const respuesta = await fetch(
-        `${apiUrl}/checklists/supervisor/templates/${templateId}/active`,
+        `${templatesUrl}/${templateId}/active`,
         {
           method: 'PATCH',
           credentials: 'include',
@@ -234,7 +235,7 @@ export function TareasTurnoEditor({ apiUrl, selectedSiteId }: { apiUrl: string; 
 
   async function recargar() {
     const respuesta = await fetch(
-      `${apiUrl}/checklists/supervisor/sites/${siteId}/templates`,
+      siteTemplatesUrl,
       { credentials: 'include', cache: 'no-store' },
     );
     if (respuesta.ok) setPlantillas((await respuesta.json()) as PlantillaDeLaApi[]);
