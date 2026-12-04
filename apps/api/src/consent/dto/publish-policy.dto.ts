@@ -1,5 +1,5 @@
 import { Transform } from 'class-transformer';
-import { IsString, IsUrl, Matches, MaxLength, MinLength } from 'class-validator';
+import { IsBoolean, IsOptional, IsString, IsUrl, Matches, MaxLength, MinLength } from 'class-validator';
 
 /**
  * Publicacion del aviso de geolocalizacion (#78).
@@ -22,6 +22,10 @@ import { IsString, IsUrl, Matches, MaxLength, MinLength } from 'class-validator'
  * base, y la forma que tiene la base de rechazar es un error 500.
  */
 export class PublishPolicyDto {
+  @IsOptional()
+  @IsBoolean()
+  onlyIfMissing?: boolean;
+
   /**
    * Nombre de la version, tal como quedara guardado en cada aceptacion
    * (gps_consents.policy_version). Sin espacios ni acentos para que sirva de

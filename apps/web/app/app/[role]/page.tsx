@@ -395,7 +395,7 @@ export default async function RoleDashboard({
   } else if (!isSupervisor && view === 'facturacion') {
     panel = <BillingPanel apiUrl={publicApiUrl()} />;
   } else if (!isSupervisor && view === 'cumplimiento') {
-    panel = <div className="panel-view" data-view="cumplimiento"><ConsentimientoAdmin apiUrl={publicApiUrl()} collapsePolicy={isWeb} /></div>;
+    panel = <div className="panel-view" data-view="cumplimiento"><ConsentimientoAdmin apiUrl={publicApiUrl()} /></div>;
   } else if (!isSupervisor && view === 'diagnostico') {
     panel = (
       <div className="panel-view" data-view="diagnostico">

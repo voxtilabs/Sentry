@@ -245,6 +245,9 @@ export class ConsentService {
     }
 
     const vigente = await this.politicaVigente();
+    if (vigente && input.onlyIfMissing) {
+      throw new ConflictException('La empresa ya tiene un aviso vigente.');
+    }
     if (vigente) {
       await this.tenantContext.manager.query(
         `UPDATE consent_policies SET retired_at = now() WHERE id = $1`,
@@ -257,12 +260,14 @@ export class ConsentService {
         `INSERT INTO consent_policies (
           tenant_id, version, body, privacy_policy_url, published_by
         ) VALUES (app_tenant_id(), $1, $2, $3, $4)
+        ${input.onlyIfMissing ? 'ON CONFLICT DO NOTHING' : ''}
         RETURNING id, published_at`,
         [version, cuerpo, url, actor.sub],
       ),
     );
     const creada = creadas[0];
-    if (!creada) throw new ConflictException('No se pudo publicar el aviso');
+    if (!creada) throw new ConflictException(input.onlyIfMissing
+      ? 'La empresa ya tiene un aviso vigente.' : 'No se pudo publicar el aviso');
 
     const reglas = await this.rules.effective();
     let reaceptacionesPendientes = 0;
