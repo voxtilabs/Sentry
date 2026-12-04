@@ -1,6 +1,8 @@
-import { ConflictException, ForbiddenException, Injectable, NotFoundException } from '@nestjs/common';
+import { BadRequestException, ConflictException, ForbiddenException, Injectable, NotFoundException } from '@nestjs/common';
 import { AdminService } from '../admin/admin.service';
 import type { AuthenticatedUser } from '../auth/auth.guard';
+import { ChecklistsService } from '../checklists/checklists.service';
+import type { ChecklistItemDto } from '../checklists/dto/checklist-template.dto';
 import { TenantContextService } from '../database/tenant-context/tenant-context.service';
 import { GpsPolicyService } from '../geo/gps-policy.service';
 import { RulesService } from '../rules/rules.service';
@@ -15,7 +17,8 @@ interface Walk { id: string; site_id: string; route_id: string; operator_id: str
 @Injectable()
 export class ReferenceService {
   constructor(private readonly ctx: TenantContextService, private readonly supervisors: SupervisorService,
-    private readonly gps: GpsPolicyService, private readonly rules: RulesService, private readonly admin: AdminService) {}
+    private readonly gps: GpsPolicyService, private readonly rules: RulesService, private readonly admin: AdminService,
+    private readonly checklists: ChecklistsService) {}
   private get db() { return this.ctx.manager; }
   private async scope(site: string, user: AuthenticatedUser) {
     if (user.role === 'SUPERVISOR') await this.supervisors.ensureAssignedSite(site, user.sub);
@@ -30,6 +33,9 @@ export class ReferenceService {
   }
   async setup(input: ReferenceSetupDto, user: AuthenticatedUser) {
     if (user.role !== 'ADMIN' && user.role !== 'SUPERVISOR') throw new ForbiddenException();
+    if (input.points.reduce((total, point) => total + (point.tasks?.length ?? 0), 0) > 100) {
+      throw new BadRequestException('La ruta admite hasta 100 tareas en total.');
+    }
     const supervisorId = user.role === 'SUPERVISOR' ? user.sub : null;
     await this.db.query('SELECT pg_advisory_xact_lock(hashtextextended($1,0))', [input.setupId]);
     const [existing] = await this.db.query<Array<{ site_id: string }>>('SELECT site_id FROM routes WHERE id=$1', [input.setupId]);
@@ -41,6 +47,7 @@ export class ReferenceService {
     const site = await this.admin.createSite(input, supervisorId ?? undefined);
     const context = { actorId: user.sub, actorLabel: user.role, ...(supervisorId ? { supervisorId } : {}) };
     const checkpoints = [];
+    const items: ChecklistItemDto[] = [];
     for (const [index, point] of input.points.entries()) {
       const created = await this.admin.createCheckpoint(site.id,
         { name: point.name.trim(), suggestedOrder: index+1, ...(point.requiresPhoto ? { requiresPhoto:true } : {}),
@@ -50,6 +57,10 @@ export class ReferenceService {
       [created.id,point.fix.accuracyM]);
       await this.admin.registerTag(created.id, { uid: point.uid, tech: 'nfc' }, context);
       checkpoints.push({ checkpointId: created.id });
+      for (const task of point.tasks ?? []) {
+        items.push({ label: task.label, responseType: task.responseType, checkpointId: created.id,
+          requiresPhoto: task.responseType === 'foto' || task.requiresPhoto === true });
+      }
     }
     const route = await this.supervisors.createRoute(site.id, supervisorId, {
       name: input.routeName.trim(), estimatedDurationMin: input.estimatedDurationMin,
@@ -57,6 +68,7 @@ export class ReferenceService {
     }, input.setupId);
     await this.db.query('UPDATE routes SET reference_setup_points=$2 WHERE id=$1',
       [route.id, checkpoints.map(checkpoint => checkpoint.checkpointId)]);
+    if (items.length) await this.checklists.createTemplate({ siteId: site.id, name: input.routeName, items });
     return { routeId: route.id, siteId: site.id };
   }
 

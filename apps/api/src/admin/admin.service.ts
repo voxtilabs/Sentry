@@ -693,10 +693,8 @@ export class AdminService {
    * La linea entre lo que se puede borrar y lo que no ya estaba dibujada en el
    * esquema y no se reinventa aca: `checkpoints`, `routes`, `turnos`, horarios
    * y asignaciones cuelgan con ON DELETE CASCADE porque son CONFIGURACION; las
-   * `patrols` y los `field_events` cuelgan con ON DELETE RESTRICT porque son
-   * EVIDENCIA del trabajo de un guardia. Un producto de seguridad privada no
-   * puede ofrecer un boton que borre rondas y novedades: la base lo impide y
-   * aca solo se traduce esa negativa a algo que el administrador entienda.
+   * El historial de rondas, novedades y visitas se conserva. Bloquear el
+   * recinto impide que se le agregue historial entre el conteo y el borrado.
    *
    * Se cuentan antes para poder decir CUANTAS cosas lo impiden —"tiene 12
    * rondas registradas" se entiende; "violacion de llave foranea" no— y el
@@ -704,25 +702,31 @@ export class AdminService {
    * cuenta y el borrado.
    */
   async deleteSite(siteId: string, contexto?: ContextoEscritura) {
-    const sitio = await this.ensureSite(siteId);
+    const [sitio] = await this.tenantContext.manager.query<Array<{ id: string; name: string }>>(
+      'SELECT id, name FROM sites WHERE id = $1 FOR UPDATE', [siteId],
+    );
+    if (!sitio) throw new NotFoundException('Recinto no encontrado');
 
     const [historia] = await this.tenantContext.manager.query<
-      Array<{ rondas: string; novedades: string }>
+      Array<{ rondas: string; novedades: string; visitas: string }>
     >(
       `SELECT
          (SELECT count(*) FROM patrols WHERE site_id = $1) AS rondas,
-         (SELECT count(*) FROM field_events WHERE site_id = $1) AS novedades`,
+         (SELECT count(*) FROM field_events WHERE site_id = $1) AS novedades,
+         (SELECT count(*) FROM visitor_sessions WHERE site_id = $1) AS visitas`,
       [siteId],
     );
     const rondas = Number(historia?.rondas ?? 0);
     const novedades = Number(historia?.novedades ?? 0);
+    const visitas = Number(historia?.visitas ?? 0);
 
-    if (rondas > 0 || novedades > 0) {
+    if (rondas > 0 || novedades > 0 || visitas > 0) {
       const partes: string[] = [];
       if (rondas > 0) partes.push(`${rondas} ${rondas === 1 ? 'ronda' : 'rondas'}`);
       if (novedades > 0) {
         partes.push(`${novedades} ${novedades === 1 ? 'novedad' : 'novedades'}`);
       }
+      if (visitas > 0) partes.push(`${visitas} ${visitas === 1 ? 'visita' : 'visitas'}`);
       throw new ConflictException(
         `No se puede eliminar "${sitio.name}": tiene ${partes.join(' y ')} en su historial. ` +
           'Dalo de baja: deja de aparecer en la app del guardia y el historial se conserva.',
@@ -730,13 +734,17 @@ export class AdminService {
     }
 
     try {
+      // Los horarios restringen el borrado de la ruta y sus puntos restringen
+      // el borrado del checkpoint. Quitar primero esas dependencias libera los NFC.
+      await this.tenantContext.manager.query(`DELETE FROM shift_patterns p USING routes r
+        WHERE p.tenant_id = r.tenant_id AND p.route_id = r.id AND r.site_id = $1`, [siteId]);
+      await this.tenantContext.manager.query(`DELETE FROM routes WHERE site_id = $1`, [siteId]);
       await this.tenantContext.manager.query(`DELETE FROM sites WHERE id = $1`, [siteId]);
     } catch (error) {
       // El RESTRICT del esquema, por si algo nacio entre la cuenta y el borrado.
       if ((error as { code?: string })?.code === '23503') {
         throw new ConflictException(
-          `No se puede eliminar "${sitio.name}": alguien registro trabajo en el recinto ` +
-            'mientras se borraba. Vuelve a intentarlo o dalo de baja.',
+          `No se puede eliminar "${sitio.name}" porque aún tiene registros asociados. Dalo de baja para conservarlos.`,
         );
       }
       throw error;
@@ -746,7 +754,7 @@ export class AdminService {
       contexto,
       'recinto.eliminado',
       'site',
-      `Recinto "${sitio.name}" eliminado (sin rondas ni novedades registradas)`,
+      `Recinto "${sitio.name}" eliminado sin historial operativo`,
       siteId,
     );
     return { id: siteId, deleted: true };

@@ -9,6 +9,8 @@ const ROLE_PATHS = {
   SUPERVISOR: 'supervisor',
   GUARDIA: 'guardia',
 } as const;
+// El puente de los Android instalados solo habilita GPS bajo /app/supervisor.
+const ADMIN_REFERENCE_ANDROID = '/app/supervisor/ronda-patron';
 
 export async function middleware(request: NextRequest) {
   const accessToken = request.cookies.get('sentrycore_access')?.value;
@@ -22,9 +24,21 @@ export async function middleware(request: NextRequest) {
       return clearSessionAndRedirect(request);
     }
 
+    const canUseAndroidReference = role === 'ADMIN' && guardApp && !billingOnly;
+    if (canUseAndroidReference) {
+      if (request.nextUrl.pathname === '/app/admin' && request.nextUrl.searchParams.get('vista') === 'ronda-patron') {
+        return NextResponse.redirect(new URL(ADMIN_REFERENCE_ANDROID, request.url));
+      }
+    }
+    const androidReferencePage = request.nextUrl.pathname === ADMIN_REFERENCE_ANDROID;
+    if (androidReferencePage && !canUseAndroidReference) {
+      return NextResponse.redirect(new URL(role === 'SUPERVISOR'
+        ? '/app/supervisor?vista=ronda-patron' : `/app/${ROLE_PATHS[role]}`, request.url));
+    }
+
     const expectedPath = ROLE_PATHS[role];
 
-    if (requestedRole !== expectedPath) {
+    if (requestedRole !== expectedPath && !androidReferencePage) {
       return NextResponse.redirect(new URL(`/app/${expectedPath}`, request.url));
     }
 

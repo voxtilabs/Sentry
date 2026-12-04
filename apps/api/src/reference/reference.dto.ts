@@ -1,5 +1,5 @@
-import { Type } from 'class-transformer';
-import { ArrayMaxSize, ArrayMinSize,ArrayUnique, IsArray, IsBoolean, IsISO8601, IsInt, IsNumber, IsOptional, IsString, IsUUID, Matches, Max, Min, Length, ValidateNested } from 'class-validator';
+import { Transform, Type } from 'class-transformer';
+import { ArrayMaxSize, ArrayMinSize,ArrayUnique, IsArray, IsBoolean, IsIn, IsISO8601, IsInt, IsNumber, IsOptional, IsString, IsUUID, Matches, Max, Min, Length, ValidateNested } from 'class-validator';
 import { CreateSiteDto } from '../admin/dto/create-site.dto';
 export class StartReferenceDto {
   @IsUUID() routeId!: string;
@@ -10,11 +10,19 @@ export class ReferenceNfcFixDto {
   @IsNumber() @Min(-180) @Max(180) longitude!: number;
   @IsNumber() @Min(0.01) @Max(30) accuracyM!: number;
 }
+class ReferenceCheckpointTask {
+  @Transform(({ value }) => typeof value === 'string' ? value.trim() : value)
+  @IsString() @Length(2,200) label!: string;
+  @IsIn(['si_no','texto','foto']) responseType!: 'si_no' | 'texto' | 'foto';
+  @IsOptional() @IsBoolean() requiresPhoto?: boolean;
+}
 class ReferenceCheckpointSetup {
   @IsString() @Length(2,120) name!: string;
   @Matches(/^(?:[A-F0-9]{8}|[A-F0-9]{14}|[A-F0-9]{20})$/) uid!: string;
   @IsOptional() @IsBoolean() requiresPhoto?: boolean;
   @IsOptional() @ValidateNested() @Type(() => ReferenceNfcFixDto) fix?: ReferenceNfcFixDto;
+  @IsOptional() @IsArray() @ArrayMaxSize(100)
+  @ValidateNested({ each: true }) @Type(() => ReferenceCheckpointTask) tasks?: ReferenceCheckpointTask[];
 }
 export class ReferenceSetupDto extends CreateSiteDto {
   @IsUUID() setupId!: string;

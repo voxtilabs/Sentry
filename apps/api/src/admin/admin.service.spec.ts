@@ -328,6 +328,8 @@ describe('AdminService eliminar recinto', () => {
       .mockResolvedValueOnce(sitio)
       .mockResolvedValueOnce([{ rondas: '0', novedades: '0' }])
       .mockResolvedValueOnce(undefined)
+      .mockResolvedValueOnce(undefined)
+      .mockResolvedValueOnce(undefined)
       // La etiqueta del actor para el resumen de auditoria.
       .mockResolvedValueOnce([{ label: 'Ana Pérez' }]);
     const { admin, record } = service(query);
@@ -336,7 +338,8 @@ describe('AdminService eliminar recinto', () => {
       id: 'site-1',
       deleted: true,
     });
-    expect(query.mock.calls.some(([sql]: [string]) => /DELETE FROM sites/.test(sql))).toBe(true);
+    expect(query.mock.calls.slice(2, 5).map(([sql]: [string]) => sql.match(/DELETE FROM (\w+)/)?.[1]))
+      .toEqual(['shift_patterns', 'routes', 'sites']);
     // Queda en la auditoria: borrar un recinto no puede ser invisible.
     expect(record).toHaveBeenCalledWith(
       expect.objectContaining({ action: 'recinto.eliminado', entityId: 'site-1' }),
@@ -381,9 +384,7 @@ describe('AdminService eliminar recinto', () => {
     );
   });
 
-  it('si aparece trabajo entre la cuenta y el borrado, manda el RESTRICT de la base', async () => {
-    // La cuenta es para el MENSAJE; la garantia es del esquema. Sin esto, una
-    // ronda iniciada en ese instante se perderia con el recinto.
+  it('traduce a un conflicto si la base protege registros asociados', async () => {
     const query = jest
       .fn()
       .mockResolvedValueOnce(sitio)
@@ -392,8 +393,16 @@ describe('AdminService eliminar recinto', () => {
     const { admin } = service(query);
 
     await expect(admin.deleteSite('site-1', { actorId: 'admin-1' })).rejects.toThrow(
-      /mientras se borraba/,
+      /registros asociados/,
     );
+  });
+
+  it('protege las visitas registradas incluso sin rondas ni novedades', async () => {
+    const query = jest.fn().mockResolvedValueOnce(sitio)
+      .mockResolvedValueOnce([{ rondas: '0', novedades: '0', visitas: '2' }]);
+    const { admin } = service(query);
+    await expect(admin.deleteSite('site-1')).rejects.toThrow(/2 visitas/);
+    expect(query).toHaveBeenCalledTimes(2);
   });
 
   it('un recinto que no existe es 404 y no un borrado silencioso', async () => {
