@@ -226,7 +226,7 @@ export const patrolRulesSchema = z.object({
 
 
   /** Dias que se conserva la evidencia fotografica. */
-  visitorRetentionDays: z.number().int().min(1).max(90).default(30),
+  visitorRetentionDays: z.number().int().min(1).max(90).default(90),
 
   photoRetentionDays: z.number().int().min(30).max(3650).default(365),
 

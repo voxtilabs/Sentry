@@ -55,7 +55,8 @@ export function Visits({apiUrl,context,initialSiteId,bridge,onClose}:{
   apiUrl:string;context:VisitsContext|null;initialSiteId?:string;bridge:PuenteGuardia;onClose:()=>void;
 }) {
   const { sincronizarCola,cancelarOcr,cancelarConsultaPublica }=bridge;
-  const [siteId,setSiteId]=useState(initialSiteId ?? context?.sites[0]?.id ?? '');
+  const site = context?.sites.find(item=>item.id===initialSiteId) ?? context?.sites[0];
+  const siteId = site?.id ?? '';
   const [step,setStep]=useState<'identity'|'vehicle-question'|'vehicle'|'done'>('identity');
   const [givenNames,setGivenNames]=useState<string>();
   const [familyNames,setFamilyNames]=useState<string>();
@@ -198,7 +199,7 @@ export function Visits({apiUrl,context,initialSiteId,bridge,onClose}:{
     event.preventDefault();setError('');
     if(!normalizarRun(run)) {setError('Revisa el RUN y su dígito verificador.');return;}
     if(!first.trim()||!last.trim()) {setError('Completa los nombres y apellidos.');return;}
-    if(!siteId||!informed) {setError('Selecciona el recinto e informa a la visita antes de continuar.');return;}
+    if(!siteId||!informed) {setError('Asegúrate de tener un recinto asignado e informa a la visita antes de continuar.');return;}
     clientId.current ||= crypto.randomUUID();
     enteredAt.current ||= new Date().toISOString();
     setGivenNames(first);setFamilyNames(last);
@@ -263,9 +264,7 @@ export function Visits({apiUrl,context,initialSiteId,bridge,onClose}:{
   return <section className="visits-panel">
     <div className="visits-heading"><h2>Registro de visitas</h2><button className="secondary-button" type="button" disabled={busy} onClick={onClose}>Volver</button></div>
     {context?<>
-      <label>Recinto<select value={siteId} disabled={step!=='identity'||busy} onChange={e=>{ultimaCarga.current++;setVisits([]);reset();setPrevious(undefined);setSiteId(e.target.value);}}>
-        <option value="">Selecciona un recinto</option>{context.sites.map(s=><option key={s.id} value={s.id}>{s.branchName?`${s.branchName} · `:''}{s.name}</option>)}
-      </select></label>
+      {site?<p className="section-explanation"><strong>Recinto</strong> · {site.name}</p>:null}
       {!bridge.conexion.enLinea?<p role="status">Sin conexión. Los registros se guardarán cifrados en este teléfono.</p>:null}
       {step==='identity'&&siteId?<ExitVisitSearch key={siteId} apiUrl={apiUrl} siteId={siteId} localVisits={visits}
         offline={!bridge.conexion.enLinea} busy={busy} onExit={exit}/>:null}
@@ -407,12 +406,22 @@ export function VisitsManagement({apiUrl,initialSiteId,scopeInHeader=false}:{
   const [context,setContext]=useState<VisitsContext>();
   const [localSite,setLocalSite]=useState(initialSiteId??'');
   const [contextError,setContextError]=useState(false);
-  const [result,setResult]=useState<{url:string;visits:Visit[];error?:string}>();
+  const [result,setResult]=useState<{url:string;visits:Visit[];next:string|null;error?:string}>();
+  const [filters,setFilters]=useState({search:'',date:''});
+  const [page,setPage]=useState<{key:string;previous:string[]}>({key:'',previous:[]});
   const siteId=scopeInHeader ? initialSiteId??'' : localSite;
   const site=context?.sites.find(item=>item.id===siteId);
   const unavailable=Boolean(context && siteId && !site);
   const base='/visits/management';
-  const url=siteId ? `${base}/sites/${encodeURIComponent(siteId)}` : base;
+  const params=new URLSearchParams();
+  if(siteId) params.set('siteId',siteId);
+  if(filters.search) params.set('search',filters.search);
+  if(filters.date) params.set('date',filters.date);
+  const key=params.toString();
+  const previous=page.key===key ? page.previous : [];
+  const before=previous.at(-1);
+  if(before) params.set('before',before);
+  const url=`${base}/history?${params}`;
   const current=result?.url===url ? result : undefined;
   const siteNames=new Map(context?.sites.map(item=>[item.id,item.name]));
 
@@ -426,28 +435,47 @@ export function VisitsManagement({apiUrl,initialSiteId,scopeInHeader=false}:{
   useEffect(()=>{
     if(!context?.sites.length || unavailable)return;
     const controller=new AbortController();
-    void json<Visit[]>(apiUrl,url,{signal:controller.signal})
-      .then(visits=>{if(!controller.signal.aborted)setResult({url,visits});})
-      .catch(()=>{if(!controller.signal.aborted)setResult({url,visits:[],error:'No se pudieron cargar las visitas de esta selección.'});});
+    void json<{visits:Visit[];next:string|null}>(apiUrl,url,{signal:controller.signal})
+      .then(history=>{if(!controller.signal.aborted)setResult({url,...history});})
+      .catch(()=>{if(!controller.signal.aborted)setResult({url,visits:[],next:null,error:'No se pudieron cargar las visitas de esta selección.'});});
     return ()=>controller.abort();
   },[apiUrl,context,url,unavailable]);
 
   return <section className="management-card visits-panel visits-management" aria-labelledby="visits-management-title">
-    <div className="card-heading"><h2 id="visits-management-title">Visitas recientes</h2></div>
+    <div className="card-heading"><h2 id="visits-management-title">Historial de visitas</h2></div>
     {!scopeInHeader&&context?.sites.length?<label>Recinto
       <select value={siteId} onChange={e=>setLocalSite(e.target.value)}>
         <option value="">Todos los recintos de esta empresa</option>
         {context.sites.map(item=><option key={item.id} value={item.id}>{item.name}</option>)}
       </select>
     </label>:null}
-    {context?.sites.length&&!unavailable?<p className="section-explanation">
-      {site ? `Recinto: ${site.name}.` : 'Todos los recintos autorizados de esta empresa.'} Se muestran hasta 100 visitas, de la más reciente a la más antigua.
-    </p>:null}
+    {context?.sites.length&&!unavailable?<>
+      <p className="section-explanation">{site ? site.name : 'Todos los recintos autorizados de esta empresa'} · De la visita más reciente a la más antigua.</p>
+      <form className="management-form" onSubmit={event=>{
+        event.preventDefault();
+        const data=new FormData(event.currentTarget);
+        setFilters({search:String(data.get('search')??'').trim(),date:String(data.get('date')??'')});
+        setPage({key:'',previous:[]});
+      }} onReset={()=>{setFilters({search:'',date:''});setPage({key:'',previous:[]});}}>
+        <label>Nombre, RUN o patente<input type="search" name="search" maxLength={120}/></label>
+        <label>Fecha de ingreso<input type="date" name="date"/></label>
+        <div className="row-actions"><button type="submit" className="primary-button">Buscar</button><button type="reset" className="secondary-button">Limpiar filtros</button></div>
+      </form>
+    </>:null}
     {contextError?<p role="alert">No se pudo cargar el registro de visitas.</p>:null}
     {unavailable?<p role="alert">El recinto seleccionado ya no está disponible. Elige otro en el selector de recintos.</p>:null}
     {context?.sites.length===0?<p>No tienes recintos habilitados para consultar visitas.</p>:null}
     {!context&&!contextError || Boolean(context?.sites.length&&!unavailable&&!current)?<p role="status">Cargando visitas…</p>:null}
     {!unavailable&&current?.error?<p role="alert">{current.error}</p>:null}
-    {!unavailable&&current&&!current.error?<VisitList visits={current.visits} siteNames={siteNames}/>:null}
+    {!unavailable&&current&&!current.error?<>
+      <VisitList visits={current.visits} siteNames={siteNames}/>
+      {previous.length>0||current.next?<nav className="row-actions" aria-label="Páginas del historial de visitas">
+        <button type="button" className="secondary-button" disabled={!previous.length} onClick={()=>setPage({key,previous:previous.slice(0,-1)})}>Más recientes</button>
+        <span>Página {previous.length+1}</span>
+        <button type="button" className="secondary-button" disabled={!current.next} onClick={()=>{
+          if(current.next) setPage({key,previous:[...previous,current.next]});
+        }}>Más antiguas</button>
+      </nav>:null}
+    </>:null}
   </section>;
 }

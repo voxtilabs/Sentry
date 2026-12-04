@@ -1,9 +1,9 @@
-import { Body, Controller, Get, Header, HttpCode, Param, ParseUUIDPipe, Post, Req } from '@nestjs/common';
+import { Body, Controller, Get, Header, HttpCode, Param, ParseUUIDPipe, Post, Query, Req } from '@nestjs/common';
 import type { Request } from 'express';
 import type { AuthenticatedUser } from '../auth/auth.guard';
 import { Permissions } from '../auth/decorators/permissions.decorator';
 import { TenantScope } from '../auth/decorators/tenant-scope.decorator';
-import { ExitVisitDto, FindVisitExitDto, RegisterVisitDto, VehicleLookupDto, PublicVehicleCheckDto } from './visits.dto';
+import { ExitVisitDto, FindVisitExitDto, RegisterVisitDto, VehicleLookupDto, PublicVehicleCheckDto, VisitHistoryDto } from './visits.dto';
 import { VisitsService } from './visits.service';
 
 type UserRequest = Request & { user: AuthenticatedUser };
@@ -39,7 +39,9 @@ export class VisitsManagementController {
   @Get() @Header('Cache-Control','no-store') @Permissions('visitors:read')
   listAll(@Req() req: UserRequest) { return this.visits.listAll(req.user.sub,req.user.role); }
   @Get('context') @Permissions('visitors:read')
-  context(@Req() req: UserRequest) { return this.visits.sites(req.user.sub,req.user.role); }
+  context(@Req() req: UserRequest) { return this.visits.sites(req.user.sub,req.user.role,true); }
+  @Get('history') @Header('Cache-Control','no-store') @Permissions('visitors:read')
+  history(@Query() input: VisitHistoryDto,@Req() req: UserRequest) { return this.visits.history(input,req.user.sub,req.user.role); }
   @Get('sites/:siteId') @Permissions('visitors:read')
   list(@Param('siteId',ParseUUIDPipe) id: string,@Req() req: UserRequest) { return this.visits.list(id,req.user.sub,req.user.role); }
 }

@@ -5,32 +5,43 @@ import { randomUUID } from 'node:crypto';
 import { TenantContextService } from '../database/tenant-context/tenant-context.service';
 import { RulesService } from '../rules/rules.service';
 import { normalizarPatente, normalizarRun } from './identity';
-import type { ExitVisitDto, FindVisitExitDto, RegisterVisitDto, VehicleLookupDto, PublicVehicleCheckDto } from './visits.dto';
+import type { ExitVisitDto, FindVisitExitDto, RegisterVisitDto, VehicleLookupDto, PublicVehicleCheckDto, VisitHistoryDto } from './visits.dto';
 import { emptyVehicleCheck, type VehicleCheckResult } from './vehicle-registry.service';
 import { VehicleLookupJobs, VehicleLookupProcessor } from './vehicle-lookup.jobs';
 
 export const VISITOR_NOTICE = 'El recinto registra nombre, RUN, destino, hora de ingreso y salida y, si corresponde, patente y características del vehículo para controlar el acceso. La lectura del carnet se realiza en el teléfono; no se guarda su fotografía ni su número de documento. Puedes solicitar acceso, corrección o eliminación de tus datos a la administración del recinto.';
+const PAGE_SIZE = 50;
+const VISITS_SELECT = `SELECT v.id,v.site_id AS "siteId",v.client_visit_id AS "clientVisitId",v.given_names AS "givenNames",
+       v.family_names AS "familyNames",v.run,v.entered_at_device AS "enteredAt",
+       v.entered_at_server AS "receivedAt",v.exited_at_device AS "exitedAt",v.plate,
+       v.vehicle_make AS "vehicleMake",v.vehicle_model AS "vehicleModel",v.vehicle_color AS "vehicleColor",
+       v.destination,v.origin_company AS "originCompany",COALESCE(done.result,c.result) AS "vehicleCheck"
+       FROM visitor_sessions v LEFT JOIN visitor_vehicle_checks c ON c.tenant_id=v.tenant_id AND c.id=v.vehicle_check_id
+       LEFT JOIN visitor_vehicle_checks done ON done.tenant_id=c.tenant_id
+         AND done.id=NULLIF(c.result->>'lookupResultId','')::uuid
+         AND done.guard_id=c.guard_id AND done.site_id=c.site_id AND done.plate=c.plate`;
 
 @Injectable()
 export class VisitsService {
   constructor(private readonly context: TenantContextService, private readonly rules: RulesService,
     private readonly vehicleJobs: VehicleLookupJobs,private readonly vehicleProcessor:VehicleLookupProcessor) {}
 
-  async sites(actorId: string, role: Role) {
+  async sites(actorId: string, role: Role, includeInactive = false) {
     const rows = await this.context.manager.query<Array<{ id: string; name: string; branchName: string }>>(
-      `SELECT s.id, s.name, s.branch_name AS "branchName" FROM sites s WHERE s.is_active
+      `SELECT s.id, s.name, s.branch_name AS "branchName" FROM sites s WHERE (s.is_active OR $4::boolean)
        AND ($2 = 'ADMIN' OR ($2 = 'GUARDIA' AND EXISTS
          (SELECT 1 FROM guard_sites a WHERE a.tenant_id=s.tenant_id AND a.site_id=s.id AND a.guard_id=$1))
        OR ($2 = 'SUPERVISOR' AND EXISTS
          (SELECT 1 FROM supervisor_sites a WHERE a.tenant_id=s.tenant_id AND a.site_id=s.id AND a.supervisor_id=$1)))
-       ORDER BY s.branch_name,s.name`, [actorId, role]);
+       AND ($3::uuid IS NULL OR s.id=$3)
+       ORDER BY s.branch_name,s.name`, [actorId, role, role==='GUARDIA' ? this.context.guardSiteId??null : null, includeInactive]);
     const rules = await this.rules.effective();
     return { sites: rows, actorId, tenantId: this.context.tenantId,
       retentionDays: rules.visitorRetentionDays, notice: VISITOR_NOTICE };
   }
 
   async ensureSite(siteId: string, actorId: string, role: Role) {
-    const { sites } = await this.sites(actorId, role);
+    const { sites } = await this.sites(actorId,role);
     if (!sites.some((site) => site.id === siteId)) throw new ForbiddenException('No tienes acceso a este recinto');
   }
 
@@ -53,18 +64,31 @@ export class VisitsService {
 
   private listVisible(siteIds: string[], retentionDays: number) {
     return this.context.manager.query(
-      `SELECT v.id,v.site_id AS "siteId",v.client_visit_id AS "clientVisitId",v.given_names AS "givenNames",
-       v.family_names AS "familyNames",v.run,v.entered_at_device AS "enteredAt",
-       v.entered_at_server AS "receivedAt",v.exited_at_device AS "exitedAt",v.plate,
-       v.vehicle_make AS "vehicleMake",v.vehicle_model AS "vehicleModel",v.vehicle_color AS "vehicleColor",
-       v.destination,v.origin_company AS "originCompany",COALESCE(done.result,c.result) AS "vehicleCheck"
-       FROM visitor_sessions v LEFT JOIN visitor_vehicle_checks c ON c.tenant_id=v.tenant_id AND c.id=v.vehicle_check_id
-       LEFT JOIN visitor_vehicle_checks done ON done.tenant_id=c.tenant_id
-         AND done.id=NULLIF(c.result->>'lookupResultId','')::uuid
-         AND done.guard_id=c.guard_id AND done.site_id=c.site_id AND done.plate=c.plate
+      `${VISITS_SELECT}
        WHERE v.tenant_id=app_tenant_id() AND v.site_id=ANY($1::uuid[])
          AND v.created_at >= now()-make_interval(days=>$2)
        ORDER BY v.entered_at_device DESC,v.id DESC LIMIT 100`, [siteIds, retentionDays]);
+  }
+
+  async history(input: VisitHistoryDto, actorId: string, role: Role) {
+    const { sites } = await this.sites(actorId,role,true);
+    if (input.siteId && !sites.some(site => site.id === input.siteId)) throw new ForbiddenException('No tienes acceso a este recinto');
+    const siteIds = input.siteId ? [input.siteId] : sites.map(site => site.id);
+    const search = input.search?.toLowerCase() || null;
+    const rows = await this.context.manager.query<Array<{ id: string }>>(
+      `${VISITS_SELECT}
+       JOIN sites s ON s.tenant_id=v.tenant_id AND s.id=v.site_id
+       WHERE v.tenant_id=app_tenant_id() AND v.site_id=ANY($1::uuid[])
+         AND ($2::date IS NULL OR (v.entered_at_device AT TIME ZONE s.timezone)::date=$2)
+         AND ($3::text IS NULL OR strpos(lower(concat_ws(' ',v.given_names,v.family_names,v.run,v.plate)), $3)>0
+           OR regexp_replace(lower(v.run),'[^0-9k]','','g')=$6)
+         AND ($4::uuid IS NULL OR (v.entered_at_device,v.id) < (SELECT anchor.entered_at_device,anchor.id
+           FROM visitor_sessions anchor WHERE anchor.id=$4 AND anchor.site_id=ANY($1::uuid[])))
+       ORDER BY v.entered_at_device DESC,v.id DESC LIMIT $5`,
+      [siteIds, input.date ?? null, search, input.before ?? null, PAGE_SIZE+1, search && /^[0-9.k-]+$/.test(search) ? search.replace(/[.-]/g,'') : null],
+    );
+    const visits = rows.slice(0,PAGE_SIZE);
+    return { visits, next: rows.length>PAGE_SIZE ? visits.at(-1)!.id : null };
   }
 
   async findExit(actorId: string, input: FindVisitExitDto) {

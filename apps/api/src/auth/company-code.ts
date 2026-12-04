@@ -1,5 +1,5 @@
 import { createHmac, randomInt } from 'node:crypto';
-import { ForbiddenException } from '@nestjs/common';
+import { ForbiddenException, NotFoundException } from '@nestjs/common';
 import type { EntityManager } from 'typeorm';
 
 import { pepperDeCodigo } from './login-code';
@@ -19,6 +19,30 @@ export function generateCompanyCode(): string {
 /** Separado del código personal; la base nunca conserva la credencial legible. */
 export function companyCodeLookup(code: string, pepper = pepperDeCodigo()): string {
   return createHmac('sha256', pepper).update(`company-access-code:v1:${code}`).digest('hex');
+}
+
+export function siteCodeLookup(code: string, pepper = pepperDeCodigo()): string {
+  return createHmac('sha256', pepper).update(`site-access-code:v1:${code}`).digest('hex');
+}
+
+export async function siteCodeStatus(manager: EntityManager, siteId: string) {
+  const [row] = await manager.query<Array<{ lookup: string | null; encrypted: Buffer | null }>>(
+    `SELECT guard_access_code_hash AS lookup,guard_access_code_encrypted AS encrypted FROM sites
+     WHERE tenant_id=app_tenant_id() AND id=$1 AND is_active`, [siteId]);
+  if (!row) throw new NotFoundException('Recinto no disponible');
+  const code = row.lookup && row.encrypted ? decryptCompanyCode(row.encrypted,row.lookup) : null;
+  return { configured: Boolean(row.lookup), code };
+}
+
+export async function renewSiteCode(manager: EntityManager, siteId: string) {
+  const code = generateCompanyCode();
+  const lookup = siteCodeLookup(code);
+  const rows = await manager.query<Array<{ id: string }>>(`WITH updated AS (
+    UPDATE sites SET guard_access_code_hash=$2,guard_access_code_encrypted=$3
+    WHERE tenant_id=app_tenant_id() AND id=$1 AND is_active RETURNING id)
+    SELECT id FROM updated`, [siteId,lookup,encryptCompanyCode(code,lookup)]);
+  if (!rows[0]) throw new NotFoundException('Recinto no disponible');
+  return { configured: true, code };
 }
 
 export async function companyCodeStatus(manager: EntityManager) {

@@ -70,6 +70,26 @@ describeDatabase('visitas con PostgreSQL real: aislamiento, privilegios e idempo
     }
     await db.query('UPDATE visitor_sessions SET exited_at_device=now(),exited_at_server=now(),exit_guard_id=$1',[guard]);
   });
+  it('pagina más allá de las primeras 100 visitas y permite encontrar un ingreso fuera de la ventana reciente',async()=>{
+    await db.query(`INSERT INTO visitor_sessions(tenant_id,site_id,guard_id,client_visit_id,given_names,family_names,run,
+      entered_at_device,created_at,arrives_in_vehicle,notice_version)
+      SELECT app_tenant_id(),$1,$2,gen_random_uuid(),'Nombre','Apellido','12345678-5',
+        now()-make_interval(days=>i),now()-make_interval(days=>i),false,'fixture' FROM generate_series(1,112) i`,[site,guard]);
+    const context={ tenantId:tenantA, manager:{query:async(sql:string,args:unknown[])=>(await db.query(sql,args)).rows} };
+    const service=new VisitsService(context as unknown as TenantContextService,
+      {effective:async()=>({visitorRetentionDays:30})} as RulesService,
+    {} as ConstructorParameters<typeof VisitsService>[2],{} as ConstructorParameters<typeof VisitsService>[3]);
+    const first=await service.history({},guard,'ADMIN');
+    const second=await service.history({before:first.next!},guard,'ADMIN');
+    const third=await service.history({before:second.next!},guard,'ADMIN');
+    expect([first.visits.length,second.visits.length,third.visits.length]).toEqual([50,50,12]);
+    expect(new Set([...first.visits,...second.visits,...third.visits].map(v=>v.id)).size).toBe(112);
+    expect(third.next).toBeNull();
+    const [{ day }]=(await db.query("SELECT ((now()-interval '112 days') AT TIME ZONE 'America/Santiago')::date::text AS day")).rows;
+    expect(await service.history({search:'12.345.678-5',date:day},guard,'ADMIN')).toMatchObject({visits:[third.visits.at(-1)],next:null});
+    await db.query("SELECT set_config('app.tenant_id',$1,true)",[tenantB]);
+    expect(await service.history({},guard,'ADMIN')).toEqual({visits:[],next:null});
+  });
   it('el rol aplicación no dispone de columnas para imagen, serial o texto OCR',async()=>{
     const {rows}=await db.query("SELECT column_name FROM information_schema.columns WHERE table_name='visitor_sessions'");
     expect(rows.map(r=>r.column_name)).not.toEqual(expect.arrayContaining(['document_number','image','raw_text']));

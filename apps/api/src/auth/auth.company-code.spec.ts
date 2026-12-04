@@ -6,7 +6,7 @@ import type { DataSource } from 'typeorm';
 import { AuthService } from './auth.service';
 import type { AuthIdentityRow } from './auth.types';
 import type { MailService } from './mail.service';
-import { companyCodeLookup } from './company-code';
+import { companyCodeLookup, siteCodeLookup } from './company-code';
 import { COMPANY_CONTEXT_TTL_SECONDS } from './company-context';
 
 const GUARD = { user_id: 'guard-a', tenant_id: 'tenant-a', tenant_name: 'Empresa A',
@@ -57,6 +57,16 @@ describe('ingreso de empresa por código y relevo', () => {
     await auth.selectCompanyGuard({ ticket: picker.ticket, guardId: 'guard-a' }, 'ip-a', 'android-a');
     expect(session).toHaveBeenCalledTimes(1);
     await expect(auth.selectCompanyGuard({ ticket: picker.ticket, guardId: 'guard-a' }, 'ip-a', 'android-a')).rejects.toBeInstanceOf(UnauthorizedException);
+  });
+  it('conserva el recinto desde el código hasta la sesión de guardia',async()=>{
+    const {auth,query,session}=setup();
+    const located={...GUARD,site_id:'maquinaria',site_name:'Maquinaria'};
+    query.mockImplementation(async (sql:string)=>sql.includes('authenticate_site_code')?[located]:[]);
+    const picker=await auth.companyCode('ABCD1234EF','ip-a','android-a');
+    expect(picker.siteName).toBe('Maquinaria');
+    expect(query).toHaveBeenCalledWith('SELECT * FROM authenticate_site_code($1)',[siteCodeLookup('ABCD1234EF')]);
+    await auth.selectCompanyGuard({ticket:picker.ticket,guardId:GUARD.user_id},'ip-a','android-a');
+    expect(session).toHaveBeenCalledWith(located,'android-a',picker.contextToken,'maquinaria');
   });
   it('cambiar el código, suspender la empresa o retirar al guardia invalida el selector ya abierto', async () => {
     const { auth, query, session } = setup();

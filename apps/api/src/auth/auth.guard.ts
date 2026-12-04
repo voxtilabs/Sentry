@@ -27,6 +27,7 @@ export interface AuthenticatedUser {
   tenant_id: string | null;
   role: Role;
   sid: string;
+  site_id?: string;
   billingOnly?: boolean;
 }
 

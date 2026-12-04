@@ -67,7 +67,7 @@ export function LoginScreen({ initialCompanyLogin = false, restoreSession = fals
   );
   const [restorationAttempt, setRestorationAttempt] = useState(0);
   const [companyPicker, setCompanyPicker] = useState<{
-    ticket: string; tenantName: string; tenantSlug: string;
+    ticket: string; tenantName: string; tenantSlug: string; siteName?:string;
     guards: Array<{ id: string; name: string }>;
   } | null>(null);
 
@@ -481,7 +481,7 @@ export function LoginScreen({ initialCompanyLogin = false, restoreSession = fals
     <section className="login-panel">
       <div className="login-card">
         <Brand />
-        <span className="eyebrow">{companyPicker.tenantName}</span>
+        <span className="eyebrow">{companyPicker.tenantName}{companyPicker.siteName ? ` · ${companyPicker.siteName}` : ''}</span>
         <h2>Selecciona tu usuario</h2>
         <p className="login-intro">Elige tu nombre para comenzar la ronda.</p>
         <ul className="company-guard-list" aria-label="Guardias de la empresa">
@@ -558,7 +558,7 @@ export function LoginScreen({ initialCompanyLogin = false, restoreSession = fals
           ) : null}
 
           {mode === 'login' && companyMode ? <form className="login-form" onSubmit={entrarConCodigoEmpresa}>
-            <label className="company-access-code-field">Código de acceso de la empresa
+            <label className="company-access-code-field">Código de empresa o recinto
               <input autoCapitalize="characters" autoComplete="off" autoCorrect="off"
                 inputMode="text" name="companyCode" minLength={10} maxLength={10} required spellCheck={false}
                 value={companyAccessCode} onChange={event => {

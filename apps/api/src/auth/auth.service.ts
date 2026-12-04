@@ -36,8 +36,9 @@ import type {
   LoginResult,
 } from './auth.types';
 import { AUTH_REDIS } from './redis.provider';
-import { CompanyContext, companyContextKey } from './company-context';
-import { companyCodeLookup } from './company-code';
+import { CompanyContext, companyContextKey, type CompanyGuard } from './company-context';
+import { companyCodeLookup, siteCodeLookup } from './company-code';
+import { DEFAULT_GUARD_SITE } from './guard-site';
 import type { AuthenticatedUser } from './auth.guard';
 
 // Hash Argon2id válido de una contraseña aleatoria que nunca se acepta.
@@ -57,6 +58,7 @@ function successorToken(previous: string, company: string, nonce: string): strin
 
 interface RefreshSession {
   companyKey?: string;
+  siteId?: string;
   familyId: string;
   userId: string;
   tenantId: string | null;
@@ -64,6 +66,7 @@ interface RefreshSession {
 }
 
 interface StoredSession {
+  siteId?: string;
   familyId: string;
   userId: string;
   tenantId: string | null;
@@ -473,12 +476,18 @@ export class AuthService {
       1, `auth:company-code-rate:${ipHash}`,
     );
     if (Number(attempts) > 10) throw new HttpException('Demasiados intentos. Espera un minuto e inténtalo nuevamente.', HttpStatus.TOO_MANY_REQUESTS);
-    const codeLookup = companyCodeLookup(code);
-    const rows = await this.dataSource.query<Array<AuthIdentityRow & { guard_name: string }>>(
+    let codeLookup = companyCodeLookup(code);
+    let rows = await this.dataSource.query<Array<CompanyGuard & { site_id?: string }>>(
       'SELECT * FROM authenticate_company_code($1)', [codeLookup],
     );
-    if (!rows.length) throw new UnauthorizedException('Código de empresa incorrecto o no disponible.');
-    const contextToken = await new CompanyContext(this.dataSource, this.redis).issue({ codeLookup, tenantId: rows[0]!.tenant_id! }, device);
+    if (!rows?.length) {
+      codeLookup=siteCodeLookup(code);
+      rows=await this.dataSource.query<Array<CompanyGuard & { site_id?: string }>>('SELECT * FROM authenticate_site_code($1)',[codeLookup]);
+    }
+    const matched=rows?.[0];
+    if (!matched) throw new UnauthorizedException('Código de empresa o recinto incorrecto o no disponible.');
+    const contextToken = await new CompanyContext(this.dataSource, this.redis).issue({ codeLookup, tenantId: matched.tenant_id!,
+      ...(matched.site_id ? {siteId:matched.site_id} : {}) }, device);
     return { ...await this.companyPicker(contextToken, sourceIp, device), contextToken };
   }
 
@@ -518,8 +527,8 @@ export class AuthService {
       throw new UnauthorizedException('Vuelve a identificar la empresa con su código o tarjeta');
     }
     // Recheck card, tenant, membership and active user at selection time.
-    const rows = ticket.uid ? await this.companyCardGuards(ticket.uid)
-      : (await new CompanyContext(this.dataSource, this.redis).guards(ticket.contextToken, device)).guards;
+    const selection = ticket.uid ? null : await new CompanyContext(this.dataSource, this.redis).guards(ticket.contextToken, device);
+    const rows = selection?.guards ?? await this.companyCardGuards(ticket.uid!);
     const guard = rows.find((row) => row.user_id === input.guardId && row.tenant_id === ticket.tenantId);
     if (!guard) throw new UnauthorizedException('Guardia no disponible para esta empresa');
     const consumed = await this.redis.eval(
@@ -527,7 +536,9 @@ export class AuthService {
          redis.call('DEL', KEYS[1]); return 1 end; return 0`, 1, key, serialized,
     );
     if (Number(consumed) !== 1) throw new UnauthorizedException('Vuelve a identificar la empresa con su código o tarjeta');
-    return this.createSession(guard, device, ticket.contextToken);
+    return selection?.context.siteId
+      ? this.createSession(guard,device,ticket.contextToken,selection.context.siteId)
+      : this.createSession(guard,device,ticket.contextToken);
   }
 
   async companyPicker(contextToken: string | undefined, sourceIp: string, device: string) {
@@ -537,6 +548,7 @@ export class AuthService {
     await this.redis.set(this.companyTicketKey(ticket), JSON.stringify({ tenantId: context.tenantId,
       contextToken, binding: this.companyTicketBinding(sourceIp, device) }), 'EX', 300);
     return { ticket, tenantName: guards[0]!.tenant_name, tenantSlug: guards[0]!.tenant_slug,
+      ...(guards[0]?.site_name ? { siteName:guards[0].site_name } : {}),
       guards: guards.map(g => ({ id: g.user_id, name: g.guard_name })) };
   }
 
@@ -559,6 +571,7 @@ export class AuthService {
     } else {
       contextToken = await contexts.issue({ tenantId: user.tenant_id, issuerId: user.sub }, device);
     }
+    await this.recordGuardExit({tenantId:user.tenant_id,userId:user.sub,familyId:user.sid});
     await this.revokeFamily(user.sid);
     return contextToken;
   }
@@ -850,6 +863,9 @@ export class AuthService {
     }
     try {
       const stored = JSON.parse(serialized) as RefreshSession;
+      if(stored.role==='GUARDIA') await this.recordGuardExit(stored).catch(()=>{
+        this.logger.warn(JSON.stringify({event:'guard_exit_not_recorded',tenant_id:stored.tenantId}));
+      });
       await this.revokeFamily(stored.familyId);
     } catch {
       await this.redis.del(`auth:refresh:${refreshHash}`);
@@ -1111,6 +1127,7 @@ export class AuthService {
     identity: Pick<AuthIdentityRow, 'user_id'|'tenant_id'|'role_key'>,
     device: string,
     companyToken?: string,
+    siteId?: string,
   ): Promise<AuthenticatedSession> {
     // Conecta de forma diferida para que readiness pueda informar Redis caído sin
     // impedir que Nest construya el módulo.
@@ -1123,6 +1140,9 @@ export class AuthService {
       sid: familyId,
     };
     const now = new Date().toISOString();
+    if (!siteId && identity.role_key==='GUARDIA' && identity.tenant_id) {
+      siteId=await this.defaultGuardSite(identity.tenant_id,identity.user_id);
+    }
     const session = await this.issueSession(payload, {
       familyId,
       userId: identity.user_id,
@@ -1131,19 +1151,40 @@ export class AuthService {
       device: device.slice(0, 180),
       createdAt: now,
       lastUsedAt: now,
+      ...(siteId ? {siteId} : {}),
     }, companyToken ? companyContextKey(companyToken) : undefined);
     if (identity.role_key === 'GUARDIA' && identity.tenant_id) {
-      void this.recordGuardEntrance(identity.tenant_id, identity.user_id, now).catch(() => undefined);
+      await this.recordGuardEntrance(identity.tenant_id, identity.user_id, now, familyId, siteId).catch(error=>{
+        this.logger.warn(JSON.stringify({event:'guard_entrance_not_recorded',tenant_id:identity.tenant_id,
+          code:(error as {code?:string}).code}));
+      });
     }
     return session;
   }
 
-  private async recordGuardEntrance(tenantId: string, userId: string, enteredAt: string) {
+  private async defaultGuardSite(tenantId:string,userId:string) {
+    return this.conTenant(tenantId,async runner=>{
+      const [site]=await runner.manager.query<Array<{id:string}>>(DEFAULT_GUARD_SITE,[userId]);
+      return site?.id;
+    });
+  }
+
+  private async recordGuardEntrance(tenantId: string, userId: string, enteredAt: string, sessionId:string, siteId?:string) {
     return this.dataSource.transaction(async manager => {
       await manager.query("SELECT set_config('app.tenant_id',$1,true),set_config('statement_timeout','800',true)", [tenantId]);
-      await manager.query(`INSERT INTO guard_login_presence(tenant_id,guard_id,entered_at) VALUES ($1,$2,$3)
-        ON CONFLICT(tenant_id,guard_id) DO UPDATE SET entered_at=GREATEST(guard_login_presence.entered_at,EXCLUDED.entered_at)`,
-      [tenantId, userId, enteredAt]);
+      await manager.query(`INSERT INTO guard_login_presence(tenant_id,guard_id,entered_at,session_id,site_id) VALUES ($1,$2,$3,$4,$5)
+        ON CONFLICT(tenant_id,guard_id) DO UPDATE SET entered_at=EXCLUDED.entered_at,session_id=EXCLUDED.session_id,
+          site_id=EXCLUDED.site_id,exited_at=NULL WHERE guard_login_presence.entered_at<=EXCLUDED.entered_at`,
+      [tenantId,userId,enteredAt,sessionId,siteId??null]);
+    });
+  }
+
+  private async recordGuardExit({tenantId,userId,familyId}:Pick<RefreshSession,'tenantId'|'userId'|'familyId'>) {
+    if(!tenantId) return;
+    await this.dataSource.transaction(async manager=>{
+      await manager.query("SELECT set_config('app.tenant_id',$1,true)",[tenantId]);
+      await manager.query(`UPDATE guard_login_presence SET exited_at=now()
+        WHERE guard_id=$1 AND session_id=$2 AND exited_at IS NULL`,[userId,familyId]);
     });
   }
 
@@ -1167,6 +1208,7 @@ export class AuthService {
           device: 'Dispositivo desconocido',
           createdAt: now,
           lastUsedAt: now,
+          ...(stored.siteId ? {siteId:stored.siteId} : {}),
         });
   }
 
@@ -1185,6 +1227,7 @@ export class AuthService {
         userId: payload.sub,
         tenantId: payload.tenant_id,
         role: payload.role,
+        siteId: session.siteId,
       });
     const familyKey = `auth:family:${payload.sid}`;
     const issueScript = `
@@ -1219,7 +1262,8 @@ export class AuthService {
   }
 
   private async sessionCredentials(session: RefreshSession, refreshToken: string): Promise<AuthenticatedSession> {
-    const payload = { sub: session.userId, tenant_id: session.tenantId, role: session.role, sid: session.familyId };
+    const payload = { sub: session.userId, tenant_id: session.tenantId, role: session.role, sid: session.familyId,
+      ...(session.siteId ? {site_id:session.siteId} : {}) };
     const accessToken = await this.jwt.signAsync(payload, { expiresIn: ACCESS_TTL_SECONDS });
     return {
       accessToken,

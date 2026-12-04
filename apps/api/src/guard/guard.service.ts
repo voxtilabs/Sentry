@@ -1,4 +1,4 @@
-import { ConflictException, Injectable, Logger, NotFoundException } from '@nestjs/common';
+import { ConflictException, ForbiddenException, Injectable, Logger, NotFoundException } from '@nestjs/common';
 import { computeCompliance, type CheckpointKind, type PatrolRules, type ScanAnomaly } from '@sentrycore/shared';
 import { randomUUID } from 'node:crypto';
 
@@ -275,6 +275,7 @@ export class GuardService {
   }
 
   async getHome(guardId: string, siteId?: string) {
+    siteId=this.tenantContext.guardSiteId??siteId;
     const rows = await this.tenantContext.manager.query<PatrolRow[]>(
       CONSULTA_HOME,
       [guardId, siteId ?? null],
@@ -320,8 +321,8 @@ export class GuardService {
        * guardia rondas del edificio de al frente estando en maquinaria, y al
        * iniciarlas el servidor lo mandaba al otro recinto sin decirle nada.
        */
-      const elegidoParaRondas =
-        assignedSites.length === 1 ? assignedSites[0] : assignedSites.find((s) => s.id === siteId);
+      const elegidoParaRondas = siteId ? assignedSites.find(s=>s.id===siteId)
+        : assignedSites.length===1 ? assignedSites[0] : undefined;
       const rutasVoluntarias = elegidoParaRondas
         ? await this.rutasParaRondaVoluntaria([elegidoParaRondas.id])
         : [];
@@ -564,6 +565,13 @@ export class GuardService {
   }
 
   async startPatrol(patrolId: string, guardId: string) {
+    const scope=this.tenantContext.guardSiteId;
+    if(scope) {
+      const [allowed]=await this.tenantContext.manager.query(`SELECT p.id FROM patrols p JOIN guard_sites gs
+        ON gs.tenant_id=p.tenant_id AND gs.site_id=p.site_id AND gs.guard_id=p.guard_id
+        WHERE p.id=$1 AND p.guard_id=$2 AND p.site_id=$3`,[patrolId,guardId,scope]);
+      if(!allowed) throw new ForbiddenException('La ronda no corresponde al recinto del teléfono');
+    }
     // La puerta de GPS (#77) va ANTES de poner la ronda en curso: si el tenant
     // exige ubicacion y el telefono no la da, la ronda no arranca. Ademas deja
     // escrita la decision, y esa parte es la que importa despues — sin ella una
@@ -1214,6 +1222,8 @@ export class GuardService {
     >(`SELECT id, site_id FROM routes WHERE id = $1 AND is_active`, [routeId]);
     const ruta = rutas[0];
     if (!ruta) throw new NotFoundException('La ruta no existe o esta inactiva');
+    const scope=this.tenantContext.guardSiteId;
+    if(scope && ruta.site_id!==scope) throw new ForbiddenException('La ruta no corresponde al recinto del teléfono');
 
     const puntos = await this.tenantContext.manager.query<Array<{ checkpoint_id: string }>>(
       `SELECT checkpoint_id FROM route_checkpoints WHERE route_id = $1 ORDER BY position`,
@@ -1287,6 +1297,9 @@ export class GuardService {
    * nadie pidio.
    */
   async startFreeRoamPatrol(guardId: string, siteId: string) {
+    if(this.tenantContext.guardSiteId && this.tenantContext.guardSiteId!==siteId) {
+      throw new ForbiddenException('El recorrido no corresponde al recinto del teléfono');
+    }
     const recintos = await this.tenantContext.manager.query<Array<{ id: string }>>(
       `SELECT s.id
          FROM sites s

@@ -27,6 +27,7 @@ export const AUDIT_ACTIONS = [
   'recinto.creado',
   'recinto.desactivado',
   'recinto.eliminado',
+  'recinto.codigo_actualizado',
   'punto.creado',
   'punto.modificado',
   'etiqueta.registrada',

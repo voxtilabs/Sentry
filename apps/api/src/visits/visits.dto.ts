@@ -43,6 +43,13 @@ export class FindVisitExitDto {
   @Transform(trim) @IsString() @Length(8, 12) run!: string;
 }
 
+export class VisitHistoryDto {
+  @IsOptional() @IsUUID() siteId?: string;
+  @IsOptional() @Transform(trim) @IsString() @Length(1,120) search?: string;
+  @IsOptional() @Matches(/^\d{4}-\d{2}-\d{2}$/) @IsISO8601({strict:true}) date?: string;
+  @IsOptional() @IsUUID() before?: string;
+}
+
 export class VehicleLookupDto {
   @IsUUID() siteId!: string;
   @IsString() @Length(5, 10) @Matches(/^[A-Za-z0-9 .-]+$/) plate!: string;
