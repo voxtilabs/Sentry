@@ -116,7 +116,7 @@ export class TenantContextInterceptor implements NestInterceptor {
       // comparte cache con una sesion tenant ordinaria.
       const operation = () => lastValueFrom(next.handle());
       if(guardSiteId===null) {
-        const [site]=await queryRunner.query<Array<{id:string}>>(DEFAULT_GUARD_SITE,[userId]);
+        const [site]=await queryRunner.manager.query<Array<{id:string}>>(DEFAULT_GUARD_SITE,[userId]);
         guardSiteId=site?.id;
       }
       const result = supportAccessId
