@@ -4,6 +4,11 @@ export class PatrolReviewAndClientScope1796328001000 implements MigrationInterfa
   name = 'PatrolReviewAndClientScope1796328001000';
 
   async up(query: QueryRunner) {
+    await query.query(`INSERT INTO permissions(key,description)
+      VALUES ('reference:manage','Configurar y grabar una ronda patrón') ON CONFLICT DO NOTHING`);
+    await query.query(`INSERT INTO role_permissions(role_key,permission_key) VALUES
+      ('ADMIN','reference:manage'),('SUPERVISOR','reference:manage'),('ADMIN','device:signing-key:enroll')
+      ON CONFLICT DO NOTHING`);
     await query.query('ALTER TABLE reference_walks ADD COLUMN location_notice_acknowledged_at timestamptz');
     await query.query('ALTER TABLE routes ADD COLUMN reference_setup_points uuid[]');
     await query.query(`ALTER TABLE tenants ADD COLUMN contracting_tenant_id uuid REFERENCES tenants(id) ON DELETE SET NULL
@@ -103,5 +108,8 @@ export class PatrolReviewAndClientScope1796328001000 implements MigrationInterfa
     await query.query('ALTER TABLE tenants DROP COLUMN contracting_tenant_id, DROP COLUMN contractor_enabled');
     await query.query('ALTER TABLE routes DROP COLUMN reference_setup_points');
     await query.query('ALTER TABLE reference_walks DROP COLUMN location_notice_acknowledged_at');
+    await query.query(`DELETE FROM role_permissions WHERE permission_key='reference:manage'
+      OR (role_key='ADMIN' AND permission_key='device:signing-key:enroll')`);
+    await query.query("DELETE FROM permissions WHERE key='reference:manage'");
   }
 }
