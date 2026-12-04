@@ -31,6 +31,7 @@ const profileFields = [
   ['address', 'Dirección tributaria', 120], ['commune', 'Comuna', 50], ['city', 'Ciudad', 50],
   ['email', 'Correo de facturación', 254],
 ] as const;
+const emptyProfile: Profile = {rut:'',legalName:'',activity:'',address:'',commune:'',city:'',email:''};
 const clp = new Intl.NumberFormat('es-CL', { style: 'currency', currency: 'CLP' });
 const date = new Intl.DateTimeFormat('es-CL', { dateStyle: 'medium', timeZone: 'America/Santiago' });
 const states: Record<string, string> = {
@@ -42,6 +43,9 @@ export function BillingPanel({ apiUrl }: { apiUrl: string }) {
   const api = apiUrl + '/billing';
   const [data, setData] = useState<Overview>();
   const [profile, setProfile] = useState<Profile>();
+  const [profileDraft, setProfileDraft] = useState<Profile>(emptyProfile);
+  const [profileSaving, setProfileSaving] = useState(false);
+  const [profileFeedback, setProfileFeedback] = useState<{text:string;error?:boolean}>();
   const [sites, setSites] = useState(1);
   const [extra, setExtra] = useState(0);
   const [brand, setBrand] = useState(false);
@@ -52,6 +56,7 @@ export function BillingPanel({ apiUrl }: { apiUrl: string }) {
     const loaded = await operationRequest<Overview>(api, 'GET');
     setData(loaded);
     setProfile(loaded.profile ?? undefined);
+    setProfileDraft(loaded.profile ?? emptyProfile);
     setSites(loaded.subscription?.sites ?? Math.max(1, loaded.usage.sites));
     setExtra(loaded.subscription?.extraSupervisors ?? Math.max(0, loaded.usage.supervisors - Math.max(1, loaded.usage.sites)));
     setBrand(loaded.subscription?.whiteLabel ?? false);
@@ -68,13 +73,23 @@ export function BillingPanel({ apiUrl }: { apiUrl: string }) {
     finally { setBusy(false); }
   }
 
-  function save(event: FormEvent<HTMLFormElement>) {
+  async function save(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    const fields = new FormData(event.currentTarget);
-    void act(async () => {
-      setProfile(await operationRequest<Profile>(api + '/profile', 'PUT', Object.fromEntries(fields)));
-      setMessage('Datos tributarios guardados.');
-    });
+    if (busy || profileSaving) return;
+    setProfileSaving(true);
+    setBusy(true);
+    setProfileFeedback(undefined);
+    try {
+      const saved = await operationRequest<Profile>(api + '/profile', 'PUT', profileDraft);
+      setProfile(saved);
+      setProfileDraft(saved);
+      setProfileFeedback({text:'Datos tributarios guardados.'});
+    } catch (cause) {
+      setProfileFeedback({text:operationError(cause),error:true});
+    } finally {
+      setBusy(false);
+      setProfileSaving(false);
+    }
   }
 
   function subscribe(event: FormEvent<HTMLFormElement>) {
@@ -153,10 +168,16 @@ export function BillingPanel({ apiUrl }: { apiUrl: string }) {
         <div className={styles.fields}>
           {profileFields.map(([field,label,max]) => <label key={field}>{label}
             <input required name={field} type={field === 'email' ? 'email' : 'text'}
-              placeholder={field === 'rut' ? '12.345.678-5' : undefined} maxLength={max} defaultValue={data.profile?.[field] ?? ''} />
+              placeholder={field === 'rut' ? '12.345.678-5' : undefined} maxLength={max} value={profileDraft[field]} disabled={profileSaving}
+              onChange={event => {
+                const value = event.currentTarget.value;
+                setProfileDraft(previous => ({...previous,[field]:value}));
+                setProfileFeedback(undefined);
+              }} />
           </label>)}
         </div>
-        <button className="primary-button" disabled={busy}>Guardar datos tributarios</button>
+        <button className="primary-button" disabled={busy}>{profileSaving ? 'Guardando…' : 'Guardar datos tributarios'}</button>
+        {profileFeedback && <p className={styles.notice} role={profileFeedback.error ? 'alert' : 'status'}>{profileFeedback.text}</p>}
       </form>
     </section>
 

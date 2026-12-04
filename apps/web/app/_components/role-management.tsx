@@ -320,6 +320,7 @@ export function AdminManagement({
   const [guardProfile, setGuardProfile] = useState<GuardContact>();
   const [createRole, setCreateRole] = useState('GUARDIA');
   const [guardCredentials, setGuardCredentials] = useState(false);
+  const [supervisorAccess, setSupervisorAccess] = useState<'email' | 'manual'>('email');
   const [creatingUser, setCreatingUser] = useState(false);
   const creatingRef = useRef(false);
   const [createFeedback, setCreateFeedback] = useState<{ text:string; error?:boolean }>();
@@ -363,6 +364,11 @@ export function AdminManagement({
     const nfcCardUid = data.get('nfcCardUid')?.toString().trim();
     const role = data.get('role');
     const usePersonalAccess = role !== 'GUARDIA' || guardCredentials;
+    const email = data.get('email')?.toString().trim().toLowerCase() || undefined;
+    if (usePersonalAccess && email && users.some(user => user.email?.toLowerCase() === email)) {
+      setCreateFeedback({ text:'Ese correo ya tiene acceso a esta empresa. Usa el correo de la persona que quieres agregar o elige un acceso con usuario y clave.', error:true });
+      return;
+    }
     creatingRef.current = true;
     setCreatingUser(true);
     setCreateFeedback(undefined);
@@ -372,7 +378,7 @@ export function AdminManagement({
         givenName: data.get('givenName')?.toString().trim(),
         familyName: data.get('familyName')?.toString().trim(),
         ...(usePersonalAccess ? {
-          email: data.get('email')?.toString().trim() || undefined,
+          email,
           username: data.get('username')?.toString().trim() || undefined,
           password: data.get('password') || undefined,
         } : {}),
@@ -384,8 +390,9 @@ export function AdminManagement({
       form.reset();
       setCreateRole('GUARDIA');
       setGuardCredentials(false);
+      setSupervisorAccess('email');
       setCreateFeedback({ text: result.invitationSent
-        ? 'Usuario creado. La invitación fue enviada a su correo.'
+        ? 'Usuario creado. La invitación quedó en cola para enviarse a su correo.'
         : role === 'GUARDIA' && !usePersonalAccess
           ? 'Guardia creado. Asígnale un recinto para que pueda hacer rondas con el código de empresa.'
           : 'Usuario creado. Entrega la credencial por un canal seguro.' });
@@ -540,10 +547,21 @@ export function AdminManagement({
             <label>Tarjeta NFC (código físico opcional)<input name="nfcCardUid" placeholder="Ej: 04A1B2C3D4" /></label>
             {createRole === 'GUARDIA' && <label><input type="checkbox" checked={guardCredentials}
               onChange={event => setGuardCredentials(event.target.checked)} /> Agregar credenciales personales (opcional)</label>}
-            {(createRole !== 'GUARDIA' || guardCredentials) && <>
+            {createRole === 'GUARDIA' && guardCredentials && <>
               <label>Correo (opcional)<input name="email" type="email" /></label>
               <label>Usuario (si no tiene correo)<input name="username" minLength={4} /></label>
               <label>Clave inicial (solo sin correo)<input name="password" type="password" minLength={12} autoComplete="new-password" /></label>
+            </>}
+            {createRole === 'SUPERVISOR' && <>
+              <label>Cómo ingresará el supervisor<select value={supervisorAccess}
+                onChange={event => setSupervisorAccess(event.target.value === 'manual' ? 'manual' : 'email')}>
+                <option value="email">Invitación por correo</option><option value="manual">Usuario y clave inicial</option>
+              </select></label>
+              {supervisorAccess === 'email' ? <label>Correo del supervisor<input name="email" type="email" required autoComplete="off" /></label>
+                : <>
+                  <label>Nombre de usuario<input name="username" required minLength={4} maxLength={48} autoComplete="off" /></label>
+                  <label>Clave inicial<input name="password" type="password" required minLength={12} maxLength={128} autoComplete="new-password" /></label>
+                </>}
             </>}
             <button className="primary-button" disabled={pending || creatingUser}>
               {creatingUser ? 'Creando…' : createRole === 'GUARDIA' ? 'Crear guardia' : 'Crear supervisor'}

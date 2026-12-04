@@ -120,7 +120,7 @@ withDatabase('Prueba comercial con PostgreSQL y los permisos reales de aplicaciÃ
     expect((await db.query("SELECT is_active_tenant_session($1,$2,'ADMIN') AS active", [user, tenant])).rows[0]).toEqual({ active: false });
   });
 
-  it('permite al administrador de la demo crear dos guardias sin correo ni clave', async () => {
+  it('permite al administrador de la demo crear guardias y supervisores', async () => {
     jest.spyOn(globalThis, 'fetch').mockResolvedValue(Response.json({
       success: true, hostname: 'sentry.voxtilabs.cl', action: 'commercial_trial',
     }));
@@ -134,7 +134,9 @@ withDatabase('Prueba comercial con PostgreSQL y los permisos reales de aplicaciÃ
     const runner = { manager: { query } } as unknown as QueryRunner;
     const ctx = new TenantContextService();
     const rules = { effective: async () => DEFAULT_PATROL_RULES } as unknown as RulesService;
-    const admin = new AdminService(ctx,{} as AuthService,{} as MailService,{} as AuditService,new GuardQuotaService(ctx,rules));
+    const invite = jest.fn().mockResolvedValue({estado:'encolado',jobId:'prueba'});
+    const admin = new AdminService(ctx,{} as AuthService,{invitation:invite} as unknown as MailService,
+      {} as AuditService,new GuardQuotaService(ctx,rules));
     const guard = { givenName:'Guardia',familyName:'De prueba',role:'GUARDIA' as const };
     const [first, second] = await ctx.run(runner, tenant, async () => [await admin.createUser(guard), await admin.createUser(guard)]);
     expect(first.invitationSent || second.invitationSent).toBe(false);
@@ -143,5 +145,18 @@ withDatabase('Prueba comercial con PostgreSQL y los permisos reales de aplicaciÃ
       WHERE m.role_key='GUARDIA' AND m.tenant_id=$1 ORDER BY u.username`,[tenant])).toEqual(
       [`guard.${first.id}`,`guard.${second.id}`].sort().map(username=>({username,email:null})),
     );
+    expect(invite).not.toHaveBeenCalled();
+    const supervisor = {givenName:'Supervisor',familyName:'De prueba',role:'SUPERVISOR' as const};
+    const email = `${randomUUID()}@example.com`;
+    const [invited,manual] = await ctx.run(runner,tenant,async () => [
+      await admin.createUser({...supervisor,email}),
+      await admin.createUser({...supervisor,username:`sup.${randomUUID()}`,password:'clave inicial de prueba'}),
+    ]);
+    expect(invited.invitationSent).toBe(true);
+    expect(manual.invitationSent).toBe(false);
+    expect(invite).toHaveBeenCalledTimes(1);
+    expect(invite).toHaveBeenCalledWith(email,expect.any(String),tenant,expect.any(String));
+    expect(await query(`SELECT count(*)::int AS total FROM memberships WHERE tenant_id=$1 AND role_key='SUPERVISOR'`,[tenant]))
+      .toEqual([{total:2}]);
   });
 });
