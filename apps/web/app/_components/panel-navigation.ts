@@ -15,7 +15,10 @@ export function staffViewQuery(view: string, siteId?: string, overviewScope?: st
 
 export function panelLink(role: PanelRole, view: string, siteId?: string, centralSite = false): string {
   // The directory is the explicit way back to the list of all assigned sites.
-  return staffViewQuery(view, role === 'SUPERVISOR' && (centralSite || (view !== 'recintos' && SITE_VIEWS.has(view))) ? siteId : undefined);
+  const query = staffViewQuery(view, role === 'SUPERVISOR' && (centralSite || (view !== 'recintos' && SITE_VIEWS.has(view))) ? siteId : undefined);
+  // Android abre Ronda patrón en la ruta que permite el GPS nativo. Los demás
+  // destinos del menú admin deben volver a su panel aunque se abran desde ahí.
+  return role === 'ADMIN' ? `/app/admin${query}` : query;
 }
 
 export interface PanelNavigationItem {

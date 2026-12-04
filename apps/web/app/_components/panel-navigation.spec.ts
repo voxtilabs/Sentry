@@ -1,6 +1,14 @@
 import { PANEL_NAVIGATION, panelLink, panelViewCopy, resolvePanelView, supervisorSiteView } from './panel-navigation';
 
 describe('arquitectura de vistas del panel (#289)', () => {
+  it('cada vista admin conserva su destino al salir de la ruta móvil de Ronda patrón', () => {
+    const capture = 'https://sentrycore.test/app/supervisor/ronda-patron';
+    for (const { items } of PANEL_NAVIGATION.ADMIN) {
+      for (const { view } of items) {
+        expect(new URL(panelLink('ADMIN', view), capture).pathname).toBe('/app/admin');
+      }
+    }
+  });
   it('mantiene el recinto en todas las secciones del menú web del supervisor', () => {
     for (const group of PANEL_NAVIGATION.SUPERVISOR) {
       for (const item of group.items) {
