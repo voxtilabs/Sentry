@@ -25,12 +25,17 @@ export async function middleware(request: NextRequest) {
     }
 
     const canUseAndroidReference = role === 'ADMIN' && guardApp && !billingOnly;
+    const androidReferencePage = request.nextUrl.pathname === ADMIN_REFERENCE_ANDROID;
+    const requestedView = request.nextUrl.searchParams.get('vista');
     if (canUseAndroidReference) {
-      if (request.nextUrl.pathname === '/app/admin' && request.nextUrl.searchParams.get('vista') === 'ronda-patron') {
+      if (request.nextUrl.pathname === '/app/admin' && requestedView === 'ronda-patron') {
         return NextResponse.redirect(new URL(ADMIN_REFERENCE_ANDROID, request.url));
       }
+      // Recupera la navegación de un WebView que ya tenía el menú anterior abierto.
+      if (androidReferencePage && requestedView && requestedView !== 'ronda-patron') {
+        return NextResponse.redirect(new URL(`/app/admin${request.nextUrl.search}`, request.url));
+      }
     }
-    const androidReferencePage = request.nextUrl.pathname === ADMIN_REFERENCE_ANDROID;
     if (androidReferencePage && !canUseAndroidReference) {
       return NextResponse.redirect(new URL(role === 'SUPERVISOR'
         ? '/app/supervisor?vista=ronda-patron' : `/app/${ROLE_PATHS[role]}`, request.url));
