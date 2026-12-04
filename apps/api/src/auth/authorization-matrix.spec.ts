@@ -362,6 +362,7 @@ const ENDPOINT_AUTHORIZATION: readonly EndpointAuthorization[] = [
   secured(EventsStreamController, 'stream', ['patrols:monitor'], ['SUPERVISOR'], true),
 
   secured(ChecklistsController, 'listTemplates', ['tenant:rules:manage'], ['ADMIN'], true),
+  secured(ChecklistsController, 'siteCatalog', ['tenant:rules:manage'], ['ADMIN'], true),
   secured(ChecklistsController, 'getTemplate', ['tenant:rules:manage'], ['ADMIN'], true),
   secured(ChecklistsController, 'createTemplate', ['tenant:rules:manage'], ['ADMIN'], true),
   secured(ChecklistsController, 'updateTemplate', ['tenant:rules:manage'], ['ADMIN'], true),

@@ -198,11 +198,9 @@ describe('TareasTurnoService — catalogo del formulario (#265)', () => {
     });
 
     const [sql, parametros] = query.mock.calls[0] as [string, unknown[]];
-    // El filtro es el JOIN con supervisor_sites, no un WHERE sobre sites: sin el
-    // el catalogo enumeraria los recintos de toda la empresa.
-    expect(sql).toContain('JOIN sites s ON s.tenant_id = ss.tenant_id');
-    expect(sql).toContain('ss.supervisor_id = $1');
+    expect(sql).toContain('ss.site_id=s.id AND ss.tenant_id=s.tenant_id AND ss.supervisor_id=$1');
+    expect(sql).toContain('$1::uuid IS NULL AND s.id=$2::uuid');
     expect(sql).toContain('s.timezone');
-    expect(parametros).toEqual(['sup-1']);
+    expect(parametros).toEqual(['sup-1', null]);
   });
 });

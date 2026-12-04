@@ -55,18 +55,17 @@ export class TareasTurnoService {
    * hora de una tarea ("a las 11") no significa nada. Reusarlo ademas ataria el
    * editor de tareas al permiso `routes:manage`, que es de otra pantalla.
    *
-   * No lleva `ensureAssignedSite` porque es justamente la consulta que RESUELVE
-   * cuales son sus recintos: el JOIN con `supervisor_sites` es el filtro.
+   * El catálogo del supervisor se limita a sus asignaciones. El administrador
+   * usa este mismo catálogo solo para un recinto de su empresa.
    */
-  async catalogo(supervisorId: string) {
+  async catalogo(supervisorId: string | null, siteId?: string) {
     // Sub-consultas LATERAL y no dos LEFT JOIN: puntos por turnos es un producto
     // cartesiano, y `jsonb_agg(DISTINCT ...)` para deshacerlo obliga a ordenar
     // por la misma expresion que se destila, o sea a perder el orden util.
     const filas = await this.tenantContext.manager.query<FilaCatalogo[]>(
       `SELECT s.id, s.name, s.branch_name, s.timezone,
               puntos.items AS checkpoints, turnos.items AS shifts
-       FROM supervisor_sites ss
-       JOIN sites s ON s.tenant_id = ss.tenant_id AND s.id = ss.site_id AND s.is_active
+       FROM sites s
        LEFT JOIN LATERAL (
          SELECT COALESCE(jsonb_agg(jsonb_build_object('id', c.id, 'name', c.name,
                   'tagUids', (SELECT COALESCE(jsonb_agg(tag.uid), '[]'::jsonb) FROM tags tag
@@ -82,9 +81,12 @@ export class TareasTurnoService {
                 ) ORDER BY sh.starts_at), '[]'::jsonb) AS items
          FROM shifts sh WHERE sh.site_id = s.id AND sh.is_active
        ) turnos ON true
-       WHERE ss.supervisor_id = $1
+       WHERE s.is_active AND (
+         ($1::uuid IS NULL AND s.id=$2::uuid) OR EXISTS (
+           SELECT 1 FROM supervisor_sites ss WHERE ss.site_id=s.id AND ss.tenant_id=s.tenant_id AND ss.supervisor_id=$1
+         ))
        ORDER BY s.branch_name, s.name`,
-      [supervisorId],
+      [supervisorId, siteId ?? null],
     );
     return filas.map((fila) => ({
       id: fila.id,

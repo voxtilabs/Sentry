@@ -3,9 +3,16 @@ import type { ConfigService } from '@nestjs/config';
 import type { Request } from 'express';
 import type Redis from 'ioredis';
 import { Client } from 'pg';
-import type { DataSource } from 'typeorm';
+import type { DataSource, QueryRunner } from 'typeorm';
+import { AdminService } from '../admin/admin.service';
+import type { AuditService } from '../audit/audit.service';
 import { hashAuthActionToken } from '../auth/auth-action-token';
+import type { AuthService } from '../auth/auth.service';
 import type { MailService } from '../auth/mail.service';
+import { TenantContextService } from '../database/tenant-context/tenant-context.service';
+import { GuardQuotaService } from '../operations/guard-quota.service';
+import type { RulesService } from '../rules/rules.service';
+import { DEFAULT_PATROL_RULES } from '@sentrycore/shared';
 import { CommercialTrialController, TRIAL_LANDING_ORIGIN } from './commercial-trial.controller';
 import { ProvisioningService } from './provisioning.service';
 
@@ -111,5 +118,30 @@ withDatabase('Prueba comercial con PostgreSQL y los permisos reales de aplicaciÃ
     await db.query("UPDATE commercial_trials SET expires_at=now()-interval '1 second' WHERE tenant_id=$1", [tenant]);
     await db.query('SET LOCAL ROLE sentrycore_app');
     expect((await db.query("SELECT is_active_tenant_session($1,$2,'ADMIN') AS active", [user, tenant])).rows[0]).toEqual({ active: false });
+  });
+
+  it('permite al administrador de la demo crear dos guardias sin correo ni clave', async () => {
+    jest.spyOn(globalThis, 'fetch').mockResolvedValue(Response.json({
+      success: true, hostname: 'sentry.voxtilabs.cl', action: 'commercial_trial',
+    }));
+    await controller().requestTrial(input(), request);
+    const [,token,tenant] = sendMail.mock.calls[0]!;
+    const { rows } = await db.query('SELECT consume_auth_action_token($1,$2,$3) AS id', [
+      hashAuthActionToken(token), 'invitation', 'test-hash-password',
+    ]);
+    await db.query(`SELECT set_config('app.tenant_id',$1,true),set_config('app.user_id',$2,true)`, [tenant,rows[0].id]);
+    const query = async (sql:string, params:unknown[]) => (await db.query(sql,params)).rows;
+    const runner = { manager: { query } } as unknown as QueryRunner;
+    const ctx = new TenantContextService();
+    const rules = { effective: async () => DEFAULT_PATROL_RULES } as unknown as RulesService;
+    const admin = new AdminService(ctx,{} as AuthService,{} as MailService,{} as AuditService,new GuardQuotaService(ctx,rules));
+    const guard = { givenName:'Guardia',familyName:'De prueba',role:'GUARDIA' as const };
+    const [first, second] = await ctx.run(runner, tenant, async () => [await admin.createUser(guard), await admin.createUser(guard)]);
+    expect(first.invitationSent || second.invitationSent).toBe(false);
+    expect(first.id).not.toBe(second.id);
+    expect(await query(`SELECT u.username::text,u.email::text FROM users u JOIN memberships m ON m.user_id=u.id
+      WHERE m.role_key='GUARDIA' AND m.tenant_id=$1 ORDER BY u.username`,[tenant])).toEqual(
+      [`guard.${first.id}`,`guard.${second.id}`].sort().map(username=>({username,email:null})),
+    );
   });
 });

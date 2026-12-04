@@ -230,7 +230,7 @@ describe('AdminService cuotas por plan (#100, ADR 0106)', () => {
         admin.createUser({
           givenName: 'Sin',
           familyName: 'Identidad',
-          role: 'GUARDIA',
+          role: 'SUPERVISOR',
         }),
       ).rejects.toThrow('Debes indicar correo o nombre de usuario');
     });
