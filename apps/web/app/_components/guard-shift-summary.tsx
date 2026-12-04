@@ -32,7 +32,7 @@ import {
 const hora = new Intl.DateTimeFormat('es-CL', {
   hour: '2-digit',
   minute: '2-digit',
-  hour12: false,
+  hourCycle: 'h23',
   timeZone: 'America/Santiago',
 });
 

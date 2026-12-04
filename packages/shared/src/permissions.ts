@@ -22,6 +22,7 @@ export const PERMISSIONS = [
   'tenant:audit:read',
   'tenant:security:manage',
   'routes:manage',
+  'reference:manage',
   'shifts:manage',
   /**
    * Armar las TAREAS del turno (#265): que revisar, en que punto, a que hora y
@@ -103,12 +104,15 @@ export const ROLE_PERMISSIONS = {
     'tenant:audit:read',
     'tenant:security:manage',
     'reports:read',
+    'reference:manage',
+    'device:signing-key:enroll',
   ],
   SUPERVISOR: [
     'visitors:read',
     'account:sessions:manage',
     'tenant:dashboard:read',
     'routes:manage',
+    'reference:manage',
     'shifts:manage',
     // Las tareas del turno las arma quien conoce el terreno (#265).
     'checklists:manage',

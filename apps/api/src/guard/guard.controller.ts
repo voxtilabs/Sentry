@@ -173,6 +173,12 @@ export class GuardController {
     return this.guardService.finishPatrolEarly(request.user.sub, patrolId, input.reason);
   }
 
+  @Get('events')
+  @Permissions('patrols:execute')
+  listEvents(@Req() req: Request & { user: AuthenticatedUser }) {
+    return this.guardService.listOwnEvents(req.user.sub);
+  }
+
   @Post('events')
   @Permissions('patrols:execute')
   reportEvent(

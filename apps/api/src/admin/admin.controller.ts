@@ -1,3 +1,5 @@
+import { CreateTrialCompanyDto } from './dto/create-trial-company.dto';
+import { CompanyCodeDto } from '../auth/dto/company-code.dto';
 import { GuardPersonalService, normalizeGuardRut } from '../operations/guard-personal.service';
 import { Body, Controller, Delete, Get, Header, Param, Patch, Post, Put, Query, Req } from '@nestjs/common';
 import { IsBoolean, IsUUID } from 'class-validator';
@@ -68,6 +70,11 @@ export class AdminController {
   @Permissions('tenant:users:manage')
   companyCode() { return this.admin.companyCode(); }
 
+  @Put('company-code')
+  @Header('Cache-Control', 'no-store')
+  @Permissions('tenant:users:manage')
+  rememberCode(@Body() input: CompanyCodeDto) { return this.admin.rememberCode(input.code); }
+
   @Post('company-code')
   @Header('Cache-Control', 'no-store')
   @Permissions('tenant:users:manage')
@@ -112,7 +119,9 @@ export class AdminController {
   async createUser(@Body() input: CreateTenantUserDto,@Req() req:Autenticado) {
     if(input.rut !== undefined) normalizeGuardRut(input.rut);
     const result=await this.admin.createUser(input);
-    if(input.rut?.trim() && input.role==='GUARDIA') await this.personal.write(result.id,input.rut,req.user);
+    if(input.role==='GUARDIA' && (input.rut || input.phone || input.emergencyName || input.emergencyPhone || input.shiftCategory)) {
+      await this.personal.write(result.id, input, req.user);
+    }
     return result;
   }
 
@@ -121,7 +130,9 @@ export class AdminController {
   async updateUser(@Param() params: UserParam, @Body() input: UpdateTenantUserDto,@Req() req:Autenticado) {
     if(input.rut !== undefined) normalizeGuardRut(input.rut);
     const result=await this.admin.updateUser(params.userId,input);
-    if(input.rut !== undefined && input.role==='GUARDIA')await this.personal.write(params.userId,input.rut,req.user);
+    if(input.role==='GUARDIA' && [input.rut, input.phone, input.emergencyName, input.emergencyPhone, input.shiftCategory].some(value => value !== undefined)) {
+      await this.personal.write(params.userId, input, req.user);
+    }
     if(input.role!=='GUARDIA')await this.personal.clearForRoleChange(params.userId,req.user);
     return result;
   }
@@ -137,6 +148,15 @@ export class AdminController {
   revokeUserSessions(@Param() params: UserParam) {
     return this.admin.revokeUserSessions(params.userId);
   }
+
+  @Get('trial-companies')
+  @Header('Cache-Control', 'no-store')
+  @Permissions('tenant:sites:manage')
+  trialCompanyStatus() { return this.admin.trialCompanyStatus(); }
+
+  @Post('trial-companies')
+  @Permissions('tenant:sites:manage')
+  createTrialCompany(@Body() input: CreateTrialCompanyDto) { return this.admin.createTrialCompany(input); }
 
   @Get('sites')
   @Permissions('tenant:sites:manage')

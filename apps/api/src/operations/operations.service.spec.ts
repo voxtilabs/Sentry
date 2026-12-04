@@ -27,7 +27,8 @@ describe('operations scope and minimization',()=>{
  });
  it('no consulta ni devuelve RUT en el listado general de guardias',async()=>{
   const query=jest.fn().mockResolvedValue([]);await new OperationsService({manager:{query}} as unknown as TenantContextService,{} as RulesService).guards(actor);
-  expect(query.mock.calls[0][0]).not.toContain('encrypted_rut');
+  expect(query.mock.calls[0][0]).toContain('(g.encrypted_rut IS NOT NULL) AS "hasRut"');
+  expect(query.mock.calls[0][0]).not.toContain('encrypted_contacts');
  });
  it('un guardia ajeno no permite descifrar ni escribir identificación',async()=>{
   const query=jest.fn().mockResolvedValue([]),audit={record:jest.fn()};const service=new GuardPersonalService({manager:{query},tenantId:'tenant'} as unknown as TenantContextService,new ConfigService({JWT_SECRET:'test-fixture-secret'}),audit as unknown as AuditService);

@@ -85,7 +85,7 @@ function tablasDeclaradas(): Map<string, TablaDeclarada> {
     );
 
     for (const creacion of subida.matchAll(
-      /CREATE TABLE (?:IF NOT EXISTS )?([a-z_][a-z_0-9]*)\s*\(/g,
+      /CREATE TABLE (?:IF NOT EXISTS )?(?:public\.)?([a-z_][a-z_0-9]*)\s*\(/g,
     )) {
       const tabla = creacion[1] ?? '';
       if (tablas.has(tabla)) continue;

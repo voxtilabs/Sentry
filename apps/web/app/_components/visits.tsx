@@ -38,7 +38,7 @@ async function json<T>(apiUrl:string,path:string,init?:RequestInit):Promise<T> {
   return response.json() as Promise<T>;
 }
 const post=(body:unknown):RequestInit=>({method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});
-const time=(value:string)=>new Date(value).toLocaleString('es-CL',{dateStyle:'short',timeStyle:'short'});
+const time=(value:string)=>new Date(value).toLocaleString('es-CL',{dateStyle:'short',timeStyle:'short',hourCycle:'h23',timeZone:'America/Santiago'});
 
 /** La portería no depende de aceptar geolocalización para una ronda. */
 export function GuardHomeEntrance({children,context,initialSiteId,apiUrl}:{children:ReactNode;context:VisitsContext|null;initialSiteId?:string;apiUrl:string}) {

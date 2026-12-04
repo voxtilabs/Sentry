@@ -2,6 +2,7 @@
 
 import { useEffect, useState, type FormEvent } from 'react';
 import type { StaffCompany } from '@sentrycore/shared';
+import { openStaffCompany } from './company-navigation';
 import { operationError, operationRequest } from './operations-client';
 import { staffCompanyLabel, staffSiteLabel } from './staff-site-labels';
 import { usePublishSummaryGroups } from './supervisor-summary-groups';
@@ -18,6 +19,7 @@ interface Metrics {
   expired: number;
   active: number;
   waiting: number;
+  reviewPending?: number;
   compliancePct: number | null;
   scans: number;
   scansNfc: number;
@@ -39,6 +41,7 @@ type MetricKey = 'compliancePct' | 'taskPct' | 'scanGpsPct';
 interface Overview {
   range: { desde: string; hasta: string };
   selected: Selection;
+  currentTenantId?: string | null;
   groups: Array<{ id: string; name: string }>;
   companies: StaffCompany[];
   totals: Metrics;
@@ -54,7 +57,7 @@ const metricChoices: Record<MetricKey, string> = {
 };
 
 const displayScope = (scope: Selection) => scope.scopeId ? `${scope.scope}:${scope.scopeId}` : scope.scope;
-const review = (row: Metrics) => row.incomplete + row.expired;
+const review = (row: Metrics) => row.reviewPending ?? row.incomplete + row.expired + row.waiting;
 const shortDate = (date: string) => date.split('-').reverse().join('/');
 const meters = (value: number | null) => value === null ? '—' : `± ${new Intl.NumberFormat('es-CL', {
   maximumFractionDigits: 1,
@@ -80,6 +83,7 @@ export function PortfolioOverview({ apiUrl, headerScope }: { apiUrl: string; hea
   const [retry, setRetry] = useState(0);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
+  const [reviewError, setReviewError] = useState('');
 
   useEffect(() => {
     const controller = new AbortController();
@@ -171,7 +175,7 @@ export function PortfolioOverview({ apiUrl, headerScope }: { apiUrl: string; hea
             { label: 'Rondas', icon: 'route', value: total.patrols, detail: `${total.scheduled} programadas · ${total.voluntary} voluntarias` },
             { label: 'Completadas', icon: 'check', value: total.completed, detail: `${total.active} en curso · ${total.waiting} con inicio atrasado` },
             { label: 'Requieren revisión', icon: 'review', value: review(total), attention: review(total) > 0,
-              detail: `${total.incomplete} incompletas · ${total.expired} vencidas` },
+              detail: 'Pendientes de cierre o revisión', ...(review(total) ? { href:'#revisiones' as const } : {}) },
             { label: 'Cumplimiento', icon: 'target', value: formatearPorcentaje(total.compliancePct), detail: 'Promedio de rondas cerradas con medición' },
             { label: 'Escaneos con ubicación', icon: 'gps', value: formatearPorcentaje(total.scanGpsPct),
               detail: `${total.scansWithGps} de ${total.scans} escaneos${total.avgAccuracyM === null ? '' : ` · ${meters(total.avgAccuracyM)} de precisión media`}` },
@@ -180,8 +184,20 @@ export function PortfolioOverview({ apiUrl, headerScope }: { apiUrl: string; hea
           ] } },
           { type: 'PatrolStates', props: { completed: total.completed, active: total.active, waiting: total.waiting,
             incomplete: total.incomplete, expired: total.expired,
-            upcoming: Math.max(0, total.patrols - total.completed - total.active - total.waiting - review(total)) } },
+            upcoming: Math.max(0, total.patrols - total.completed - total.active - total.waiting - total.incomplete - total.expired) } },
         ]} />
+        {review(total)>0 && <section className={styles.summaryCard} id="revisiones" aria-label="Revisiones por recinto">
+          <h2>Revisiones pendientes</h2>
+          {reviewError && <p role="alert">{reviewError}</p>}
+          <ul>{sites.filter(site=>review(site)>0).map(site=>{
+            const company=companies.find(entry=>entry.tenantId===site.tenantId);
+            return !company ? null : <li key={site.siteId}><button type="button" className="text-button"
+              onClick={()=>void openStaffCompany(apiUrl,company,data.currentTenantId??null,'revisiones',site.siteId,undefined,range)
+                .catch(cause=>setReviewError(operationError(cause)))}>
+              {siteNames.get(site.siteId)} · {review(site)} por revisar
+            </button></li>;
+          })}</ul>
+        </section>}
         {!sites.length ? <p className={styles.loadMessage}>Tu cuenta aún no tiene recintos asignados.</p> : <>
           <section className={styles.analysis}>
             <div className={styles.sectionHeader}>

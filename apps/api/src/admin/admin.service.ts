@@ -1,3 +1,5 @@
+import type { CreateTrialCompanyDto } from './dto/create-trial-company.dto';
+import { encryptCompanyCode, rememberCompanyCode } from '../auth/company-code-display';
 import { GuardQuotaService } from '../operations/guard-quota.service';
 import {
   BadRequestException,
@@ -18,7 +20,7 @@ import { QueryFailedError } from 'typeorm';
 import { AuditService } from '../audit/audit.service';
 import { AuthService } from '../auth/auth.service';
 import { readCompanyCard, writeCompanyCard } from '../auth/company-card-management';
-import { companyCodeStatus, renewCompanyCode } from '../auth/company-code';
+import { companyCodeLookup, companyCodeStatus, generateCompanyCode, renewCompanyCode } from '../auth/company-code';
 import { createAuthActionToken } from '../auth/auth-action-token';
 import { MailService } from '../auth/mail.service';
 import { filasDe } from '../consent/sql-result';
@@ -164,6 +166,7 @@ export const SQL_ASIGNAR_TARJETA_NFC_ADMIN =
 export class AdminService {
   companyCard() { return readCompanyCard(this.tenantContext.manager); }
   companyCode() { return companyCodeStatus(this.tenantContext.manager); }
+  rememberCode(code: string) { return rememberCompanyCode(this.tenantContext.manager, code, companyCodeLookup(code)); }
   renewCompanyCode() { return renewCompanyCode(this.tenantContext.manager); }
   setCompanyCard(cardUid: string) { return writeCompanyCard(this.tenantContext.manager, cardUid); }
   constructor(
@@ -592,7 +595,38 @@ export class AdminService {
     }));
   }
 
-  async createSite(input: CreateSiteDto) {
+  async trialCompanyStatus() {
+    const manager = this.tenantContext.manager;
+    const [status] = await manager.query<Array<{ is_trial: boolean; is_contractor: boolean }>>(
+      'SELECT COALESCE(billing_trial_deadline()>now(),false) AS is_trial, can_manage_client_companies() AS is_contractor',
+    );
+    const clients = await manager.query(`SELECT id,name,contractor_name AS "contractorName",group_name AS "groupName"
+      FROM staff_client_companies() WHERE contractor_id=app_tenant_id()`);
+    return { canCreate: Boolean(status?.is_trial || status?.is_contractor), isTrial: status?.is_trial === true, clients };
+  }
+
+  async createTrialCompany(input: CreateTrialCompanyDto) {
+    const manager = this.tenantContext.manager;
+    const [scope] = await manager.query<Array<{ contractor: boolean }>>('SELECT can_manage_client_companies() AS contractor');
+    const id = randomUUID();
+    const slug = (scope?.contractor ? 'cliente-' : 'prueba-') + id;
+    const code = generateCompanyCode();
+    const hash = companyCodeLookup(code);
+    const params = [id, slug, input.legalName, input.displayName, hash, encryptCompanyCode(code, hash)];
+    if (scope?.contractor) {
+      const [result] = await manager.query<Array<{ created: boolean }>>(
+        'SELECT contractor_create_client($1,$2,$3,$4,$5,$6) AS created', params);
+      if (!result?.created) throw new ForbiddenException('La cuenta no puede crear empresas cliente.');
+    } else {
+      const [trial] = await manager.query<Array<{ expires_at: Date | null }>>(
+        'SELECT trial_create_company($1,$2,$3,$4,$5,$6) AS expires_at', params);
+      if (!trial?.expires_at) throw new ForbiddenException('El alta de empresas está disponible durante la prueba activa.');
+      await manager.query('SELECT remember_company_contractor($1,app_tenant_id())', [id]);
+    }
+    return { tenantId: id, tenantSlug: slug, tenantName: input.displayName, role: 'ADMIN' as const, sites: [] };
+  }
+
+  async createSite(input: CreateSiteDto, supervisorId?: string) {
     const siteId = randomUUID();
     await this.tenantContext.manager.query(
       `INSERT INTO sites (
@@ -608,6 +642,12 @@ export class AdminService {
         input.timezone ?? 'America/Santiago',
       ],
     );
+    if (supervisorId) {
+      await this.tenantContext.manager.query(
+        'INSERT INTO supervisor_sites(tenant_id,supervisor_id,site_id) VALUES(app_tenant_id(),$1,$2)',
+        [supervisorId, siteId],
+      );
+    }
     return { id: siteId };
   }
 

@@ -1,6 +1,22 @@
 import { Type } from 'class-transformer';
-import { ArrayMaxSize, ArrayMinSize, IsArray, IsBoolean, IsISO8601, IsInt, IsNumber, IsOptional, IsString, IsUUID, Matches, Max, Min, ValidateNested } from 'class-validator';
-export class StartReferenceDto { @IsUUID() routeId!: string; }
+import { ArrayMaxSize, ArrayMinSize,ArrayUnique, IsArray, IsBoolean, IsISO8601, IsInt, IsNumber, IsOptional, IsString, IsUUID, Matches, Max, Min, Length, ValidateNested } from 'class-validator';
+import { CreateSiteDto } from '../admin/dto/create-site.dto';
+export class StartReferenceDto {
+  @IsUUID() routeId!: string;
+  @IsOptional() @IsBoolean() noticeAccepted?: boolean;
+}
+class ReferenceCheckpointSetup {
+  @IsString() @Length(2,120) name!: string;
+  @Matches(/^(?:[A-F0-9]{8}|[A-F0-9]{14}|[A-F0-9]{20})$/) uid!: string;
+  @IsOptional() @IsBoolean() requiresPhoto?: boolean;
+}
+export class ReferenceSetupDto extends CreateSiteDto {
+  @IsUUID() setupId!: string;
+  @IsString() @Length(2,120) routeName!: string;
+  @IsInt() @Min(5) @Max(240) estimatedDurationMin!: number;
+  @IsArray() @ArrayMinSize(2) @ArrayMaxSize(50) @ArrayUnique((point: ReferenceCheckpointSetup) => point.uid)
+  @ValidateNested({ each: true }) @Type(() => ReferenceCheckpointSetup) points!: ReferenceCheckpointSetup[];
+}
 export class ReferencePointDto {
   @IsUUID() clientPointId!: string;
   @IsISO8601({ strict: true }) recordedAt!: string;

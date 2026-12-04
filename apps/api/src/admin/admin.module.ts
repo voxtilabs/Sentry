@@ -31,6 +31,7 @@ import { PuntosSupervisorService } from './puntos-supervisor.service';
 @Module({
   imports: [OperationsModule, DatabaseModule, AuthModule, EvidenceModule, RulesModule, AuditWriterModule, SupervisorModule],
   controllers: [GuardRegistrationController,AdminController, HorarioHabilController, PuntosSupervisorController],
+  exports: [AdminService],
   providers: [AdminService, HorarioHabilService, PuntosSupervisorService],
 })
 export class AdminModule {}

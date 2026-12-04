@@ -49,7 +49,7 @@ export async function PanelShell({ role, title, subtitle, children, marca, activ
       <header className={styles.utility}>
         <PanelMenu role={role} activeView={activeView} siteId={siteId} centralSite={webSupervisor} name={name} web={web} billingOnly={billingOnly} />
         <div className={styles.context}>
-          {billingOnly || role === 'SUPERADMIN' || (web && !webSupervisor && activeView === 'resumen') ? <strong>{name}</strong>
+          {billingOnly || activeView === 'ronda-patron' || role === 'SUPERADMIN' || (web && !webSupervisor && activeView === 'resumen') ? <strong>{name}</strong>
             : <CompanySwitcher role={role} activeView={activeView} siteId={siteId} webSupervisor={webSupervisor} overviewScope={overviewScope} />}
           {!web && <span>{roleNames[role]}</span>}
         </div>

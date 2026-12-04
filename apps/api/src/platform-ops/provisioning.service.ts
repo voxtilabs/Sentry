@@ -1,3 +1,4 @@
+import { generateCompanyCode, setPlatformCompanyCode } from '../auth/company-code';
 import {
   BadRequestException,
   ConflictException,
@@ -191,6 +192,7 @@ export class ProvisioningService {
           await manager.query('SELECT platform_mark_commercial_trial($1, $2, $3)', [
             actorId, tenantId, invitation.tokenHash,
           ]);
+          await setPlatformCompanyCode(manager, actorId, tenantId, generateCompanyCode());
         }
 
         try {

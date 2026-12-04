@@ -10,6 +10,10 @@ import type { AuthenticatedUser } from '../auth/auth.guard';
 import type { AuditService } from '../audit/audit.service';
 import { CompanyContext } from '../auth/company-context';
 import type Redis from 'ioredis';
+import { AdminService } from '../admin/admin.service';
+import type { AuthService } from '../auth/auth.service';
+import type { MailService } from '../auth/mail.service';
+import type { GuardQuotaService } from '../operations/guard-quota.service';
 import { ReferenceService } from './reference.service';
 import type { ReferencePointDto } from './reference.dto';
 const describeDb=process.env.DATABASE_TEST_URL?describe:describe.skip;
@@ -40,12 +44,41 @@ describeDb('ronda patrón y relevo con PostgreSQL/RLS reales',()=>{
     }
     await q.query('SET LOCAL ROLE sentrycore_app');ctx=new TenantContextService();
     policy.mockResolvedValue({consent:{granted:true}});
-    service=new ReferenceService(ctx,new SupervisorService(ctx,rules,{} as AuditService),{policy} as unknown as GpsPolicyService,rules);
+    const audit={record:jest.fn().mockResolvedValue(undefined)} as unknown as AuditService;
+    const admin=new AdminService(ctx,{} as AuthService,{} as MailService,audit,{} as GuardQuotaService);
+    service=new ReferenceService(ctx,new SupervisorService(ctx,rules,audit),{policy} as unknown as GpsPolicyService,rules,admin);
     walk=await ctx.run(q,tenant,async()=> (await service.start(route,user)).id);
   });
   afterEach(async()=>{await q.rollbackTransaction();await q.release()});
   const sample=():ReferencePointDto=>({clientPointId:randomUUID(),recordedAt:new Date().toISOString(),latitude:-33.4,longitude:-70.6,accuracyM:3,
     stationary:true,accelSamples:200,gyroSamples:200,satellitesUsed:12,speedMps:0,accelRmsG:0.01,gyroRmsRadS:0.01});
+  it('crea recinto y ruta con permisos reales y guarda las primeras coordenadas del punto',async()=>ctx.run(q,tenant,async()=>{
+    const firstUid='0445ABABABCDEF', secondUid='0445ABABABCDF0';
+    const input={
+      setupId:randomUUID(),name:'Recinto de prueba',branchName:'Santiago',address:'Avenida Prueba 100',
+      routeName:'Ronda nueva',estimatedDurationMin:15,
+      points:[{name:'Entrada',uid:firstUid,requiresPhoto:true},{name:'Patio',uid:secondUid}],
+    };
+    const setup=await service.setup(input,user);
+    expect(await service.setup(input,user)).toEqual(setup);
+    expect(await q.query('SELECT site_id FROM supervisor_sites WHERE site_id=$1 AND supervisor_id=$2',[setup.siteId,user.sub]))
+      .toEqual([{site_id:setup.siteId}]);
+    const [first,second]=await q.query(`SELECT c.id,c.requires_photo FROM checkpoints c JOIN route_checkpoints rc
+      ON rc.checkpoint_id=c.id WHERE rc.route_id=$1 ORDER BY rc.position`,[setup.routeId]);
+    expect(first.requires_photo).toBe(true);
+    await q.query('UPDATE checkpoints SET latitude=-33.5,longitude=-70.7 WHERE id=$1',[second.id]);
+    await service.finish(walk,user,true);
+    const capture=await service.start(setup.routeId,user,true);
+    const point=sample();
+    await service.samples(capture.id,[point,sample()],user);
+    const mark=(uid:string)=>({uid,clientScanId:randomUUID(),scannedAt:point.recordedAt});
+    await expect(service.scan(capture.id,mark(secondUid),user)).rejects.toBeInstanceOf(ConflictException);
+    for(const checkpoint of input.points) await service.scan(capture.id,mark(checkpoint.uid),user);
+    await service.finish(capture.id,user);
+    expect(await q.query(`SELECT c.latitude,c.longitude FROM checkpoints c JOIN route_checkpoints rc
+      ON rc.checkpoint_id=c.id WHERE rc.route_id=$1 ORDER BY rc.position`,[setup.routeId]))
+      .toEqual([{latitude:'-33.400000',longitude:'-70.600000'},{latitude:'-33.500000',longitude:'-70.700000'}]);
+  }));
   it('guarda etiquetas en orden y calcula una coordenada distinta por punto antes de finalizar',async()=>ctx.run(q,tenant,async()=>{
     const now=Date.now();
     const p={...sample(),recordedAt:new Date(now-4000).toISOString()};
@@ -74,6 +107,15 @@ describeDb('ronda patrón y relevo con PostgreSQL/RLS reales',()=>{
     expect(await q.query('SELECT latitude,longitude FROM checkpoints WHERE id=$1',[points[0]])).toEqual([{latitude:null,longitude:null}]);
     await expect(service.samples(walk,[sample()],user)).rejects.toBeInstanceOf(ConflictException);
     await expect(service.samples(walk,[p],user)).resolves.toEqual({acknowledged:[p.clientPointId]});
+  }));
+  it('registra la autorización expresa de la captura para una cuenta de demo sin GPS operativo',async()=>ctx.run(q,tenant,async()=>{
+    await service.finish(walk,user,true);
+    policy.mockResolvedValue({consent:{granted:false}});
+    await expect(service.start(route,user)).rejects.toBeInstanceOf(ForbiddenException);
+    const active=await service.start(route,user,true);
+    expect(active.location_notice_acknowledged_at).toBeInstanceOf(Date);
+    const point=sample();
+    await expect(service.samples(active.id,[point],user)).resolves.toEqual({acknowledged:[point.clientPointId]});
   }));
   it('rechaza otro supervisor, otro tenant, recinto no asignado y guardia',async()=>ctx.run(q,tenant,async()=>{
     await expect(service.detail(walk,{...user,sub:guard})).rejects.toBeInstanceOf(NotFoundException);

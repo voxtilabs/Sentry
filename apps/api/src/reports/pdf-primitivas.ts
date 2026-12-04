@@ -932,7 +932,7 @@ export function formatearFechaHora(valor: Date | string | null, timezone: string
       year: 'numeric',
       hour: '2-digit',
       minute: '2-digit',
-      hour12: false,
+      hourCycle: 'h23',
     }).format(fecha);
   } catch {
     return fecha.toISOString();
@@ -947,7 +947,7 @@ export function formatearHora(valor: Date | null, timezone: string): string {
       timeZone: timezone,
       hour: '2-digit',
       minute: '2-digit',
-      hour12: false,
+      hourCycle: 'h23',
     }).format(valor);
   } catch {
     return valor.toISOString().slice(11, 16);

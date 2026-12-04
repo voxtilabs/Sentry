@@ -5,7 +5,7 @@ import {
   Logger,
   NotFoundException,
 } from '@nestjs/common';
-import { randomUUID } from 'node:crypto';
+import { randomInt, randomUUID } from 'node:crypto';
 import { QueryFailedError } from 'typeorm';
 
 import { AuditService } from '../audit/audit.service';
@@ -14,6 +14,7 @@ import { RulesService } from '../rules/rules.service';
 import { SupervisorService } from '../supervisor/supervisor.service';
 import type { RouteOrderMode } from '../supervisor/dto/create-route.dto';
 import type { CrearRecurrenciaDto } from './dto/recurrencia.dto';
+import type { CalendarPatrolsDto } from './dto/calendar-patrols.dto';
 import type { ReplaceShiftPatternsDto } from './dto/shift-pattern.dto';
 import { SQL_EXPANDIR_RECURRENCIAS } from './recurrencias.sql';
 
@@ -100,6 +101,8 @@ const SQL_PLAN = `
       a.guard_id,
       (u.given_name || ' ' || u.family_name) AS guard_name,
       a.status                               AS assignment_status,
+      a.has_manual_patrols,
+      u.is_active                            AS guard_active,
       s.id                                   AS shift_id,
       s.name                                 AS shift_name,
       s.is_active                            AS shift_active,
@@ -142,6 +145,8 @@ const SQL_PLAN = `
         )
       END AS planned_count,
       CASE
+        WHEN t.has_manual_patrols            THEN 'el turno ya tiene rondas programadas manualmente'
+        WHEN NOT t.guard_active              THEN 'el guardia está inactivo'
         WHEN NOT t.shift_active              THEN 'el turno esta inactivo'
         WHEN t.assignment_status = 'ausente' THEN 'el guardia esta marcado ausente'
         WHEN NOT t.weekday_ok                THEN 'la fecha no esta en la recurrencia del turno'
@@ -265,6 +270,64 @@ export class SchedulingService {
    * entre la consulta y el INSERT cabe otra corrida simultanea, y ahi el
    * chequeo previo solo no alcanza.
    */
+  async schedulePatrols(shiftId: string, supervisorId: string, input: CalendarPatrolsDto) {
+    const manager = this.tenantContext.manager;
+    const [shift] = await manager.query<Array<{ site_id: string; shift_start: Date; shift_end: Date; fixed_start: Date | null }>>(
+      `SELECT s.site_id, ($2::date + s.starts_at) AT TIME ZONE si.timezone AS shift_start,
+        ($2::date + s.ends_at + CASE WHEN s.ends_at<=s.starts_at THEN interval '1 day' ELSE interval '0' END)
+          AT TIME ZONE si.timezone AS shift_end,
+        ($2::date + $3::time + CASE WHEN s.ends_at<=s.starts_at AND $3::time<s.starts_at
+          THEN interval '1 day' ELSE interval '0' END) AT TIME ZONE si.timezone AS fixed_start
+       FROM shifts s JOIN sites si ON si.id=s.site_id
+       WHERE s.id=$1 AND s.is_active AND si.is_active AND EXTRACT(dow FROM $2::date)::int=ANY(s.weekdays)`,
+      [shiftId, input.serviceDate, input.startsAt ?? null],
+    );
+    if (!shift) throw new NotFoundException('El turno no está disponible para esa fecha.');
+    await this.supervisor.ensureAssignedSite(shift.site_id, supervisorId);
+    const [route] = await manager.query<Array<{ order_mode: RouteOrderMode }>>(
+      'SELECT order_mode FROM routes WHERE id=$1 AND site_id=$2 AND is_active AND NOT is_free_roam',
+      [input.routeId, shift.site_id],
+    );
+    if (!route) throw new NotFoundException('La ruta no está activa en este recinto.');
+    const [guard] = await manager.query<Array<{ id: string }>>(
+      `SELECT u.id FROM users u JOIN memberships m ON m.user_id=u.id
+       JOIN guard_sites gs ON gs.tenant_id=m.tenant_id AND gs.guard_id=u.id
+       WHERE u.id=$1 AND u.is_active AND m.role_key='GUARDIA' AND gs.site_id=$2`, [input.guardId, shift.site_id]);
+    if (!guard) throw new NotFoundException('El guardia no está activo en este recinto.');
+
+    const windows = calendarWindows(shift.shift_start, shift.shift_end, shift.fixed_start, input);
+    await manager.query('SELECT pg_advisory_xact_lock(hashtextextended($1,0))', [input.guardId]);
+    let [assignment] = await manager.query<Array<{ id: string; status: string }>>(
+      `SELECT id,status FROM shift_assignments WHERE shift_id=$1 AND guard_id=$2 AND service_date=$3 FOR UPDATE`,
+      [shiftId, input.guardId, input.serviceDate],
+    );
+    if (!assignment) {
+      const created = await this.supervisor.assignShift(shiftId, supervisorId, input);
+      assignment = { id: created.id, status: 'asignado' };
+    }
+    if (!['asignado', 'en_curso'].includes(assignment.status)) throw new ConflictException('El turno ya fue cerrado.');
+    const [previous] = await manager.query<Array<{ occupied: boolean }>>(
+      'SELECT EXISTS(SELECT 1 FROM patrols WHERE shift_assignment_id=$1) AS occupied', [assignment.id]);
+    if (previous?.occupied) throw new ConflictException('Ese turno ya tiene rondas programadas.');
+
+    const points = (await this.secuenciasDeRuta([input.routeId])).get(input.routeId) ?? [];
+    if (points.length < 2) throw new BadRequestException('La ruta necesita al menos dos puntos activos.');
+    const rules = await this.rules.effective({ siteId: shift.site_id });
+    const order = route.order_mode === 'fijo' && rules.randomizeRouteOrder ? 'aleatorio' : route.order_mode;
+    await manager.query('UPDATE shift_assignments SET has_manual_patrols=true WHERE id=$1', [assignment.id]);
+    for (const [index, window] of windows.entries()) {
+      await manager.query(`INSERT INTO patrols(id,tenant_id,site_id,route_id,guard_id,scheduled_start_at,scheduled_end_at,
+          expected_checkpoint_ids,shift_assignment_id,schedule_seq)
+        VALUES($1,app_tenant_id(),$2,$3,$4,$5,$6,$7::jsonb,$8,$9)`,
+      [randomUUID(), shift.site_id, input.routeId, input.guardId, window.start, window.end,
+        JSON.stringify(this.supervisor.sortearOrden(points, order)), assignment.id, index+1]);
+    }
+    await this.audit.record({ actorId: supervisorId, actorLabel: 'SUPERVISOR',
+      action: 'rondas.agendadas', entityType: 'shift_assignment', entityId: assignment.id,
+      summary: `${windows.length} rondas agendadas en el calendario del turno.` });
+    return { count: windows.length, windows };
+  }
+
   async generateForDate(input: { serviceDate: string; siteId?: string }, ejecutor: Ejecutor) {
     const supervisorId = ejecutor.kind === 'supervisor' ? ejecutor.supervisorId : null;
     if (supervisorId && input.siteId) {
@@ -329,7 +392,8 @@ export class SchedulingService {
            id, tenant_id, site_id, route_id, guard_id,
            scheduled_start_at, scheduled_end_at, expected_checkpoint_ids,
            shift_assignment_id, schedule_seq
-         ) VALUES ($1, app_tenant_id(), $2, $3, $4, $5, $6, $7::jsonb, $8, $9)
+         ) SELECT $1, app_tenant_id(), $2, $3, $4, $5, $6, $7::jsonb, id, $9
+           FROM shift_assignments WHERE id=$8 AND NOT has_manual_patrols FOR UPDATE
          ON CONFLICT (tenant_id, shift_assignment_id, route_id, schedule_seq)
            WHERE schedule_seq IS NOT NULL
          DO NOTHING
@@ -673,4 +737,27 @@ export class SchedulingService {
       summary: `${input.serviceDate}: ${generated} generadas, ${skipped} omitidas`,
     });
   }
+}
+
+
+export function calendarWindows(shiftStart: Date, shiftEnd: Date, fixedStart: Date | null,
+  input: Pick<CalendarPatrolsDto, 'mode' | 'durationMinutes'>, now = Date.now()) {
+  const minute = 60_000;
+  const first = Math.max(shiftStart.getTime(), Math.ceil(now / minute) * minute);
+  const end = shiftEnd.getTime();
+  const duration = input.durationMinutes * minute;
+  if (input.mode === 'fixed') {
+    const start = fixedStart?.getTime() ?? NaN;
+    if (!Number.isFinite(start) || start < first || start + duration > end) {
+      throw new BadRequestException('El horario debe estar en el futuro y dentro del turno elegido.');
+    }
+    return [{ start: new Date(start), end: new Date(start + duration) }];
+  }
+  const quarters = Math.floor((end - first) / 4 / minute);
+  const slack = quarters - input.durationMinutes;
+  if (slack <= 0) throw new BadRequestException('El tiempo restante del turno no permite sortear cuatro rondas de esa duración.');
+  return Array.from({ length: 4 }, (_, index) => {
+    const start = first + (index * quarters + randomInt(slack + 1)) * minute;
+    return { start: new Date(start), end: new Date(start + duration) };
+  });
 }

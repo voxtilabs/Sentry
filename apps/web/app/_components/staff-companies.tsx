@@ -1,6 +1,6 @@
 'use client';
 
-import { useEffect, useState } from 'react';
+import { useEffect, useState, type FormEvent } from 'react';
 import type { StaffPortfolio } from '@sentrycore/shared';
 import { operationRequest, operationError } from './operations-client';
 import { openStaffCompany, STAFF_COMPANY_CHANGE_KEY } from './company-navigation';
@@ -87,10 +87,13 @@ export function CompanySwitcher({ role, activeView, siteId, webSupervisor, overv
             <option key={group.id} value={'group:' + group.id}>{group.name}</option>)}</optgroup>}
           {summary && <optgroup label="Empresas">{data.companies.map(company =>
             <option key={company.tenantId} value={'company:' + company.tenantId}>{staffCompanyLabel(company)}</option>)}</optgroup>}
-          {webSupervisor ? data.companies.flatMap(company => {
-            const label = staffCompanyLabel(company);
-            return company.sites.map(site => <option key={site.id} value={site.id}>{staffSiteLabel(label, site.name)}</option>);
-          }) : data.companies.filter(company => company.sites.length > 0).map(company => (
+          {webSupervisor ? companySections(data.companies, data.groups).map(section => (
+            <optgroup key={section.id} label={section.name}>
+              {section.companies.flatMap(company => company.sites.map(site => (
+                <option key={site.id} value={site.id}>{staffSiteLabel(staffCompanyLabel(company), site.name)}</option>
+              )))}
+            </optgroup>
+          )) : data.companies.filter(company => company.sites.length > 0).map(company => (
             <optgroup key={company.tenantId} label={company.tenantName}>
               {company.sites.map(site => <option key={site.id} value={site.id}>{site.name}</option>)}
             </optgroup>
@@ -112,6 +115,16 @@ export function CompanySwitcher({ role, activeView, siteId, webSupervisor, overv
 export function StaffSites({ apiUrl, siteId }: { apiUrl: string; siteId?: string | undefined }) {
   const { data, error, setError } = useStaffPortfolio(apiUrl);
   const [busy, setBusy] = useState('');
+  const current = data?.companies.find(company => company.tenantId === data.currentTenantId);
+  const [editable, setEditable] = useState<{ id: string; name: string; branchName: string; address: string }>();
+  useEffect(() => {
+    if (!siteId) return;
+    const controller = new AbortController();
+    type Detail = { id: string; name: string; branchName: string; address: string };
+    void operationRequest<Detail[]>(`${apiUrl}/supervisor/sites`, 'GET', undefined, controller.signal)
+      .then(sites => setEditable(sites.find(site => site.id === siteId))).catch(() => undefined);
+    return () => controller.abort();
+  }, [apiUrl, siteId]);
   const companies = siteId
     ? data?.companies.filter(company => company.tenantId === data.currentTenantId && company.sites.some(site => site.id === siteId))
     : data?.companies;
@@ -124,25 +137,67 @@ export function StaffSites({ apiUrl, siteId }: { apiUrl: string; siteId?: string
     catch (cause) { setError(operationError(cause)); setBusy(''); }
   }
 
+  async function saveSite(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (!data || !current || busy) return;
+    const form = new FormData(event.currentTarget);
+    setError('');
+    const editing = siteId && editable?.id === siteId;
+    setBusy('save');
+    try {
+      const endpoint = `${apiUrl}/personnel/sites${editing ? '/' + siteId : ''}`;
+      const site = await operationRequest<{ id: string }>(endpoint, editing ? 'PATCH' : 'POST', {
+        name: String(form.get('name')).trim(), branchName: String(form.get('branchName')).trim(),
+        address: String(form.get('address')).trim(),
+      });
+      await openStaffCompany(apiUrl, current, data.currentTenantId, 'recintos', site.id);
+    } catch (cause) {
+      setError(operationError(cause));
+      setBusy('');
+    }
+  }
+
   return <section className="management-card management-wide staff-sites">
     <div className="card-heading"><h2>{siteId ? 'Acciones del recinto' : 'Todos mis recintos'}</h2></div>
-    {!siteId && <p className="section-explanation">Las empresas y recintos que tienes asignados. Entra directamente a sus puntos, rondas e informes.</p>}
     {error && <p role="alert">{error}</p>}
     {!data && !error && <p role="status">Consultando tus recintos…</p>}
-    {companies?.map(company => {
-      const sites = siteId ? company.sites.filter(site => site.id === siteId) : company.sites;
-      return <section className="staff-company-sites" key={company.tenantId}>
-        <h3>{company.tenantName}</h3>
-        {sites.length ? sites.map(site => <article className="staff-site-row" key={site.id}>
-          <div><strong>{site.name}</strong><small>{site.branchName}</small></div>
-          <div className="row-actions">
-            <button type="button" className="secondary-button" disabled={!!busy} onClick={() => void open(company, site.id, 'terreno')}>Puntos y etiquetas</button>
-            <button type="button" className="secondary-button" disabled={!!busy} onClick={() => void open(company, site.id, 'monitoreo')}>Seguimiento en vivo</button>
-            <button type="button" className="primary-button" disabled={!!busy} onClick={() => void open(company, site.id, 'informes')}>{busy === site.id ? 'Abriendo…' : 'Informes'}</button>
-          </div>
-        </article>) : <p className="form-note">Sin recintos asignados en esta empresa. Solicita la asignación a administración.</p>}
-      </section>;
-    })}
+    {current?.role === 'SUPERVISOR' && (!siteId || editable?.id === siteId) && <details>
+      <summary>{siteId ? 'Editar datos del recinto' : `Crear recinto en ${staffCompanyLabel(current)}`}</summary>
+      <form key={siteId ?? 'new'} className="management-form" onSubmit={saveSite}>
+        <label>Nombre<input name="name" required minLength={2} maxLength={120} defaultValue={siteId ? editable?.name : undefined} /></label>
+        <label>Sucursal<input name="branchName" required minLength={2} maxLength={100} defaultValue={siteId ? editable?.branchName : undefined} /></label>
+        <label>Dirección<input name="address" required minLength={3} maxLength={240} defaultValue={siteId ? editable?.address : undefined} /></label>
+        <button className="primary-button" disabled={!!busy}>{busy === 'save' ? 'Guardando…' : siteId ? 'Guardar recinto' : 'Crear recinto'}</button>
+      </form>
+    </details>}
+    {companies && companySections(companies, siteId ? undefined : data?.groups, true).map(section => (
+      <section className="staff-company-sites" key={section.id}>
+        <h3>{section.name}</h3>
+        {section.companies.map(company => {
+          const sites = siteId ? company.sites.filter(site => site.id === siteId) : company.sites;
+          return <div key={company.tenantId}>
+            {!sites.length && <p className="form-note">Sin recintos asignados.</p>}
+            {sites.map(site => <article className="staff-site-row" key={site.id}>
+              <div><strong>{site.name}</strong><small>{section.companies.length > 1 ? staffCompanyLabel(company) : site.branchName}</small></div>
+              <div className="row-actions">
+                <button type="button" className="secondary-button" disabled={!!busy} onClick={() => void open(company, site.id, 'terreno')}>Puntos y etiquetas</button>
+                <button type="button" className="secondary-button" disabled={!!busy} onClick={() => void open(company, site.id, 'monitoreo')}>Seguimiento en vivo</button>
+                <button type="button" className="primary-button" disabled={!!busy} onClick={() => void open(company, site.id, 'informes')}>Informes</button>
+              </div>
+            </article>)}
+          </div>;
+        })}
+      </section>
+    ))}
     {companies?.length === 0 && <p>{siteId ? 'El recinto seleccionado no está disponible en esta empresa.' : 'No hay empresas activas asignadas a tu cuenta.'}</p>}
   </section>;
+}
+
+function companySections(companies: Company[], groups: StaffPortfolio['groups'], includeEmpty = false) {
+  const eligible = companies.filter(company => includeEmpty || company.sites.length > 0);
+  const grouped = (groups ?? []).map(group => ({
+    id: group.id, name: group.name, companies: eligible.filter(company => group.companyIds.includes(company.tenantId)),
+  })).filter(group => group.companies.length > 0);
+  const others = eligible.filter(company => !grouped.some(group => group.companies.includes(company)));
+  return [...grouped, ...others.map(company => ({ id: company.tenantId, name: staffCompanyLabel(company), companies: [company] }))];
 }

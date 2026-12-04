@@ -60,7 +60,7 @@ export async function ConsentimientoTrabajador({
  * Las dos pantallas de cumplimiento del ADMIN: publicar el aviso y demostrar
  * que no se registro ubicacion fuera de turno.
  */
-export async function ConsentimientoAdmin({ apiUrl }: { apiUrl?: string } = {}) {
+export async function ConsentimientoAdmin({ apiUrl, collapsePolicy = false }: { apiUrl?: string; collapsePolicy?: boolean } = {}) {
   const publica = apiUrl ?? process.env.NEXT_PUBLIC_API_URL ?? '/api';
 
   const [historial, registro] = await Promise.all([
@@ -74,9 +74,7 @@ export async function ConsentimientoAdmin({ apiUrl }: { apiUrl?: string } = {}) 
   const versionVigente =
     registro?.currentVersion ?? historial?.find((entrada) => entrada.isCurrent)?.version ?? null;
 
-  return (
-    <>
-      {historial ? (
+  const policy = historial ? (
         <ConsentimientoPolitica
           historialInicial={historial}
           versionVigente={versionVigente}
@@ -88,7 +86,10 @@ export async function ConsentimientoAdmin({ apiUrl }: { apiUrl?: string } = {}) 
           titulo="Aviso de geolocalización"
           detalle="No pudimos leer el historial de avisos publicados. Vuelve a cargar la página; si sigue igual, revisa que tu cuenta pueda configurar las reglas de la empresa."
         />
-      )}
+  );
+
+  return (
+    <>
 
       {registro ? (
         <ConsentimientoCumplimiento registro={registro} apiUrl={publica} />
@@ -105,6 +106,7 @@ export async function ConsentimientoAdmin({ apiUrl }: { apiUrl?: string } = {}) 
           detalle="No pudimos leer quién aceptó el aviso ni revisar el período. No es que no haya hallazgos: es que no se pudo consultar. Vuelve a cargar la página."
         />
       )}
+      {collapsePolicy ? <details><summary>Configurar política de ubicación para la app</summary>{policy}</details> : policy}
     </>
   );
 }

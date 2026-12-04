@@ -420,8 +420,8 @@ describe('SupervisorService.createPatrol — orden aleatorio (#65)', () => {
     const guards = await servicio(query).listGuards('site-id', SUPERVISOR);
     expect(guards).toEqual([
       // `tienePin` dice SI tiene PIN configurado; el hash no sale del servidor.
-      { id: 'guard-1', name: 'Juan Pérez', nfcCardUid: '04A1B2C3D4', tienePin: true },
-      { id: 'guard-2', name: 'Ana Gómez', nfcCardUid: null, tienePin: false },
+      { id: 'guard-1', name: 'Juan Pérez', nfcCardUid: '04A1B2C3D4', tienePin: true, shiftCategory: null },
+      { id: 'guard-2', name: 'Ana Gómez', nfcCardUid: null, tienePin: false, shiftCategory: null },
     ]);
   });
 

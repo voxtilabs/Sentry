@@ -1,5 +1,5 @@
 import type { PatrolRules } from '@sentrycore/shared';
-import { BadRequestException, ForbiddenException, Injectable, NotFoundException } from '@nestjs/common';
+import { BadRequestException, ConflictException, ForbiddenException, Injectable, NotFoundException } from '@nestjs/common';
 import type { AuthenticatedUser } from '../auth/auth.guard';
 import { TenantContextService } from '../database/tenant-context/tenant-context.service';
 import { RulesService } from '../rules/rules.service';
@@ -78,9 +78,47 @@ export class OperationsService {
         const saved = await this.rules.updateSiteOverrides(siteId, { ...(previous[0]?.overrides ?? {}), ...patch }, actor.sub);
         return this.mailSettings(siteId, saved.effective);
     }
+    async reviews(query: OperationsQuery, actor: Actor) {
+        if (query.siteId) await this.site(query.siteId, actor);
+        return this.ctx.manager.query(`SELECT p.id,p.status,p.is_voluntary AS "isVoluntary",
+            p.scheduled_start_at AS "scheduledStartAt",s.timezone,s.name AS "siteName",r.name AS "routeName",
+            trim(u.given_name||' '||u.family_name) AS "guardName",p.compliance_pct::float AS "compliancePct"
+          FROM patrols p JOIN sites s ON s.id=p.site_id JOIN routes r ON r.id=p.route_id JOIN users u ON u.id=p.guard_id
+          LEFT JOIN shift_assignments a ON a.tenant_id=p.tenant_id AND a.id=p.shift_assignment_id
+          WHERE ($1::boolean OR EXISTS(SELECT 1 FROM supervisor_sites ss WHERE ss.site_id=p.site_id AND ss.supervisor_id=$2))
+            AND ($3::uuid IS NULL OR p.site_id=$3)
+            AND ($4::date IS NULL OR app_stats_service_day(p.scheduled_start_at,a.service_date,s.timezone)>=$4)
+            AND ($5::date IS NULL OR app_stats_service_day(p.scheduled_start_at,a.service_date,s.timezone)<=$5)
+            AND (p.status IN ('incompleta','vencida') OR (p.status='pendiente' AND p.scheduled_start_at<=now()))
+            AND NOT EXISTS (SELECT 1 FROM patrol_reviews v WHERE v.tenant_id=p.tenant_id AND v.patrol_id=p.id)
+          ORDER BY p.scheduled_start_at DESC,p.id LIMIT $6`,
+        [actor.role === 'ADMIN', actor.sub, query.siteId ?? null, query.from?.slice(0,10) ?? null,
+          query.to?.slice(0,10) ?? null, query.limit ?? 50]);
+    }
+
+    async finishReview(id: string, note: string, actor: Actor) {
+        const manager = this.ctx.manager;
+        const [patrol] = await manager.query<Array<{ site_id: string; status: string; scheduled_start_at: Date }>>(
+            'SELECT site_id,status,scheduled_start_at FROM patrols WHERE id=$1 FOR UPDATE', [id]);
+        if (!patrol) throw new NotFoundException('Ronda no disponible.');
+        await this.site(patrol.site_id, actor);
+        const [previous] = await manager.query<Array<{ reviewed_at: Date }>>(
+            'SELECT reviewed_at FROM patrol_reviews WHERE patrol_id=$1', [id]);
+        if (previous) return { id, reviewedAt: previous.reviewed_at };
+        if (patrol.status === 'pendiente' && +patrol.scheduled_start_at <= Date.now()) {
+            await manager.query(`UPDATE patrols SET status='vencida',closed_at=now(),compliance_pct=0 WHERE id=$1`, [id]);
+        } else if (!['incompleta', 'vencida'].includes(patrol.status)) {
+            throw new ConflictException('La ronda todavía no está disponible para revisión.');
+        }
+        const [reviewed] = await manager.query<Array<{ reviewed_at: Date }>>(
+            `INSERT INTO patrol_reviews(tenant_id,patrol_id,reviewed_by,note)
+             VALUES(app_tenant_id(),$1,$2,$3) RETURNING reviewed_at`, [id, actor.sub, note]);
+        return { id, reviewedAt: reviewed?.reviewed_at };
+    }
+
     async guards(actor: Actor, siteId?: string) {
         if (siteId) await this.site(siteId, actor);
-        return this.ctx.manager.query(`SELECT u.id,u.given_name AS "givenName",u.family_name AS "familyName",u.is_active AS "isActive",(g.user_id IS NOT NULL) AS "hasRut"
+        return this.ctx.manager.query(`SELECT u.id,u.given_name AS "givenName",u.family_name AS "familyName",u.is_active AS "isActive",(g.encrypted_rut IS NOT NULL) AS "hasRut",g.shift_category AS "shiftCategory"
   FROM memberships m JOIN users u ON u.id=m.user_id LEFT JOIN guard_personal_data g ON g.user_id=u.id
   WHERE m.role_key='GUARDIA' AND ($1::boolean OR EXISTS(SELECT 1 FROM guard_sites gs JOIN supervisor_sites ss ON ss.site_id=gs.site_id WHERE gs.guard_id=u.id AND ss.supervisor_id=$2))
     AND ($3::uuid IS NULL OR EXISTS(SELECT 1 FROM guard_sites gs WHERE gs.guard_id=u.id AND gs.site_id=$3))

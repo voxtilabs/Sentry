@@ -5,6 +5,7 @@ import type { Request } from 'express';
 import type { AuthenticatedUser } from '../auth/auth.guard';
 import { Permissions } from '../auth/decorators/permissions.decorator';
 import { TenantScope } from '../auth/decorators/tenant-scope.decorator';
+import { CalendarPatrolsDto } from './dto/calendar-patrols.dto';
 import { GenerateScheduleDto, PreviewScheduleQueryDto } from './dto/generate-schedule.dto';
 import {
   ActivarRecurrenciaDto,
@@ -54,6 +55,12 @@ export class SchedulingController {
       kind: 'supervisor',
       supervisorId: request.user.sub,
     });
+  }
+
+  @Post('shifts/:shiftId/calendar-patrols')
+  @Permissions('shifts:manage')
+  schedulePatrols(@Param() params: ShiftParam, @Body() input: CalendarPatrolsDto, @Req() req: Autenticado) {
+    return this.scheduling.schedulePatrols(params.shiftId, req.user.sub, input);
   }
 
   @Get('shifts/:shiftId/patterns')

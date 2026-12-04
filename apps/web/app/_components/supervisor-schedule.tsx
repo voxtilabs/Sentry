@@ -2,10 +2,11 @@
 
 import { FormEvent, useCallback, useEffect, useMemo, useState } from 'react';
 
+import { shiftLabel, type ShiftCategory } from './guard-contact-fields';
 import { mondayOf, moveWeek, weekDates, weekdaySundayZero } from './schedule-week';
 
 type Site = { id: string; name: string; branchName: string; timezone: string };
-type Guard = { id: string; name: string; nfcCardUid?: string | null };
+type Guard = { id: string; name: string; nfcCardUid?: string | null; shiftCategory?: ShiftCategory | null };
 type Route = { id: string; name: string; estimatedDurationMin: number; isActive: boolean };
 type Shift = {
   id: string; name: string; startsAt: string; endsAt: string; weekdays: number[];
@@ -18,7 +19,7 @@ type Recurrence = {
 type Assignment = {
   id: string; shiftId: string; shiftName: string; startsAt: string; endsAt: string;
   serviceDate: string; guardId: string; guardName: string; status: string;
-  routeName: string | null;
+  routeName: string | null; patrolTimes?: string[];
 };
 
 const DAY_NAMES = ['Lun', 'Mar', 'Mié', 'Jue', 'Vie', 'Sáb', 'Dom'];
@@ -38,6 +39,8 @@ export function SupervisorSchedule({ apiUrl, selectedSiteId }: { apiUrl: string;
   const [message, setMessage] = useState('');
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
+  const [shiftHours, setShiftHours] = useState({ starts: '', ends: '' });
+  const [planningMode, setPlanningMode] = useState('fixed');
   const dates = useMemo(() => weekDates(monday), [monday]);
 
   const assignmentsByDate = useMemo(() => {
@@ -152,7 +155,7 @@ export function SupervisorSchedule({ apiUrl, selectedSiteId }: { apiUrl: string;
         }),
       });
       setMessage('Turno reutilizable creado. Ya puedes seleccionarlo en el paso 2 para programar la semana.');
-      formElement.reset(); await loadWeek();
+      formElement.reset(); setShiftHours({starts:'',ends:''}); await loadWeek();
     } catch (cause) { setError(messageOf(cause)); } finally { setBusy(false); }
   }
 
@@ -178,6 +181,19 @@ export function SupervisorSchedule({ apiUrl, selectedSiteId }: { apiUrl: string;
     const routeId = String(form.get('routeId'));
     const selectedDates = form.getAll('date').map(String);
     try {
+      if (planningMode !== 'weekly') {
+        const serviceDate = String(form.get('serviceDate'));
+        const planned = await request<{ count: number }>(apiUrl, `/scheduling/shifts/${shiftId}/calendar-patrols`, {
+          method: 'POST', body: JSON.stringify({ guardId, routeId, serviceDate, mode: planningMode,
+            ...(planningMode === 'fixed' ? { startsAt: String(form.get('startsAt')) } : {}),
+            durationMinutes: Number(form.get('durationMinutes')) }),
+        });
+        setMessage(`${planned.count} ${planned.count === 1 ? 'ronda agendada' : 'rondas agendadas'} para el ${serviceDate}.`);
+        const target = mondayOf(new Date(serviceDate + 'T12:00:00'));
+        if (target === monday) await loadWeek();
+        else setMonday(target);
+        return;
+      }
       if (!selectedDates.length) throw new Error('Selecciona al menos un día de la semana.');
       for (const serviceDate of selectedDates) {
         const check = await request<{ conflict: boolean; message?: string }>(
@@ -199,7 +215,7 @@ export function SupervisorSchedule({ apiUrl, selectedSiteId }: { apiUrl: string;
         });
         await request(apiUrl, `/scheduling/generate`, {
           method: 'POST', body: JSON.stringify({ serviceDate, siteId }),
-        }).catch(() => undefined);
+        });
       }
       setMessage(`${selectedDates.length} turnos y rondas programados sin solapamientos.`);
       await loadWeek();
@@ -268,15 +284,6 @@ export function SupervisorSchedule({ apiUrl, selectedSiteId }: { apiUrl: string;
     if (!guardId) return;
     setBusy(true); setError(''); setMessage('');
     try {
-      const assignment = assignments.find((a) => a.id === assignmentId);
-      if (assignment) {
-        const check = await request<{ conflict: boolean; message?: string }>(
-          apiUrl, `/supervisor/shifts/${assignment.shiftId}/conflicts`, {
-            method: 'POST', body: JSON.stringify({ guardId, serviceDate: assignment.serviceDate, assignmentId }),
-          },
-        );
-        if (check.conflict) throw new Error(check.message ?? 'El guardia tiene un solapamiento.');
-      }
       await request(apiUrl, `/supervisor/assignments/${assignmentId}`, {
         method: 'PATCH', body: JSON.stringify({ guardId }),
       });
@@ -316,7 +323,8 @@ export function SupervisorSchedule({ apiUrl, selectedSiteId }: { apiUrl: string;
                 <article key={a.id}>
                   <strong>{a.shiftName}</strong>
                   <span>{a.startsAt.slice(0, 5)}–{a.endsAt.slice(0, 5)}</span>
-                  <small>{a.routeName ?? 'Sin ruta'}</small>
+                  <small>{a.guardName} · {a.routeName ?? 'Sin ruta'}</small>
+                  {!!a.patrolTimes?.length && <small>Rondas a las {a.patrolTimes.join(', ')}</small>}
                   {a.status === 'asignado' && <select aria-label={`Reasignar ${a.shiftName}`} disabled={busy} defaultValue={a.guardId} onChange={(e) => void reassign(a.id, e.target.value)}>
                     {guards.map((g) => <option key={g.id} value={g.id}>{g.name}</option>)}
                   </select>}
@@ -331,7 +339,14 @@ export function SupervisorSchedule({ apiUrl, selectedSiteId }: { apiUrl: string;
                 Define la ventana de horario base (ej. Diurno 08:00 a 16:00 o Nocturno 22:00 a 06:00).
               </p>
               <label>Nombre del turno<input name="name" required minLength={2} placeholder="Ej: Diurno, Noche, Ronda Continua" /></label>
-              <div className="schedule-inline"><label>Inicio<input name="startsAt" type="time" required /></label><label>Fin<input name="endsAt" type="time" required /></label></div>
+              <div className="row-actions">
+                <button type="button" className="secondary-button" onClick={()=>setShiftHours({starts:'08:00',ends:'20:00'})}>Día · 12 h</button>
+                <button type="button" className="secondary-button" onClick={()=>setShiftHours({starts:'20:00',ends:'08:00'})}>Noche · 12 h</button>
+              </div>
+              <div className="schedule-inline"><label>Inicio<input name="startsAt" type="time" required value={shiftHours.starts}
+                onChange={event=>setShiftHours(current=>({...current,starts:event.target.value}))} /></label>
+                <label>Fin<input name="endsAt" type="time" required value={shiftHours.ends}
+                onChange={event=>setShiftHours(current=>({...current,ends:event.target.value}))} /></label></div>
               <fieldset><legend>Recurrencia semanal</legend>{DAY_NAMES.map((day, i) => <label key={day}><input type="checkbox" name="weekday" value={(i + 1) % 7} defaultChecked={i < 5} />{day}</label>)}</fieldset>
               <button disabled={busy || !siteId} type="submit">{busy ? 'Creando turno…' : 'Crear turno'}</button>
 
@@ -357,7 +372,7 @@ export function SupervisorSchedule({ apiUrl, selectedSiteId }: { apiUrl: string;
               ) : null}
             </form>
             <form onSubmit={programWeek}>
-              <h3>2. Programar semana completa</h3>
+              <h3>2. Agendar rondas</h3>
               <p style={{ fontSize: '0.85rem', color: '#64748b', marginBottom: '0.75rem' }}>
                 Asigna el guardia, la ruta y la frecuencia horaria de rondas durante el turno.
               </p>
@@ -379,10 +394,16 @@ export function SupervisorSchedule({ apiUrl, selectedSiteId }: { apiUrl: string;
                 Guardia asignado
                 <select name="guardId" required>
                   {!guards.length ? <option value="">⚠️ No hay guardias en este recinto</option> : null}
-                  {guards.map((guard) => <option key={guard.id} value={guard.id}>{guard.name} {guard.nfcCardUid ? `(📇 ${guard.nfcCardUid})` : ''}</option>)}
+                  {guards.map((guard) => <option key={guard.id} value={guard.id}>{guard.name} · {shiftLabel(guard.shiftCategory)}</option>)}
                 </select>
               </label>
-              <div className="schedule-inline">
+              <label>Programación<select value={planningMode} onChange={event => setPlanningMode(event.target.value)}>
+                <option value="fixed">Una ronda a una hora fija</option>
+                <option value="random">Cuatro rondas aleatorias durante el turno</option>
+                <option value="weekly">Frecuencia semanal</option>
+              </select></label>
+              {planningMode === 'weekly' ? <>
+                <div className="schedule-inline">
                 <label title="Ej: 8 rondas en turno de 8 horas = 1 ronda por hora">
                   Rondas por turno
                   <input name="patrolsPerShift" type="number" min="1" max="48" defaultValue="1" required />
@@ -393,8 +414,14 @@ export function SupervisorSchedule({ apiUrl, selectedSiteId }: { apiUrl: string;
                 </label>
               </div>
               <fieldset key={`${selectedShiftId}-${monday}`}><legend>Días de esta semana</legend>{dates.map((date, i) => <label key={date}><input type="checkbox" name="date" value={date} defaultChecked={shifts.find((shift) => shift.id === selectedShiftId)?.weekdays.includes(weekdaySundayZero(date)) ?? false} />{DAY_NAMES[i]}</label>)}</fieldset>
+              </> : <>
+                <label>Fecha del turno<input type="date" name="serviceDate" required defaultValue={dates[0]} key={monday} /></label>
+                {planningMode === 'fixed' && <label>Hora de inicio<input type="time" name="startsAt" required /></label>}
+                <label>Duración de cada ronda (minutos)<input type="number" name="durationMinutes" min={10} max={240} defaultValue={45} required /></label>
+                {planningMode === 'random' && <p className="form-note">Se sortea una ronda por cada cuarto del turno. Los horarios quedan guardados en el calendario.</p>}
+              </>}
               <button disabled={busy || !shifts.length || !routes.length || !guards.length} type="submit">
-                {busy ? 'Programando semana…' : !shifts.length ? 'Crea un turno en paso 1 primero' : !routes.length ? 'Crea una ruta activa primero' : !guards.length ? 'Sin guardias disponibles' : 'Revisar choques y programar'}
+                {busy ? 'Agendando…' : 'Agendar rondas'}
               </button>
             </form>
             <form onSubmit={fijarAsignacion} className="schedule-fija">

@@ -2,6 +2,7 @@ import { randomBytes, randomUUID } from 'node:crypto';
 import { Client } from 'pg';
 import type { EntityManager } from 'typeorm';
 
+import { rememberCompanyCode } from './company-code-display';
 import { companyCodeLookup, companyCodeStatus, renewCompanyCode } from './company-code';
 
 const database = process.env.DATABASE_TEST_URL;
@@ -54,20 +55,32 @@ conBase('código de empresa con PostgreSQL, actor y RLS reales', () => {
     expect((await db.query('UPDATE tenants SET login_access_code_hash=NULL WHERE id=$1', [tenantA])).rowCount).toBe(0);
   });
 
-  it('renueva solo la empresa del contexto, devuelve el código una vez y conserva únicamente el HMAC', async () => {
+  it('renueva solo en la empresa del contexto y conserva una copia cifrada para consultarla', async () => {
     await db.query('SET LOCAL ROLE sentrycore_app');
     await db.query("SELECT set_config('app.tenant_id',$1,true)", [tenantA]);
     const manager = { query: async (sql: string, args?: unknown[]) => (await db.query(sql, args)).rows } as EntityManager;
     const generated = await renewCompanyCode(manager);
     expect(generated.code).toMatch(/^[A-Z0-9]{10}$/);
-    expect(await companyCodeStatus(manager)).toMatchObject({ configured: true });
-    expect(await companyCodeStatus(manager)).not.toHaveProperty('code');
-    const stored = await db.query('SELECT login_access_code_hash FROM tenants');
+    expect(await companyCodeStatus(manager)).toMatchObject({ configured: true, code: generated.code });
+    const stored = await db.query('SELECT login_access_code_hash,login_access_code_encrypted FROM tenants');
     expect(stored.rows[0].login_access_code_hash).toBe(companyCodeLookup(generated.code));
     expect(stored.rows[0].login_access_code_hash).not.toContain(generated.code);
+    expect(stored.rows[0].login_access_code_encrypted.toString('ascii')).not.toContain(generated.code);
     expect((await db.query('SELECT * FROM authenticate_company_code($1)', [companyCodeLookup(codeA)])).rowCount).toBe(0);
     expect((await db.query('SELECT * FROM authenticate_company_code($1)', [companyCodeLookup(generated.code)])).rowCount).toBe(1);
     expect((await db.query('SELECT * FROM authenticate_company_code($1)', [companyCodeLookup(codeB)])).rowCount).toBe(1);
+  });
+
+  it('guarda un código existente únicamente si corresponde al HMAC vigente', async () => {
+    await db.query('SET LOCAL ROLE sentrycore_app');
+    await db.query("SELECT set_config('app.tenant_id',$1,true)", [tenantA]);
+    const manager = { query: async (sql: string, args?: unknown[]) => (await db.query(sql, args)).rows } as EntityManager;
+    expect(await companyCodeStatus(manager)).toMatchObject({ configured: true });
+    expect(await companyCodeStatus(manager)).not.toHaveProperty('code');
+    await expect(rememberCompanyCode(manager, codeB, companyCodeLookup(codeB))).rejects.toThrow('no coincide');
+    await rememberCompanyCode(manager, codeA, companyCodeLookup(codeA));
+    expect(await companyCodeStatus(manager)).toMatchObject({ code: codeA });
+    expect((await db.query('SELECT * FROM authenticate_company_code($1)', [companyCodeLookup(codeA)])).rowCount).toBe(1);
   });
 
   it('suspender la empresa o desactivar al guardia impide el acceso', async () => {

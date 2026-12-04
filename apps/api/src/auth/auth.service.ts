@@ -312,7 +312,10 @@ export class AuthService {
   async staffCompanies(user: AuthenticatedUser) {
     if (user.role !== 'ADMIN' && user.role !== 'SUPERVISOR') throw new ForbiddenException('Acceso de administración o supervisión requerido.');
     const rows = await this.actorQuery<Array<{tenant_id:string;tenant_name:string;tenant_slug:string;role_key:'ADMIN'|'SUPERVISOR';sites:Array<{id:string;name:string;branchName:string}>}>>(user,'SELECT * FROM staff_company_portfolio()');
-    return {currentTenantId:user.tenant_id,companies:rows.map(row=>({tenantId:row.tenant_id,tenantName:row.tenant_name,tenantSlug:row.tenant_slug,role:row.role_key,sites:row.sites}))};
+    const groups = await this.actorQuery<Array<{id: string; name: string; company_ids: string[]}>>(user, 'SELECT * FROM staff_company_groups()');
+    return {currentTenantId:user.tenant_id,companies:rows.map(row=>({tenantId:row.tenant_id,tenantName:row.tenant_name,tenantSlug:row.tenant_slug,role:row.role_key,sites:row.sites})),
+      groups: groups.map(group => ({ id: group.id, name: group.name, companyIds: group.company_ids }))};
+
   }
   async switchCompany(user: AuthenticatedUser, tenantId: string, device: string) {
     const portfolio = await this.staffCompanies(user);
@@ -1120,7 +1123,7 @@ export class AuthService {
       sid: familyId,
     };
     const now = new Date().toISOString();
-    return this.issueSession(payload, {
+    const session = await this.issueSession(payload, {
       familyId,
       userId: identity.user_id,
       tenantId: identity.tenant_id,
@@ -1129,6 +1132,19 @@ export class AuthService {
       createdAt: now,
       lastUsedAt: now,
     }, companyToken ? companyContextKey(companyToken) : undefined);
+    if (identity.role_key === 'GUARDIA' && identity.tenant_id) {
+      void this.recordGuardEntrance(identity.tenant_id, identity.user_id, now).catch(() => undefined);
+    }
+    return session;
+  }
+
+  private async recordGuardEntrance(tenantId: string, userId: string, enteredAt: string) {
+    return this.dataSource.transaction(async manager => {
+      await manager.query("SELECT set_config('app.tenant_id',$1,true),set_config('statement_timeout','800',true)", [tenantId]);
+      await manager.query(`INSERT INTO guard_login_presence(tenant_id,guard_id,entered_at) VALUES ($1,$2,$3)
+        ON CONFLICT(tenant_id,guard_id) DO UPDATE SET entered_at=GREATEST(guard_login_presence.entered_at,EXCLUDED.entered_at)`,
+      [tenantId, userId, enteredAt]);
+    });
   }
 
   private rotateSession(

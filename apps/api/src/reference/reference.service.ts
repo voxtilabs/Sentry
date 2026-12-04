@@ -1,19 +1,20 @@
 import { ConflictException, ForbiddenException, Injectable, NotFoundException } from '@nestjs/common';
+import { AdminService } from '../admin/admin.service';
 import type { AuthenticatedUser } from '../auth/auth.guard';
 import { TenantContextService } from '../database/tenant-context/tenant-context.service';
 import { GpsPolicyService } from '../geo/gps-policy.service';
 import { RulesService } from '../rules/rules.service';
 import { SupervisorService } from '../supervisor/supervisor.service';
-import type { ReferencePointDto, ReferenceScanDto } from './reference.dto';
+import type { ReferencePointDto, ReferenceScanDto, ReferenceSetupDto } from './reference.dto';
 interface Point { id: string; name: string; position: number; uids: string[] }
 interface Walk { id: string; site_id: string; route_id: string; operator_id: string; status: string;
-  started_at: Date; deadline: Date; ended_at: Date | null; target_accuracy_m: number; checkpoints: Point[] }
+  started_at: Date; deadline: Date; ended_at: Date | null; target_accuracy_m: number; checkpoints: Point[]; location_notice_acknowledged_at: Date | null }
 
-/** Separate versioned observations: never changes checkpoints or historic guard traces. */
+/** Versioned observations that can fill the initial positions of newly created points. */
 @Injectable()
 export class ReferenceService {
   constructor(private readonly ctx: TenantContextService, private readonly supervisors: SupervisorService,
-    private readonly gps: GpsPolicyService, private readonly rules: RulesService) {}
+    private readonly gps: GpsPolicyService, private readonly rules: RulesService, private readonly admin: AdminService) {}
   private get db() { return this.ctx.manager; }
   private async scope(site: string, user: AuthenticatedUser) {
     if (user.role === 'SUPERVISOR') await this.supervisors.ensureAssignedSite(site, user.sub);
@@ -21,30 +22,59 @@ export class ReferenceService {
   }
   async catalog(user: AuthenticatedUser) {
     const rows = await this.db.query(`SELECT r.id,r.name,r.site_id,s.name AS site_name FROM routes r
-      JOIN sites s ON s.tenant_id=r.tenant_id AND s.id=r.site_id WHERE r.is_active AND
+      JOIN sites s ON s.tenant_id=r.tenant_id AND s.id=r.site_id WHERE r.is_active AND s.is_active AND NOT r.is_free_roam AND
       ($1::text='ADMIN' OR EXISTS(SELECT 1 FROM supervisor_sites ss WHERE ss.tenant_id=r.tenant_id AND ss.site_id=r.site_id AND ss.supervisor_id=$2)) ORDER BY s.name,r.name`, [user.role,user.sub]);
     const active = await this.db.query(`SELECT * FROM reference_walks WHERE operator_id=$1 AND status='recording' ORDER BY started_at DESC LIMIT 1`, [user.sub]);
     return { routes: rows, active: active[0] ?? null };
   }
-  async start(routeId: string, user: AuthenticatedUser) {
+  async setup(input: ReferenceSetupDto, user: AuthenticatedUser) {
+    if (user.role !== 'ADMIN' && user.role !== 'SUPERVISOR') throw new ForbiddenException();
+    const supervisorId = user.role === 'SUPERVISOR' ? user.sub : null;
+    await this.db.query('SELECT pg_advisory_xact_lock(hashtextextended($1,0))', [input.setupId]);
+    const [existing] = await this.db.query<Array<{ site_id: string }>>('SELECT site_id FROM routes WHERE id=$1', [input.setupId]);
+    if (existing) {
+      await this.scope(existing.site_id, user);
+      return { routeId: input.setupId, siteId: existing.site_id };
+    }
+
+    const site = await this.admin.createSite(input, supervisorId ?? undefined);
+    const context = { actorId: user.sub, actorLabel: user.role, ...(supervisorId ? { supervisorId } : {}) };
+    const checkpoints = [];
+    for (const [index, point] of input.points.entries()) {
+      const created = await this.admin.createCheckpoint(site.id,
+        { name: point.name.trim(), suggestedOrder: index+1, ...(point.requiresPhoto ? { requiresPhoto:true } : {}) }, context);
+      await this.admin.registerTag(created.id, { uid: point.uid, tech: 'nfc' }, context);
+      checkpoints.push({ checkpointId: created.id });
+    }
+    const route = await this.supervisors.createRoute(site.id, supervisorId, {
+      name: input.routeName.trim(), estimatedDurationMin: input.estimatedDurationMin,
+      orderMode: 'fijo', checkpoints,
+    }, input.setupId);
+    await this.db.query('UPDATE routes SET reference_setup_points=$2 WHERE id=$1',
+      [route.id, checkpoints.map(checkpoint => checkpoint.checkpointId)]);
+    return { routeId: route.id, siteId: site.id };
+  }
+
+  async start(routeId: string, user: AuthenticatedUser, noticeAccepted = false) {
     const routes = await this.db.query(`SELECT id,site_id FROM routes WHERE id=$1 AND is_active`, [routeId]);
     if (!routes[0]) throw new NotFoundException('Ruta no disponible');
     await this.scope(routes[0].site_id, user);
     const policy = await this.gps.policy(user.sub, routes[0].site_id);
-    if (!policy.consent.granted) throw new ForbiddenException('Acepta el aviso de geolocalización antes de capturar.');
+    if (!noticeAccepted && !policy.consent.granted) throw new ForbiddenException('Acepta el aviso de geolocalización antes de capturar.');
     const points = await this.db.query<Point[]>(`SELECT c.id,c.name,rc.position,
       coalesce(array_agg(t.uid) FILTER(WHERE t.uid IS NOT NULL),'{}') AS uids
       FROM route_checkpoints rc JOIN checkpoints c ON c.tenant_id=rc.tenant_id AND c.id=rc.checkpoint_id
       LEFT JOIN tags t ON t.tenant_id=c.tenant_id AND t.checkpoint_id=c.id AND t.tech='nfc' AND t.is_active
-      WHERE rc.route_id=$1 GROUP BY c.id,rc.position ORDER BY rc.position`, [routeId]);
+      WHERE rc.route_id=$1 AND c.is_active GROUP BY c.id,rc.position ORDER BY rc.position`, [routeId]);
     if (points.length < 2 || points.some(p => !p.uids.length)) throw new ConflictException('Instala las etiquetas NFC en todos los puntos de la ruta antes de comenzar.');
+    await this.db.query('SELECT pg_advisory_xact_lock(hashtextextended($1,0))', [user.sub]);
     const rules = await this.rules.effective({ siteId: routes[0].site_id });
     await this.db.query(`UPDATE reference_walks SET status='cancelled',ended_at=deadline WHERE operator_id=$1 AND status='recording' AND deadline<now()`, [user.sub]);
     const existing = await this.db.query(`SELECT id FROM reference_walks WHERE operator_id=$1 AND status='recording'`,[user.sub]);
     if (existing.length) throw new ConflictException('Ya tienes una ronda patrón activa. Retómala o cancélala.');
-    const rows = await this.db.query(`INSERT INTO reference_walks(tenant_id,site_id,route_id,operator_id,checkpoints,target_accuracy_m,deadline)
-      VALUES(app_tenant_id(),$1,$2,$3,$4::jsonb,$5,now()+make_interval(mins=>$6)) RETURNING *`,
-      [routes[0].site_id, routeId,user.sub,JSON.stringify(points), rules.referenceGpsTargetAccuracyM,rules.referenceCaptureMaxMinutes]);
+    const rows = await this.db.query(`INSERT INTO reference_walks(tenant_id,site_id,route_id,operator_id,checkpoints,target_accuracy_m,deadline,location_notice_acknowledged_at)
+      VALUES(app_tenant_id(),$1,$2,$3,$4::jsonb,$5,now()+make_interval(mins=>$6),CASE WHEN $7 THEN now() END) RETURNING *`,
+      [routes[0].site_id, routeId,user.sub,JSON.stringify(points), rules.referenceGpsTargetAccuracyM,rules.referenceCaptureMaxMinutes,noticeAccepted]);
     return rows[0];
   }
   private async own(id: string, user: AuthenticatedUser): Promise<Walk> {
@@ -60,7 +90,7 @@ export class ReferenceService {
   }
   async samples(id: string, points: ReferencePointDto[], user: AuthenticatedUser) {
     const w = await this.own(id,user);
-    if (!(await this.gps.policy(user.sub,w.site_id)).consent.granted) throw new ForbiddenException('Se retiró el consentimiento GPS. La captura debe detenerse.');
+    if (!w.location_notice_acknowledged_at && !(await this.gps.policy(user.sub,w.site_id)).consent.granted) throw new ForbiddenException('Se retiró el consentimiento GPS. La captura debe detenerse.');
     for (const p of points) {
       const existing = await this.db.query('SELECT client_point_id FROM reference_samples WHERE walk_id=$1 AND client_point_id=$2',[id,p.clientPointId]);
       if (existing.length) continue;
@@ -79,6 +109,13 @@ export class ReferenceService {
     this.time(w,input.scannedAt);
     const point = w.checkpoints.find(p=>p.uids.includes(input.uid));
     if (!point) throw new ConflictException('La etiqueta no pertenece a esta ronda patrón.');
+    const marked = new Set((await this.db.query<Array<{ checkpoint_id: string }>>(
+      'SELECT DISTINCT checkpoint_id FROM reference_scans WHERE walk_id=$1', [id],
+    )).map(row => row.checkpoint_id));
+    const nextPoint = w.checkpoints.find(checkpoint => !marked.has(checkpoint.id));
+    if (!marked.has(point.id) && nextPoint?.id !== point.id) {
+      throw new ConflictException({ code: 'REFERENCE_SCAN_ORDER', message: `Primero escanea ${nextPoint?.name ?? 'el siguiente punto'}.` });
+    }
     const rows = await this.db.query(`INSERT INTO reference_scans(tenant_id,walk_id,client_scan_id,checkpoint_id,scanned_at)
       VALUES(app_tenant_id(),$1,$2,$3,$4) RETURNING *`,[id,input.clientScanId,point.id,input.scannedAt]);
     return rows[0];
@@ -105,13 +142,21 @@ export class ReferenceService {
           longitude:good.reduce((a,p)=>a+p.longitude/(p.accuracyM*p.accuracyM),0)/weight,
           accuracyM:Math.max(...good.map(p=>p.accuracyM)),samples:good.length,stationary:stable.length>0 } : null };
     });
-    return { walk,checkpoints,points:samples.map(s=>s.point) };
+    const step = Math.max(1, Math.ceil(samples.length/1500));
+    return { walk,checkpoints,points:samples.filter((_,i)=>i%step===0 || i===samples.length-1).map(s=>s.point) };
   }
   async finish(id: string, user: AuthenticatedUser, cancel=false) {
     const data=await this.detail(id,user);
     if (data.walk.status!=='recording') return data;
     if (!cancel && (data.points.length<2 || data.checkpoints.some(p=>!p.estimate || p.estimate.accuracyM>data.walk.target_accuracy_m)))
       throw new ConflictException('Falta escanear puntos con la precisión objetivo. Revisa los puntos marcados y vuelve a escanearlos.');
+    if (!cancel) await this.db.query(`
+      UPDATE checkpoints c SET latitude=p.latitude, longitude=p.longitude
+      FROM routes r, jsonb_to_recordset($2::jsonb) AS p(id uuid, latitude double precision, longitude double precision)
+      WHERE r.id=$1 AND c.tenant_id=r.tenant_id AND c.site_id=r.site_id
+        AND c.id=p.id AND c.id=ANY(r.reference_setup_points) AND c.is_active
+        AND c.latitude IS NULL AND c.longitude IS NULL`,
+    [data.walk.route_id, JSON.stringify(data.checkpoints.map(point => ({ id:point.id, ...point.estimate })))]);
     await this.db.query(`UPDATE reference_walks SET status=$2,ended_at=least(now(),deadline) WHERE id=$1`,[id,cancel?'cancelled':'completed']);
     return this.detail(id,user);
   }
