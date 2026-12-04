@@ -129,7 +129,7 @@ describeDb('ronda patrón y relevo con PostgreSQL/RLS reales',()=>{
     const capture = await service.start(setup.routeId, user, true);
     const observation = sample();
     await service.samples(capture.id, [observation], user);
-    await service.scan(capture.id, { uid: input.points[0].uid, clientScanId: randomUUID(), scannedAt: observation.recordedAt }, user);
+    await service.scan(capture.id, { uid: '0445ABABABCD11', clientScanId: randomUUID(), scannedAt: observation.recordedAt }, user);
     await service.finish(capture.id, user, true);
     await expect(admin.deleteSite(setup.siteId)).resolves.toEqual({ deleted: true, id: setup.siteId });
     expect(await q.query('SELECT id FROM reference_walks WHERE id=$1', [capture.id])).toEqual([]);
