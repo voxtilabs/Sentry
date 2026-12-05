@@ -1201,7 +1201,7 @@ export class GuardService {
          FROM routes r
          JOIN sites s ON s.tenant_id = r.tenant_id AND s.id = r.site_id
          JOIN route_checkpoints rc ON rc.tenant_id = r.tenant_id AND rc.route_id = r.id
-        WHERE r.site_id = ANY($1::uuid[]) AND r.is_active
+        WHERE r.site_id = ANY($1::uuid[]) AND r.is_active AND NOT r.is_free_roam
         GROUP BY r.id, s.id
        HAVING count(rc.checkpoint_id) >= 2
         ORDER BY s.name, r.name`,
@@ -1219,7 +1219,7 @@ export class GuardService {
   async startVoluntaryPatrol(guardId: string, routeId: string) {
     const rutas = await this.tenantContext.manager.query<
       Array<{ id: string; site_id: string }>
-    >(`SELECT id, site_id FROM routes WHERE id = $1 AND is_active`, [routeId]);
+    >(`SELECT id, site_id FROM routes WHERE id = $1 AND is_active AND NOT is_free_roam`, [routeId]);
     const ruta = rutas[0];
     if (!ruta) throw new NotFoundException('La ruta no existe o esta inactiva');
     const scope=this.tenantContext.guardSiteId;
@@ -1282,79 +1282,6 @@ export class GuardService {
       isVoluntary: true,
       expectedCheckpoints: puntos.length,
     };
-  }
-
-  /**
-   * El recorrido libre: salir a rondar sin ruta ni puntos (#231).
-   *
-   * Es la excepcion, no el camino normal. Un ruido, una alarma, una vuelta
-   * fuera de lo planificado: el guardia necesita que quede constancia de por
-   * donde anduvo, y no hay ruta que seguir ni puntos que marcar.
-   *
-   * La ruta de recorrido libre se crea sola la primera vez que el recinto la
-   * usa. No se siembra al crear el recinto porque la mayoria no la va a usar
-   * nunca, y una ruta vacia en la lista del supervisor es una pregunta que
-   * nadie pidio.
-   */
-  async startFreeRoamPatrol(guardId: string, siteId: string) {
-    if(this.tenantContext.guardSiteId && this.tenantContext.guardSiteId!==siteId) {
-      throw new ForbiddenException('El recorrido no corresponde al recinto del teléfono');
-    }
-    const recintos = await this.tenantContext.manager.query<Array<{ id: string }>>(
-      `SELECT s.id
-         FROM sites s
-         JOIN guard_sites gs ON gs.tenant_id = s.tenant_id AND gs.site_id = s.id
-        WHERE s.id = $1 AND gs.guard_id = $2 AND s.is_active`,
-      [siteId, guardId],
-    );
-    if (recintos.length === 0) {
-      throw new NotFoundException('El recinto no existe o no lo tienes asignado');
-    }
-
-    /*
-     * Una ronda a la vez, igual que la voluntaria: `home()` trae UNA sola, asi
-     * que una segunda abierta queda invisible y los escaneos irian a la que el
-     * telefono muestre y no a la que el guardia cree estar haciendo.
-     */
-    const abiertas = await this.tenantContext.manager.query<Array<{ id: string }>>(
-      `SELECT id FROM patrols
-        WHERE guard_id = $1 AND status IN ('pendiente', 'en_curso', 'pausada') LIMIT 1`,
-      [guardId],
-    );
-    if (abiertas.length > 0) {
-      throw new ConflictException('Ya tienes una ronda abierta: termínala antes de iniciar otra');
-    }
-
-    const rutaId = await this.rutaDeRecorridoLibre(siteId);
-
-    const jornada = await this.tenantContext.manager.query<Array<{ id: string }>>(
-      `SELECT id FROM shift_assignments
-        WHERE guard_id = $1 AND status = 'en_curso'
-        ORDER BY started_at DESC LIMIT 1`,
-      [guardId],
-    );
-
-    const patrolId = randomUUID();
-    /*
-     * `expected_checkpoint_ids` va vacio y no nulo: la columna es NOT NULL y
-     * todo lo que la lee espera una lista. Vacia significa "no habia nada que
-     * marcar", que es exactamente lo que pasa aca.
-     *
-     * `is_voluntary` en true la deja fuera de los promedios de cumplimiento,
-     * que es lo correcto: un recorrido sin puntos no se puede cumplir ni
-     * incumplir, y promediarlo como 0% hundiria el numero del recinto.
-     */
-    await this.tenantContext.manager.query(
-      `INSERT INTO patrols (
-        id, tenant_id, site_id, route_id, guard_id, status, started_at,
-        scheduled_start_at, scheduled_end_at, expected_checkpoint_ids,
-        shift_assignment_id, is_voluntary
-      ) VALUES ($1, app_tenant_id(), $2, $3, $4, 'en_curso', now(),
-                now(), now() + interval '12 hours', '[]'::jsonb, $5, true)`,
-      [patrolId, siteId, rutaId, guardId, jornada[0]?.id ?? null],
-    );
-
-    return { id: patrolId, status: 'en_curso' as const, isFreeRoam: true as const };
   }
 
   /**
@@ -1577,44 +1504,6 @@ export class GuardService {
       status: cumplimiento.pct >= 100 ? ('completada' as const) : ('incompleta' as const),
       compliancePct: cumplimiento.pct,
     };
-  }
-
-  /** La ruta de recorrido libre del recinto; se crea la primera vez que se usa. */
-  private async rutaDeRecorridoLibre(siteId: string): Promise<string> {
-    const existentes = await this.tenantContext.manager.query<Array<{ id: string }>>(
-      `SELECT id FROM routes WHERE site_id = $1 AND is_free_roam LIMIT 1`,
-      [siteId],
-    );
-    const existente = existentes[0];
-    if (existente) return existente.id;
-
-    const rutaId = randomUUID();
-    /*
-     * `ON CONFLICT DO NOTHING` contra el indice unico: dos guardias del mismo
-     * recinto pueden apretar el boton a la vez y solo puede quedar una ruta.
-     */
-    await this.tenantContext.manager.query(
-      /*
-       * `estimated_duration_min` es NOT NULL con CHECK > 0, asi que hay que
-       * darle un valor aunque aqui no signifique nada: un recorrido libre dura
-       * lo que el guardia decida. No se usa para nada —el vencimiento sale de
-       * `scheduled_end_at` y el cierre lo hace el guardia a mano—, pero
-       * omitirla hacia fallar el alta con un 500 contra PostgreSQL real.
-       */
-      `INSERT INTO routes (id, tenant_id, site_id, name, estimated_duration_min,
-                           is_active, is_free_roam)
-       VALUES ($1, app_tenant_id(), $2, 'Recorrido libre', 60, true, true)
-       ON CONFLICT DO NOTHING`,
-      [rutaId, siteId],
-    );
-
-    const creadas = await this.tenantContext.manager.query<Array<{ id: string }>>(
-      `SELECT id FROM routes WHERE site_id = $1 AND is_free_roam LIMIT 1`,
-      [siteId],
-    );
-    const creada = creadas[0];
-    if (!creada) throw new ConflictException('No se pudo preparar el recorrido libre');
-    return creada.id;
   }
 
   /**

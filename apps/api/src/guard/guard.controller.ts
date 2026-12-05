@@ -2,6 +2,7 @@ import {
   Body,
   Controller,
   Get,
+  GoneException,
   Param,
   ParseUUIDPipe,
   Post,
@@ -98,18 +99,11 @@ export class GuardController {
     return this.guardService.startVoluntaryPatrol(request.user.sub, routeId);
   }
 
-  /*
-   * El recorrido libre (#231). Es la excepcion —un ruido, una alarma, una
-   * vuelta fuera de lo planificado— y por eso va aparte de la ronda
-   * voluntaria: aquella recorre una ruta de verdad, esta no tiene ninguna.
-   */
+  // Una pantalla guardada en el teléfono todavía puede intentar esta llamada.
   @Post('sites/:siteId/free-roam')
   @Permissions('patrols:execute')
-  startFreeRoamPatrol(
-    @Param('siteId') siteId: string,
-    @Req() request: Request & { user: AuthenticatedUser },
-  ) {
-    return this.guardService.startFreeRoamPatrol(request.user.sub, siteId);
+  startFreeRoamPatrol(): never {
+    throw new GoneException('El recorrido libre ya no está disponible. Puedes iniciar una ronda voluntaria.');
   }
 
   /*

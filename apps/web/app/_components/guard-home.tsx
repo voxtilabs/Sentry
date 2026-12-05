@@ -122,36 +122,6 @@ export function GuardHome({ data, apiUrl }: { data: GuardHomeData; apiUrl: strin
   const [rutaElegida, setRutaElegida] = useState<string>('');
   const [iniciandoVoluntaria, setIniciandoVoluntaria] = useState(false);
   const [errorVoluntaria, setErrorVoluntaria] = useState<string>();
-  const [enRecorridoLibre, setEnRecorridoLibre] = useState(false);
-  const [errorLibre, setErrorLibre] = useState<string>();
-
-  /**
-   * El recorrido libre (#231): salir a recorrer sin ruta ni puntos.
-   *
-   * Es la EXCEPCION —un ruido, una alarma, una vuelta fuera de lo planificado—
-   * y por eso va detras de un desplegable cerrado y no como un boton mas. Un
-   * guardia que ve dos botones del mismo tamanio va a usar el que no le pide
-   * elegir ruta, y el recorrido libre no acredita ningun punto.
-   */
-  async function iniciarRecorridoLibre(siteId: string) {
-    setEnRecorridoLibre(true);
-    setErrorLibre(undefined);
-    try {
-      const respuesta = await fetch(`${apiUrl}/guard/sites/${siteId}/free-roam`, {
-        method: 'POST',
-        credentials: 'include',
-      });
-      if (!respuesta.ok) {
-        const cuerpo = (await respuesta.json().catch(() => null)) as { message?: string } | null;
-        throw new Error(cuerpo?.message ?? 'No pudimos iniciar el recorrido');
-      }
-      window.location.reload();
-    } catch (e) {
-      setErrorLibre(e instanceof Error ? e.message : 'No pudimos iniciar el recorrido');
-      setEnRecorridoLibre(false);
-    }
-  }
-
 
   /**
    * Arranca una ronda que nadie programo.
@@ -288,38 +258,6 @@ export function GuardHome({ data, apiUrl }: { data: GuardHomeData; apiUrl: strin
               </p>
             ) : null}
           </div>
-        ) : null}
-
-        {/*
-          * Recorrido libre (#231). Va DETRAS de un desplegable cerrado y en
-          * tono menor a proposito: es la excepcion —un ruido, una alarma, una
-          * vuelta que nadie planifico— y no el camino normal. Un guardia que ve
-          * dos botones del mismo tamanio elige el que no le pide ruta, y este
-          * no acredita ningun punto de control.
-          */}
-        {recintoElegido ? (
-          <details className="recorrido-libre">
-            <summary>¿Necesitas salir sin una ronda asignada?</summary>
-            <p>
-              Queda registrado por dónde anduviste, con la hora de inicio y de término. No marca
-              puntos de control, así que no cuenta como ronda cumplida. Ciérralo tú cuando vuelvas.
-            </p>
-            <button
-              className="secondary-button"
-              disabled={enRecorridoLibre}
-              onClick={() =>
-                iniciarRecorridoLibre(recintoElegido.id)
-              }
-              type="button"
-            >
-              {enRecorridoLibre ? 'Iniciando…' : 'Empezar recorrido libre'}
-            </button>
-            {errorLibre ? (
-              <p className="ronda-voluntaria-error" role="alert">
-                {errorLibre}
-              </p>
-            ) : null}
-          </details>
         ) : null}
 
         <ConnectionStatus pendingItems={data.synchronization.pendingItems} />
