@@ -346,8 +346,9 @@ export function ReglasPanel({
           </div>
 
           {grupos.map((grupo) => (
-            <div className="reglas-grupo" key={grupo.grupo}>
-              <h3>{grupo.etiqueta}</h3>
+            <details className="reglas-grupo" key={grupo.grupo}
+              open={grupo.parametros.some(parametro => Boolean(errores[parametro.key])) || undefined}>
+              <summary><strong>{grupo.etiqueta}</strong></summary>
               <div className="reglas-lista">
                 {grupo.parametros.map((parametro) => {
                   const campo = estado[parametro.key];
@@ -366,7 +367,7 @@ export function ReglasPanel({
                   );
                 })}
               </div>
-            </div>
+            </details>
           ))}
 
           {cambios.length ? (

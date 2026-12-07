@@ -1,0 +1,27 @@
+.clients {
+  list-style: none;
+  padding: 0;
+  margin: 0;
+}
+.clientRow {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: .75rem;
+  padding: .85rem 0;
+  border-top: 1px solid var(--panel-line, #dce3e8);
+}
+.clientRow small {
+  display: block;
+  margin-top: .25rem;
+}
+.create, .archived { margin: 1rem 0; }
+.confirm { flex-basis: 100%; }
+.settingsNav {
+  display: flex;
+  flex-wrap: wrap;
+  gap: .5rem;
+  align-items: center;
+}
+.settingsNav a { text-decoration: none; }

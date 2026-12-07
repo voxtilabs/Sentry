@@ -29,6 +29,11 @@ class UserParam {
   userId!: string;
 }
 
+class ClientParam {
+  @IsUUID()
+  clientId!: string;
+}
+
 class SiteParam {
   @IsUUID()
   siteId!: string;
@@ -157,6 +162,25 @@ export class AdminController {
   @Post('trial-companies')
   @Permissions('tenant:sites:manage')
   createTrialCompany(@Body() input: CreateTrialCompanyDto) { return this.admin.createTrialCompany(input); }
+
+  @Patch('trial-companies/:clientId/active')
+  @Permissions('tenant:sites:manage')
+  setClientActive(@Param() params: ClientParam, @Body() input: UpdateActiveDto) {
+    return this.admin.archiveClient(params.clientId, !input.isActive);
+  }
+
+  @Get('sites/:siteId/team')
+  @Header('Cache-Control', 'no-store')
+  @Permissions('tenant:users:manage')
+  siteTeam(@Param() params: SiteParam) {
+    return this.admin.siteTeam(params.siteId);
+  }
+
+  @Patch('sites/:siteId/team/:userId')
+  @Permissions('tenant:users:manage')
+  assignWorkspaceGuard(@Param() params: AssignmentParam, @Body() input: AssignmentDto) {
+    return this.admin.assignWorkspaceGuard(params.userId, params.siteId, input.assigned);
+  }
 
   @Get('sites')
   @Permissions('tenant:sites:manage')

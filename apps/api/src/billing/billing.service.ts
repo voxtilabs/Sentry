@@ -48,7 +48,7 @@ export class BillingService {
         ORDER BY c.paid_at DESC LIMIT 100
       `);
       const [usage] = await manager.query(`
-        SELECT (SELECT count(*)::int FROM sites WHERE is_active) AS sites,
+        SELECT GREATEST((SELECT count(*)::int FROM sites WHERE is_active), contractor_site_usage()) AS sites,
           (SELECT count(*)::int FROM memberships m JOIN users u ON m.user_id=u.id
             WHERE m.role_key='SUPERVISOR' AND u.is_active) AS supervisors
       `);
@@ -267,6 +267,10 @@ export class BillingService {
   private tenant<T>(user: User, run: (manager: EntityManager) => Promise<T>) {
     return this.db.transaction(async manager => {
       await manager.query("SELECT set_config('app.tenant_id',$1,true),set_config('app.user_id',$2,true)", [user.tenant_id,user.sub]);
+      const [scope] = await manager.query<Array<{ workspace_client: boolean }>>(
+        'SELECT workspace_client FROM tenants WHERE id=app_tenant_id()',
+      );
+      if (scope?.workspace_client) throw new ConflictException('Gestiona la suscripción desde tu cuenta contratante.');
       return run(manager);
     });
   }

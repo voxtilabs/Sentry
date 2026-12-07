@@ -175,4 +175,81 @@ withDatabase('Prueba comercial con PostgreSQL y los permisos reales de aplicaciÃ
     expect(await query(`SELECT count(*)::int AS total FROM memberships WHERE tenant_id=$1 AND role_key='SUPERVISOR'`,[tenant]))
       .toEqual([{total:2}]);
   });
+  it('administra clientes e instalaciones desde la cuenta contratante con el equipo compartido', async () => {
+    jest.spyOn(globalThis, 'fetch').mockImplementation(async () => Response.json({
+      success: true, hostname: 'sentry.voxtilabs.cl', action: 'commercial_trial',
+    }));
+    await controller().requestTrial(input(), request);
+    await controller().requestTrial(input(), request);
+    const [, token, root] = sendMail.mock.calls[0]!;
+    const [, otherToken, otherRoot] = sendMail.mock.calls[1]!;
+    const complete = async (value: string) => (await db.query(
+      "SELECT consume_auth_action_token($1,'invitation','fixture-hash') AS id", [hashAuthActionToken(value)],
+    )).rows[0].id as string;
+    const owner = await complete(token);
+    const outsider = await complete(otherToken);
+    const query = async (sql: string, args: unknown[]) => (await db.query(sql, args)).rows;
+    const runner = { manager: { query } } as unknown as QueryRunner;
+    const ctx = new TenantContextService();
+    const rules = { effective: async () => DEFAULT_PATROL_RULES } as unknown as RulesService;
+    const admin = new AdminService(ctx, {} as AuthService, {} as MailService, {} as AuditService,
+      new GuardQuotaService(ctx, rules));
+    async function as<T>(tenant: string, user: string, run: () => Promise<T>) {
+      await query("SELECT set_config('app.tenant_id',$1,true),set_config('app.user_id',$2,true)", [tenant, user]);
+      return ctx.run(runner, tenant, run);
+    }
+    const summary = await as(root, owner, () => admin.trialCompanyStatus());
+    expect(summary.workspace).toMatchObject({ rootId: root, isRoot: true, canCreate: true });
+    const create = { displayName: 'Cliente de prueba', legalName: 'Cliente de prueba SpA' };
+    const { tenantId: child } = await as(root, owner, () => admin.createTrialCompany(create));
+    const guard = await as(root, owner, () => admin.createUser({
+      givenName: 'Guardia', familyName: 'Compartido', role: 'GUARDIA',
+    }));
+    expect(await as(root, owner, () => admin.trialCompanyStatus())).toMatchObject({
+      clients: [{ id: child, name: create.displayName, archived: false, installations: 0 }],
+    });
+    expect(await query('SELECT contractor_default_login($1) AS root', [[child, root]])).toEqual([{ root }]);
+    expect(await as(otherRoot, outsider, () => admin.trialCompanyStatus())).toMatchObject({ clients: [] });
+    await expect(as(otherRoot, outsider, () => admin.archiveClient(child, true))).rejects.toThrow('no encontrado');
+    await expect(as(child, owner, () => admin.createTrialCompany(create))).rejects.toThrow('cuenta contratante');
+
+    const site = await as(child, owner, () => admin.createSite({
+      branchName: 'Casa matriz', name: 'Bodega', address: 'Calle de prueba 123',
+    }));
+    expect(await as(otherRoot, outsider, () => admin.siteTeam(site.id))).toEqual([]);
+    await expect(as(otherRoot, outsider, () => admin.assignWorkspaceGuard(guard.id, site.id, true)))
+      .rejects.toThrow('no disponible');
+    expect(await as(child, owner, () => admin.siteTeam(site.id))).toEqual([
+      { id: guard.id, givenName: 'Guardia', familyName: 'Compartido', assigned: false },
+    ]);
+    await as(child, owner, () => admin.assignWorkspaceGuard(guard.id, site.id, true));
+    await as(child, owner, () => admin.assignWorkspaceGuard(guard.id, site.id, true));
+    await expect(as(child, owner, () => admin.setUserActive(guard.id, false))).rejects.toThrow('no encontrado');
+    expect(await as(child, owner, () => admin.listUsers())).toEqual(expect.arrayContaining([
+      expect.objectContaining({ id: guard.id, sharedTeam: true }),
+    ]));
+    const [siteCode] = await query('SELECT guard_access_code_hash FROM sites WHERE id=$1', [site.id]);
+    expect(await query('SELECT user_id,site_id FROM authenticate_site_code($1)', [siteCode.guard_access_code_hash]))
+      .toEqual([{ user_id: guard.id, site_id: site.id }]);
+    await as(root, owner, async () => {
+      expect(await query('SELECT contractor_site_usage() AS count', [])).toEqual([{ count: 1 }]);
+      await expect(admin.archiveClient(child, true)).rejects.toThrow('instalaciones');
+    });
+    await as(child, owner, () => admin.assignWorkspaceGuard(guard.id, site.id, false));
+    expect(await query('SELECT user_id FROM authenticate_site_code($1)', [siteCode.guard_access_code_hash])).toEqual([]);
+    await as(child, owner, () => admin.setSiteActive(site.id, false));
+
+    await as(root, owner, () => admin.archiveClient(child, true));
+    expect(await as(root, owner, () => admin.trialCompanyStatus())).toMatchObject({
+      clients: [{ id: child, archived: true }],
+    });
+    expect(await query("SELECT is_active_tenant_session($1,$2,'ADMIN') AS active", [owner, child])).toEqual([{ active: false }]);
+    await as(root, owner, () => admin.archiveClient(child, false));
+    expect(await query("SELECT is_active_tenant_session($1,$2,'ADMIN') AS active", [owner, child])).toEqual([{ active: true }]);
+    await db.query('RESET ROLE');
+    expect(await query(`SELECT login_access_code_hash FROM tenants WHERE id IN ($1,$2)`, [root, child]))
+      .toEqual([{ login_access_code_hash: null }, { login_access_code_hash: null }]);
+    expect(await query('SELECT id FROM sites WHERE id=$1', [site.id])).toEqual([{ id: site.id }]);
+  });
+
 });

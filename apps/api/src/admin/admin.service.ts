@@ -1,5 +1,5 @@
 import type { CreateTrialCompanyDto } from './dto/create-trial-company.dto';
-import { encryptCompanyCode, rememberCompanyCode } from '../auth/company-code-display';
+import { rememberCompanyCode } from '../auth/company-code-display';
 import { GuardQuotaService } from '../operations/guard-quota.service';
 import {
   BadRequestException,
@@ -20,7 +20,7 @@ import { QueryFailedError } from 'typeorm';
 import { AuditService } from '../audit/audit.service';
 import { AuthService } from '../auth/auth.service';
 import { readCompanyCard, writeCompanyCard } from '../auth/company-card-management';
-import { companyCodeLookup, companyCodeStatus, generateCompanyCode, newSiteAccessCode, renewCompanyCode } from '../auth/company-code';
+import { companyCodeLookup, companyCodeStatus, newSiteAccessCode, renewCompanyCode } from '../auth/company-code';
 import { createAuthActionToken } from '../auth/auth-action-token';
 import { MailService } from '../auth/mail.service';
 import { filasDe } from '../consent/sql-result';
@@ -47,6 +47,7 @@ interface UserRow {
   role_key: 'ADMIN' | 'SUPERVISOR' | 'GUARDIA';
   is_active: boolean;
   site_ids: string[];
+  workspace_shared: boolean;
 }
 
 interface SiteRow {
@@ -187,6 +188,7 @@ export class AdminService {
         users.family_name,
         users.nfc_card_uid,
         memberships.role_key,
+        memberships.workspace_shared,
         users.is_active,
         COALESCE(
           array_agg(DISTINCT supervisor_sites.site_id)
@@ -203,7 +205,7 @@ export class AdminService {
       LEFT JOIN guard_sites
         ON guard_sites.guard_id = users.id
        AND memberships.role_key = 'GUARDIA'
-      GROUP BY users.id, memberships.role_key
+      GROUP BY users.id, memberships.role_key, memberships.workspace_shared
       ORDER BY memberships.role_key, users.given_name, users.family_name
     `);
     return rows.map((user) => ({
@@ -216,6 +218,7 @@ export class AdminService {
       role: user.role_key,
       isActive: user.is_active,
       siteIds: user.site_ids,
+      ...(user.workspace_shared ? { sharedTeam: true } : {}),
     }));
   }
 
@@ -433,7 +436,7 @@ export class AdminService {
          FROM users
          JOIN memberships ON memberships.user_id = users.id
          WHERE users.id = $1
-           AND memberships.tenant_id = app_tenant_id()`,
+           AND memberships.tenant_id = app_tenant_id() AND NOT memberships.workspace_shared`,
         [userId],
       );
       if (user[0] && !user[0].is_active && user[0].role_key === 'GUARDIA') {
@@ -458,6 +461,7 @@ export class AdminService {
              SELECT 1 FROM memberships
              WHERE memberships.user_id = users.id
                AND memberships.role_key IN ('SUPERVISOR', 'GUARDIA')
+               AND NOT memberships.workspace_shared
            )
          RETURNING id`,
         [userId, isActive],
@@ -478,7 +482,8 @@ export class AdminService {
        FROM users
        JOIN memberships ON memberships.user_id = users.id
        WHERE users.id = $1
-         AND memberships.role_key IN ('SUPERVISOR', 'GUARDIA')`,
+         AND memberships.role_key IN ('SUPERVISOR', 'GUARDIA')
+         AND NOT memberships.workspace_shared`,
       [userId],
     );
     const user = current[0];
@@ -556,7 +561,8 @@ export class AdminService {
        FROM users
        JOIN memberships ON memberships.user_id = users.id
        WHERE users.id = $1
-         AND memberships.role_key IN ('SUPERVISOR', 'GUARDIA')`,
+         AND memberships.role_key IN ('SUPERVISOR', 'GUARDIA')
+         AND NOT memberships.workspace_shared`,
       [userId],
     );
     if (!rows.length) throw new NotFoundException('Usuario administrable no encontrado');
@@ -598,33 +604,75 @@ export class AdminService {
 
   async trialCompanyStatus() {
     const manager = this.tenantContext.manager;
-    const [status] = await manager.query<Array<{ is_trial: boolean; is_contractor: boolean }>>(
-      'SELECT COALESCE(billing_trial_deadline()>now(),false) AS is_trial, can_manage_client_companies() AS is_contractor',
-    );
-    const clients = await manager.query(`SELECT id,name,contractor_name AS "contractorName",group_name AS "groupName"
-      FROM staff_client_companies() WHERE contractor_id=app_tenant_id()`);
-    return { canCreate: Boolean(status?.is_trial || status?.is_contractor), isTrial: status?.is_trial === true, clients };
+    const [workspace] = await manager.query<Array<{
+      rootId: string; rootName: string; rootSlug: string; isRoot: boolean;
+      canCreate: boolean; isTrial: boolean; managedClient: boolean; currentName: string; legacyAccess: boolean;
+    }>>(`SELECT root_id AS "rootId",root_name AS "rootName",root_slug AS "rootSlug",is_root AS "isRoot",
+      COALESCE(can_create,false) AS "canCreate",is_trial AS "isTrial",managed_client AS "managedClient",
+      current_name AS "currentName",legacy_access AS "legacyAccess"
+      FROM contractor_workspace()`);
+    const clients = workspace
+      ? await manager.query<Array<{id:string;name:string;slug:string;archived:boolean;installations:number}>>(
+        'SELECT * FROM contractor_clients()')
+      : [];
+    return { workspace: workspace ?? null, canCreate: workspace?.canCreate ?? false, isTrial: workspace?.isTrial ?? false, clients };
   }
 
   async createTrialCompany(input: CreateTrialCompanyDto) {
-    const manager = this.tenantContext.manager;
-    const [scope] = await manager.query<Array<{ contractor: boolean }>>('SELECT can_manage_client_companies() AS contractor');
     const id = randomUUID();
-    const slug = (scope?.contractor ? 'cliente-' : 'prueba-') + id;
-    const code = generateCompanyCode();
-    const hash = companyCodeLookup(code);
-    const params = [id, slug, input.legalName, input.displayName, hash, encryptCompanyCode(code, hash)];
-    if (scope?.contractor) {
-      const [result] = await manager.query<Array<{ created: boolean }>>(
-        'SELECT contractor_create_client($1,$2,$3,$4,$5,$6) AS created', params);
-      if (!result?.created) throw new ForbiddenException('La cuenta no puede crear empresas cliente.');
-    } else {
-      const [trial] = await manager.query<Array<{ expires_at: Date | null }>>(
-        'SELECT trial_create_company($1,$2,$3,$4,$5,$6) AS expires_at', params);
-      if (!trial?.expires_at) throw new ForbiddenException('El alta de empresas está disponible durante la prueba activa.');
-      await manager.query('SELECT remember_company_contractor($1,app_tenant_id())', [id]);
+    const [result] = await this.tenantContext.manager.query<Array<{ created: boolean }>>(
+      'SELECT contractor_create_workspace_client($1,$2,$3) AS created',
+      [id, input.legalName, input.displayName],
+    );
+    if (!result?.created) throw new ForbiddenException('Agrega clientes desde tu cuenta contratante activa.');
+    return { tenantId: id, tenantSlug: 'cliente-' + id, tenantName: input.displayName, role: 'ADMIN' as const, sites: [] };
+  }
+
+  async archiveClient(clientId: string, archived: boolean) {
+    const [result] = await this.tenantContext.manager.query<Array<{ status: string }>>(
+      'SELECT contractor_archive_client($1,$2) AS status', [clientId, archived],
+    );
+    if (result?.status === 'in_use') {
+      throw new ConflictException('Para archivar este cliente, da de baja sus instalaciones y cierra las rondas en curso.');
     }
-    return { tenantId: id, tenantSlug: slug, tenantName: input.displayName, role: 'ADMIN' as const, sites: [] };
+    if (result?.status === 'subscribed') {
+      throw new ConflictException('Este cliente tiene una suscripción propia. Gestiona su suscripción antes de archivarlo.');
+    }
+    if (result?.status !== 'ok') throw new NotFoundException('Cliente administrable no encontrado.');
+    return { id: clientId, archived };
+  }
+
+  async siteTeam(siteId: string) {
+    return this.tenantContext.manager.query<Array<{
+      id: string; givenName: string; familyName: string; assigned: boolean;
+    }>>(`SELECT id,given_name AS "givenName",family_name AS "familyName",assigned
+      FROM contractor_site_team($1)`, [siteId]);
+  }
+
+  async assignWorkspaceGuard(userId: string, siteId: string, assigned: boolean) {
+    const team = await this.siteTeam(siteId);
+    const guard = team.find(member => member.id === userId);
+    if (!guard) throw new NotFoundException('Guardia o instalación no disponible.');
+    if (guard.assigned === assigned) return { userId, siteId, assigned };
+    if (assigned) {
+      // La comprobación de cupo y el alta local comparten la transacción de TenantScope.
+      await this.quotaLimits.lock();
+      const [member] = await this.tenantContext.manager.query(`SELECT 1 FROM memberships
+        WHERE tenant_id=app_tenant_id() AND user_id=$1 AND role_key='GUARDIA'`, [userId]);
+      if (!member) {
+        await this.assertGuardQuotaAvailable();
+        const [result] = await this.tenantContext.manager.query<Array<{ added: boolean }>>(
+          'SELECT contractor_add_guard($1) AS added', [userId],
+        );
+        if (!result?.added) throw new NotFoundException('Guardia no disponible.');
+      }
+    }
+    if (!assigned) {
+      const [round] = await this.tenantContext.manager.query(`SELECT 1 FROM patrols
+        WHERE tenant_id=app_tenant_id() AND guard_id=$1 AND site_id=$2 AND status IN ('en_curso','pausada')`, [userId, siteId]);
+      if (round) throw new ConflictException('Espera a que el guardia termine su ronda para quitarle acceso.');
+    }
+    return this.setSupervisorSite(userId, siteId, assigned);
   }
 
   async createSite(input: CreateSiteDto, supervisorId?: string) {

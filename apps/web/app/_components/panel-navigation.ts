@@ -30,6 +30,7 @@ export interface PanelNavigationItem {
 export interface PanelNavigationGroup {
   label: string;
   items: PanelNavigationItem[];
+  collapsible?: boolean;
 }
 
 export const PANEL_NAVIGATION: Record<PanelRole, PanelNavigationGroup[]> = {
@@ -50,6 +51,7 @@ export const PANEL_NAVIGATION: Record<PanelRole, PanelNavigationGroup[]> = {
       label: 'Organización',
       items: [
         { view: 'personas', icon: '♙', label: 'Personas y acceso' },
+        { view: 'clientes', icon: '▦', label: 'Clientes' },
         { view: 'recintos', icon: '▦', label: 'Recintos' },
         { view: 'supervision', icon: '♙', label: 'Accesos de supervisión' },
       ],
@@ -114,22 +116,41 @@ export const PANEL_NAVIGATION: Record<PanelRole, PanelNavigationGroup[]> = {
   ],
 };
 
-export function panelNavigation(role: PanelRole, web = false): PanelNavigationGroup[] {
-  return web && role === 'SUPERVISOR'
-    ? PANEL_NAVIGATION[role].map(group => ({
-        ...group, items: group.items.filter(item => item.view !== 'consentimiento'),
-      }))
-    : PANEL_NAVIGATION[role];
+export function panelNavigation(role: PanelRole, web = false, contractor = false): PanelNavigationGroup[] {
+  const navigation = PANEL_NAVIGATION[role];
+  if (role === 'ADMIN' && contractor) {
+    const items = navigation.flatMap(group => group.items);
+    const group = (label: string, views: string[], collapsible = false) => ({
+      label, collapsible, items: views.map(view => items.find(item => item.view === view)!).map(item => {
+        if (item.view === 'recintos') return { ...item, label: 'Instalaciones' };
+        if (item.view === 'personas') return { ...item, label: 'Guardias y acceso' };
+        if (item.view === 'reglas') return { ...item, label: 'Configuración' };
+        return item;
+      }),
+    });
+    return [
+      group('Inicio', ['resumen']),
+      group('Organización', ['clientes', 'recintos', 'personas']),
+      group('Operación', ['ronda-patron', 'informes', 'visitas', 'revisiones'], true),
+      group('Administración', ['reglas', 'correos', 'facturacion'], true),
+      group('Más opciones', ['supervision', 'envios', 'marca', 'cumplimiento', 'diagnostico', 'sesiones'], true),
+    ];
+  }
+  return navigation.map(group => ({
+    ...group, items: group.items.filter(item => item.view !== 'clientes'
+      && (item.view !== 'consentimiento' || !web || role !== 'SUPERVISOR')),
+  }));
 }
 
-export function resolvePanelView(role: PanelRole, requested: string | undefined, web = false): string {
-  const views = panelNavigation(role, web).flatMap(group => group.items.map(item => item.view));
+export function resolvePanelView(role: PanelRole, requested: string | undefined, web = false, contractor = false): string {
+  const views = panelNavigation(role, web, contractor).flatMap(group => group.items.map(item => item.view));
   return requested && views.includes(requested) ? requested : 'resumen';
 }
 
 export function panelViewCopy(role: PanelRole, view: string): { title: string; subtitle: string } {
   const copy: Record<PanelRole, Record<string, { title: string; subtitle: string }>> = {
     ADMIN: {
+      clientes: { title: 'Clientes e instalaciones', subtitle: 'Administra tus instalaciones y las de tus clientes desde la misma cuenta.' },
       facturacion: { title: 'Facturación', subtitle: 'Suscripción, datos tributarios y documentos de tu empresa.' },
       supervision: {title:'Accesos de supervisión',subtitle:'Asigna los recintos de tus empresas a cada supervisor.'},
       resumen: { title: 'Resumen de la empresa', subtitle: 'Lo que requiere atención en la operación actual.' },

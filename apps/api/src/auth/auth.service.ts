@@ -274,10 +274,22 @@ export class AuthService {
       });
     }
 
-    const selected = this.selectMembership(activeRows, input.tenantId, input.tenantSlug)
-      ?? (input.supervisorWeb && !input.tenantId && !input.tenantSlug
-        ? this.initialSupervisorMembership(activeRows, rows[0]?.user_id)
-        : undefined);
+    let selected = this.selectMembership(activeRows, input.tenantId, input.tenantSlug);
+    if (!selected && !input.tenantId && !input.tenantSlug) {
+      if (activeRows.length > 1 && activeRows.every(row => row.role_key === 'ADMIN' && row.user_id === rows[0]?.user_id)) {
+        const userId = activeRows[0]!.user_id;
+        const root = await this.dataSource.transaction(async manager => {
+          await manager.query("SELECT set_config('app.user_id',$1,true)", [userId]);
+          const [match] = await manager.query<Array<{id: string | null}>>(
+            'SELECT contractor_default_login($1) AS id', [activeRows.map(row => row.tenant_id)],
+          );
+          return match?.id;
+        });
+        selected = activeRows.find(row => row.tenant_id === root);
+      } else if (input.supervisorWeb) {
+        selected = this.initialSupervisorMembership(activeRows, rows[0]?.user_id);
+      }
+    }
     this.assertTenantSlugPertenece(activeRows, input.tenantSlug, selected);
     if (!selected) {
       return {
