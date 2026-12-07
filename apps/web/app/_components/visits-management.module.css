@@ -1,0 +1,54 @@
+.workspace { min-width: 0; }
+.filters {
+  display: flex;
+  align-items: flex-end;
+  flex-wrap: wrap;
+  gap: .75rem;
+  margin-block: 1rem;
+}
+.filters label { display: grid; gap: .35rem; font-weight: 600; min-width: 0; }
+.filters .search { flex: 1 1 18rem; }
+.search > span { position: relative; display: block; }
+.search svg { position: absolute; inset: 50% auto auto .75rem; transform: translateY(-50%); pointer-events: none; }
+.filters :is(input, select) {
+  min-width: 0;
+  width: 100%;
+  min-height: 42px;
+  font: inherit;
+  color: inherit;
+  background: var(--panel-surface, #fff);
+  border-radius: .5rem;
+  border: 1px solid var(--panel-line, #cbd5e1);
+  padding: .5rem .65rem;
+}
+.filters input[type=search] { padding-inline-start: 2.35rem; }
+.metrics {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 10rem), 1fr));
+  gap: .75rem;
+  margin-block: 1rem;
+}
+.metrics > div { padding: .8rem .9rem; border: 1px solid var(--panel-line, #dce3e8); border-radius: .6rem; }
+.metrics dt { font-size: .9rem; }
+.metrics dd { margin: .25rem 0 0; font-size: 1.4rem; font-weight: 700; }
+.list { list-style: none; margin: 0 0 1rem; padding: 0; }
+.list li {
+  display: grid;
+  grid-template-columns: minmax(0, 1.3fr) minmax(0, 1fr) minmax(0, 1fr) minmax(0, 1fr);
+  gap: .6rem 1rem;
+  padding-block: .85rem;
+  border-top: 1px solid var(--panel-line, #dce3e8);
+  overflow-wrap: anywhere;
+}
+.list li div { display: grid; gap: .2rem; align-content: start; }
+.list li div span { font-size: .875rem; }
+.vehicle { grid-column: 1 / -1; }
+.vehicle summary { cursor: pointer; }
+@media (max-width: 680px) {
+  .list li { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+@media (max-width: 480px) {
+  .filters .search { flex-basis: 100%; }
+  .filters label:not(.search) { flex: 1 1 8rem; }
+  .metrics { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}

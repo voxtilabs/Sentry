@@ -24,7 +24,8 @@ import { EnviosPanel } from '../../_components/envios-panel';
 import { FuncionesConfiguracion } from '../../_components/funciones-configuracion';
 import { MarcaConfiguracion } from '../../_components/marca-configuracion';
 import { marcaDelTenant } from '../../_lib/marca-del-tenant';
-import { GuardHomeEntrance, VisitsManagement, type VisitsContext } from '../../_components/visits';
+import { GuardHomeEntrance, type VisitsContext } from '../../_components/visits';
+import { VisitsManagement } from '../../_components/visits-management';
 import { GuardHome, type GuardHomeData } from '../../_components/guard-home';
 import { GuardBook } from '../../_components/guard-book';
 import { GuardBottomNav } from '../../_components/guard-bottom-nav';
@@ -294,7 +295,7 @@ export default async function RoleDashboard({
           </div>
         </div>
       </section>}
-      <PortfolioOverview apiUrl={publicApiUrl()} headerScope={centralSite ? (siteId ? 'site:' + siteId : overviewScope || 'all') : undefined} />
+      <PortfolioOverview apiUrl={publicApiUrl()} initialFrom={firstParameter(query.desde)} initialTo={firstParameter(query.hasta)} headerScope={centralSite ? (siteId ? 'site:' + siteId : overviewScope || 'all') : undefined} />
     </div> : resumen;
   } else if (view === 'clientes' && workspace && directory) {
     panel = <TrialCompanyForm apiUrl={publicApiUrl()} scope={workspace} clients={directory.clients} />;
@@ -303,7 +304,10 @@ export default async function RoleDashboard({
   } else if (isSupervisor && view === 'recintos') {
     panel=<div className="panel-view">
       <StaffSites apiUrl={publicApiUrl()} siteId={siteId}/>
-      {siteId && <CompanyCardSettings apiUrl={publicApiUrl()} role="supervisor" />}
+      {siteId && (isWeb ? <details className="management-card">
+        <summary>Acceso anterior de la empresa</summary>
+        <CompanyCardSettings apiUrl={publicApiUrl()} role="supervisor" />
+      </details> : <CompanyCardSettings apiUrl={publicApiUrl()} role="supervisor" />)}
     </div>;
   } else if (isSupervisor && view === 'planificacion') {
     panel = (
@@ -349,7 +353,7 @@ export default async function RoleDashboard({
       </div>
     );
   } else if (view === 'visitas') {
-    panel = <VisitsManagement apiUrl={publicApiUrl()} initialSiteId={siteId} scopeInHeader={isSupervisor} />;
+    panel = <VisitsManagement key={siteId ?? "todos"} apiUrl={publicApiUrl()} initialSiteId={siteId} scopeInHeader={centralSite} />;
   } else if (view === 'revisiones') {
     panel = <ReviewQueue apiUrl={publicApiUrl()} siteId={siteId} from={firstParameter(query.desde)} to={firstParameter(query.hasta)} />;
   } else if (view === 'informes') {
@@ -426,7 +430,9 @@ export default async function RoleDashboard({
   } else if (!isSupervisor && view === 'envios') {
     panel = (
       <div className="panel-view" data-view="envios">
-        <ReportRecipients apiUrl={publicApiUrl()} />
+        <div className="row-actions">
+          <Link className="secondary-button" href="/app/admin?vista=correos">Configurar destinatarios y resúmenes</Link>
+        </div>
         <EnviosPanel
           searchParams={query}
           recintos={sites}
@@ -448,7 +454,7 @@ export default async function RoleDashboard({
       </div>
     );
   } else if (view === 'ronda-patron') {
-    panel = <div className="panel-view" data-view="ronda-patron"><ReferencePatrol key={siteId ?? "todas"} apiUrl={publicApiUrl()} inApp={!isWeb} admin={!isSupervisor} siteId={workspace ? siteId : undefined} /></div>;
+    panel = <div className="panel-view" data-view="ronda-patron"><ReferencePatrol key={siteId ?? "todas"} apiUrl={publicApiUrl()} inApp={!isWeb} admin={!isSupervisor} siteId={workspace || centralSite ? siteId : undefined} /></div>;
   } else if (isSupervisor && view === 'consentimiento') {
     panel=<div className="panel-view" data-view="consentimiento"><ConsentimientoTrabajador apiUrl={publicApiUrl()} /></div>;
   } else {

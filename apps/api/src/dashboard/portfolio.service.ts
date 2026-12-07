@@ -102,7 +102,7 @@ export class PortfolioService {
       const portfolio = await manager.query<PortfolioRow[]>('SELECT * FROM staff_company_portfolio()');
       const groups = (await manager.query<GroupRow[]>('SELECT * FROM staff_company_groups()'))
         .map(row => ({ id: row.id, name: row.name, companyIds: row.company_ids }));
-      const companies: StaffCompany[] = portfolio.filter(row => row.sites.length > 0).map(row => ({
+      const companies: StaffCompany[] = portfolio.map(row => ({
         tenantId: row.tenant_id, tenantName: row.tenant_name, tenantSlug: row.tenant_slug,
         role: row.role_key, sites: row.sites,
       }));
@@ -114,6 +114,7 @@ export class PortfolioService {
 
       const daily: DailyRow[] = [];
       for (const company of scopeCompanies) {
+        if (!company.sites.length) continue;
         // IDs come from the server-side portfolio. The request never sets RLS
         // context directly, and only the allowed site IDs reach the query.
         await manager.query("SELECT set_config('app.tenant_id',$1,true)", [company.tenantId]);

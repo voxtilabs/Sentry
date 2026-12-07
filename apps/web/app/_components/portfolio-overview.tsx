@@ -1,6 +1,7 @@
 'use client';
 
 import { useEffect, useState, type FormEvent } from 'react';
+import Link from 'next/link';
 import type { StaffCompany } from '@sentrycore/shared';
 import { openStaffCompany } from './company-navigation';
 import { operationError, operationRequest } from './operations-client';
@@ -69,7 +70,9 @@ function selectedRange(days: number) {
   return { from: start, to: end };
 }
 
-export function PortfolioOverview({ apiUrl, headerScope }: { apiUrl: string; headerScope?: string }) {
+export function PortfolioOverview({ apiUrl, headerScope, initialFrom, initialTo }: {
+  apiUrl: string; headerScope?: string; initialFrom?: string; initialTo?: string;
+}) {
   const [data, setData] = useState<Overview | null>(null);
   const [localScope, setScope] = useState('');
   const scope = headerScope ?? localScope;
@@ -77,13 +80,16 @@ export function PortfolioOverview({ apiUrl, headerScope }: { apiUrl: string; hea
   useEffect(() => {
     if (headerScope !== undefined && data) publishGroups?.(data.groups);
   }, [headerScope, data, publishGroups]);
-  const [range, setRange] = useState(() => selectedRange(30));
-  const [draftRange, setDraftRange] = useState(() => selectedRange(30));
+  const [range, setRange] = useState(() =>
+    initialFrom && initialTo ? { from: initialFrom, to: initialTo } : selectedRange(30));
+  const [draftRange, setDraftRange] = useState(range);
   const [metric, setMetric] = useState<MetricKey>('compliancePct');
   const [retry, setRetry] = useState(0);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
   const [reviewError, setReviewError] = useState('');
+  const [scopeError, setScopeError] = useState('');
+  const [switching, setSwitching] = useState(false);
 
   useEffect(() => {
     const controller = new AbortController();
@@ -111,6 +117,24 @@ export function PortfolioOverview({ apiUrl, headerScope }: { apiUrl: string; hea
     setRange(draftRange);
   }
 
+  async function selectScope(kind: 'site' | 'company', id: string, company: StaffCompany | undefined) {
+    const value = `${kind}:${id}`;
+    if (headerScope === undefined) {
+      setScope(value);
+      return;
+    }
+    if (!company || switching || value === headerScope) return;
+    setSwitching(true);
+    setScopeError('');
+    try {
+      await openStaffCompany(apiUrl, company, data?.currentTenantId ?? null, 'resumen',
+        kind === 'site' ? id : undefined, kind === 'company' ? value : undefined, range);
+    } catch (cause) {
+      setScopeError(operationError(cause));
+      setSwitching(false);
+    }
+  }
+
   const companies = data?.companies ?? [];
   const siteNames = new Map(companies.flatMap(company => {
     const name = staffCompanyLabel(company);
@@ -133,7 +157,7 @@ export function PortfolioOverview({ apiUrl, headerScope }: { apiUrl: string; hea
   const total = data?.totals;
 
   return (
-    <div className={styles.overview} aria-busy={loading}>
+    <div className={styles.overview} aria-busy={loading || switching}>
       <section className={styles.filters} aria-label="Filtros del resumen">
         {headerScope === undefined && <label>Alcance
           <select aria-label="Alcance" value={scope || (data ? displayScope(data.selected) : 'all')}
@@ -163,6 +187,7 @@ export function PortfolioOverview({ apiUrl, headerScope }: { apiUrl: string; hea
           <button type="submit" className="secondary-button">Aplicar</button>
         </form>
       </section>
+      {scopeError && <p role="alert">{scopeError}</p>}
       {loading && <p role="status" className={styles.loadMessage}>Consultando rondas…</p>}
       {error && <div role="alert" className={styles.loadMessage}>{error} <button type="button" className="text-button"
         onClick={() => setRetry(value => value + 1)}>Reintentar</button></div>}
@@ -198,7 +223,10 @@ export function PortfolioOverview({ apiUrl, headerScope }: { apiUrl: string; hea
             </button></li>;
           })}</ul>
         </section>}
-        {!sites.length ? <p className={styles.loadMessage}>Tu cuenta aún no tiene recintos asignados.</p> : <>
+        {!sites.length ? <div className={styles.loadMessage}>
+          <p>Este alcance aún no tiene recintos visibles.</p>
+          <Link className="secondary-button" href={headerScope !== undefined ? '/app/supervisor?vista=recintos' : '/app/admin?vista=recintos'}>Ver recintos</Link>
+        </div> : <>
           <section className={styles.analysis}>
             <div className={styles.sectionHeader}>
               <h2>Evolución y comparación</h2>
@@ -217,7 +245,8 @@ export function PortfolioOverview({ apiUrl, headerScope }: { apiUrl: string; hea
           {byCompany.length > 1 && <section className={styles.summaryCard}>
             <h2>Por empresa</h2>
             <div className={styles.companyGrid}>{byCompany.map(company => <button type="button" className={styles.companyButton}
-              key={company.tenantId} data-review={review(company)>0} onClick={() => setScope(`company:${company.tenantId}`)}>
+              key={company.tenantId} data-review={review(company)>0} disabled={switching}
+              onClick={() => void selectScope('company', company.tenantId, companies.find(item => item.tenantId === company.tenantId))}>
               <strong>{companyNames.get(company.tenantId)}</strong>
               <span>Por revisar {review(company)} de {company.completed + review(company)}</span>
               <span>{formatearPorcentaje(company.compliancePct)} de cumplimiento</span>
@@ -231,7 +260,8 @@ export function PortfolioOverview({ apiUrl, headerScope }: { apiUrl: string; hea
                   <th scope="col">Vencidas</th><th scope="col">Cumplimiento</th><th scope="col">Escaneos</th>
                   <th scope="col">Alertas de escaneo</th><th scope="col">GPS</th><th scope="col">Tareas</th></tr></thead>
                 <tbody role="rowgroup">{sites.map(site => <tr role="row" key={site.siteId}>
-                  <th scope="row" role="rowheader"><button className="text-button" type="button" onClick={() => setScope(`site:${site.siteId}`)}>
+                  <th scope="row" role="rowheader"><button className="text-button" type="button" disabled={switching}
+                    onClick={() => void selectScope('site', site.siteId, companies.find(company => company.tenantId === site.tenantId))}>
                     {siteNames.get(site.siteId)}</button></th>
                   <td role="cell" data-label="Completadas">{site.completed}</td>
                   <td role="cell" data-label="Incompletas" data-review={site.incomplete>0}>{site.incomplete}</td>

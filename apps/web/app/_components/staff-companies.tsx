@@ -101,14 +101,14 @@ export function CompanySwitcher({ role, activeView, siteId, webSupervisor, overv
           ))}
         </select>
       </label>
-    ) : (
+    ) : data.companies.length > 1 ? (
       <label>Empresa
         <select aria-label="Cambiar empresa" value={data.currentTenantId ?? ''} onChange={event => void change(event.target.value)} disabled={busy}>
           <option value="" disabled>Selecciona una empresa</option>
           {data.companies.map(company => <option key={company.tenantId} value={company.tenantId}>{company.tenantName}</option>)}
         </select>
       </label>
-    ))}
+    ) : currentLabel ? <strong>{currentLabel}</strong> : null)}
     {error && <p role="alert">{error}</p>}
   </div>;
 }
