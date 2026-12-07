@@ -12,7 +12,7 @@ import { panelNavigation, panelLink, type PanelRole } from './panel-navigation';
 import styles from './panel-shell.module.css';
 
 const icons = {
-  facturacion: IconFileInvoice,
+  facturacion: IconFileInvoice, clientes: IconBuildingCommunity,
   resumen: IconDashboard, visitas: IconClipboardCheck, informes: IconChartBar,
   envios: IconMail, correos: IconMail, personas: IconUsers, recintos: IconBuilding,
   reglas: IconAdjustments, marca: IconPalette, cumplimiento: IconScale,
@@ -26,18 +26,17 @@ function NavigationFeedback() {
   return pending ? <span data-panel-navigating className={styles.linkPending} role="status" aria-label="Abriendo vista" /> : null;
 }
 
-export function PanelLinks({ role, activeView, siteId, centralSite, web, billingOnly, onNavigate }: {
-  role: PanelRole; activeView: string; siteId?: string; centralSite?: boolean; web?: boolean; billingOnly?: boolean; onNavigate?: () => void;
+export function PanelLinks({ role, activeView, siteId, centralSite, web, billingOnly, contractor, onNavigate }: {
+  role: PanelRole; activeView: string; siteId?: string; centralSite?: boolean; web?: boolean; billingOnly?: boolean; contractor?: boolean; onNavigate?: () => void;
 }) {
-  const navigation = panelNavigation(role, web);
+  const navigation = panelNavigation(role, web, contractor);
   const groups = billingOnly ? navigation.flatMap(group => {
     const items = group.items.filter(item => item.view === 'facturacion');
-    return items.length ? [{ ...group, items }] : [];
+    return items.length ? [{ ...group, collapsible: false, items }] : [];
   }) : navigation;
   return <nav aria-label="Navegación principal" className={styles.navigation}>
-    {groups.map(group => <div className={styles.navGroup} key={group.label}>
-      <span className={styles.groupLabel}>{group.label}</span>
-      {group.items.map(item => {
+    {groups.map(group => {
+      const links = group.items.map(item => {
         const Icon = role === 'SUPERADMIN' && item.view === 'resumen'
           ? IconBuildingCommunity : icons[item.view as keyof typeof icons] ?? IconDashboard;
         const href = panelLink(role, item.view, siteId, centralSite);
@@ -51,14 +50,24 @@ export function PanelLinks({ role, activeView, siteId, centralSite, web, billing
               {label}<NavigationFeedback />
             </Link>
           : <a key={item.view} href={href} aria-current={current} className={styles.navLink} onClick={onNavigate}>{label}</a>;
-      })}
-    </div>)}
+      });
+      return group.collapsible
+        ? <details className={styles.navGroup} key={group.label}
+            open={group.items.some(item => item.view === activeView) || undefined}>
+          <summary className={styles.groupLabel}>{group.label}</summary>
+          {links}
+        </details>
+        : <div className={styles.navGroup} key={group.label}>
+          <span className={styles.groupLabel}>{group.label}</span>
+          {links}
+        </div>;
+    })}
   </nav>;
 }
 
 /** Native dialog supplies focus trapping, Escape and focus return on mobile. */
-export function PanelMenu({ role, activeView, siteId, centralSite, name, web, billingOnly }: {
-  role: PanelRole; activeView: string; siteId?: string; centralSite?: boolean; name: string; web?: boolean; billingOnly?: boolean;
+export function PanelMenu({ role, activeView, siteId, centralSite, name, web, billingOnly, contractor }: {
+  role: PanelRole; activeView: string; siteId?: string; centralSite?: boolean; name: string; web?: boolean; billingOnly?: boolean; contractor?: boolean;
 }) {
   const dialog = useRef<HTMLDialogElement>(null);
   const trigger = useRef<HTMLButtonElement>(null);
@@ -89,7 +98,7 @@ export function PanelMenu({ role, activeView, siteId, centralSite, name, web, bi
           <IconX size={23} stroke={1.7} aria-hidden="true" />
         </button>
       </div>
-      <PanelLinks role={role} activeView={activeView} siteId={siteId} centralSite={centralSite} web={web} billingOnly={billingOnly} onNavigate={() => dialog.current?.close()} />
+      <PanelLinks role={role} activeView={activeView} siteId={siteId} centralSite={centralSite} web={web} billingOnly={billingOnly} contractor={contractor} onNavigate={() => dialog.current?.close()} />
     </dialog>
   </>;
 }

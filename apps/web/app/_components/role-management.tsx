@@ -46,6 +46,7 @@ export interface TenantUser {
   role: 'ADMIN' | 'SUPERVISOR' | 'GUARDIA';
   isActive: boolean;
   siteIds: string[];
+  sharedTeam?: boolean;
 }
 
 export interface TenantSite {
@@ -305,6 +306,7 @@ export function AdminManagement({
   securityEvents,
   quota,
   apiUrl,
+  sharedTeam = false,
 }: {
   users: TenantUser[];
   sites: TenantSite[];
@@ -312,13 +314,14 @@ export function AdminManagement({
   securityEvents: SecurityEvent[];
   quota?: TenantQuota | null;
   apiUrl: string;
+  sharedTeam?: boolean;
 }) {
   const router = useRouter();
   const [pending, startTransition] = useTransition();
   const [message, setMessage] = useState<string | null>(null);
   const [editingUserId, setEditingUserId] = useState<string | null>(null);
   const [guardProfile, setGuardProfile] = useState<GuardContact>();
-  const [createRole, setCreateRole] = useState('GUARDIA');
+  const [createRole, setCreateRole] = useState(sharedTeam ? 'SUPERVISOR' : 'GUARDIA');
   const [guardCredentials, setGuardCredentials] = useState(false);
   const [supervisorAccess, setSupervisorAccess] = useState<'email' | 'manual'>('email');
   const [creatingUser, setCreatingUser] = useState(false);
@@ -542,7 +545,7 @@ export function AdminManagement({
             <label>Nombre<input name="givenName" required minLength={2} maxLength={80} /></label>
             <label>Apellido<input name="familyName" required minLength={2} maxLength={80} /></label>
             <label>Rol<select name="role" value={createRole} onChange={event => setCreateRole(event.target.value)}>
-              <option value="GUARDIA">Guardia</option><option value="SUPERVISOR">Supervisor</option></select></label>
+              {!sharedTeam && <option value="GUARDIA">Guardia</option>}<option value="SUPERVISOR">Supervisor</option></select></label>
             {createRole === 'GUARDIA' && <GuardContactFields />}
             <label>Tarjeta NFC (código físico opcional)<input name="nfcCardUid" placeholder="Ej: 04A1B2C3D4" /></label>
             {createRole === 'GUARDIA' && <label><input type="checkbox" checked={guardCredentials}
@@ -621,14 +624,14 @@ export function AdminManagement({
                 </div>
               )}
               <span className={`state-chip ${user.isActive ? 'active' : 'suspended'}`}>{user.isActive ? 'Activo' : 'Inactivo'}</span>
-              {user.role !== 'ADMIN' ? (
+              {user.sharedTeam ? <small>Gestionado en la cuenta contratante</small> : user.role !== 'ADMIN' ? (
                 <div className="row-actions">
                   <button className="secondary-button" onClick={() => setEditingUserId(user.id)} disabled={pending || editingUserId === user.id}>Editar</button>
                   <button className="secondary-button" onClick={() => revokeUserSessions(user)} disabled={pending}>Cerrar sesiones</button>
                   <button className="secondary-button" onClick={() => toggleUser(user)} disabled={pending}>{user.isActive ? 'Desactivar' : 'Activar'}</button>
                 </div>
               ) : null}
-              {(user.role === 'SUPERVISOR' || user.role === 'GUARDIA') && (
+              {!user.sharedTeam && (user.role === 'SUPERVISOR' || user.role === 'GUARDIA') && (
                 <div className="site-assignment">
                   <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '0.25rem' }}>
                     <small style={{ fontWeight: 600, color: '#475569' }}>

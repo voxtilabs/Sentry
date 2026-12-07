@@ -6,6 +6,7 @@ import { LogoutButton } from './logout-button';
 import { GuardEndDay } from './guard-end-day';
 import { HelpButton } from './help-button';
 import { PANEL_NAVIGATION, type PanelRole } from './panel-navigation';
+import type { ContractorScope } from './trial-company-form';
 import { PanelShell } from './panel-shell';
 
 /**
@@ -29,6 +30,7 @@ export function DashboardShell({
   marca,
   activeView = 'resumen',
   overviewScope,
+  contractorWorkspace,
   siteId,
 }: {
   role: string;
@@ -39,10 +41,11 @@ export function DashboardShell({
   marca?: MarcaDelShell;
   activeView?: string;
   overviewScope?: string;
+  contractorWorkspace?: ContractorScope | null;
   siteId?: string;
 }) {
   if (role === 'ADMIN' || role === 'SUPERVISOR' || role === 'SUPERADMIN') {
-    return <PanelShell role={role} title={title} subtitle={subtitle} marca={marca} activeView={activeView} siteId={siteId} overviewScope={overviewScope}>
+    return <PanelShell role={role} title={title} subtitle={subtitle} marca={marca} activeView={activeView} siteId={siteId} overviewScope={overviewScope} contractorWorkspace={contractorWorkspace}>
       {children}
     </PanelShell>;
   }

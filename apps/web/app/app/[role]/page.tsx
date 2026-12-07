@@ -1,5 +1,7 @@
 import { ReviewQueue } from '../../_components/review-queue';
-import { TrialCompanyForm } from '../../_components/trial-company-form';
+import Link from 'next/link';
+import { ContractorHome, TrialCompanyForm, type ContractorDirectory } from '../../_components/trial-company-form';
+import contractorStyles from '../../_components/contractor-workspace.module.css';
 import { BillingPanel, BillingPlatformPanel } from '../../_components/billing-panel';
 import { StaffSites } from '../../_components/staff-companies';
 import { SupervisionAccess } from '../../_components/supervision-access';
@@ -204,7 +206,11 @@ export default async function RoleDashboard({
   const isSupervisor = role === 'supervisor';
   const panelRole: PanelRole = isSupervisor ? 'SUPERVISOR' : 'ADMIN';
   const isWeb = !peticionDeAppDelGuardia(await headers());
-  const view = resolvePanelView(panelRole, firstParameter(query.vista), isWeb);
+  const directory = !isSupervisor && isWeb
+    ? await authenticatedGet<ContractorDirectory>('/admin/trial-companies', { workspace: null, clients: [] })
+    : null;
+  const workspace = directory?.workspace ?? null;
+  const view = resolvePanelView(panelRole, firstParameter(query.vista), isWeb, Boolean(workspace));
   const siteId = firstParameter(query.siteId);
   const centralSite = isSupervisor && isWeb;
   const selectedSiteId = centralSite ? siteId : undefined;
@@ -213,7 +219,12 @@ export default async function RoleDashboard({
   const chooseSite = <p className="form-note">Selecciona un recinto en el encabezado para trabajar en esta sección.</p>;
   const copy = webOverview
     ? { title: 'Resumen operativo', subtitle: 'Rondas, calidad de los escaneos y tareas por empresa y recinto.' }
-    : panelViewCopy(panelRole, view);
+    : workspace && view === 'recintos'
+      ? { title: workspace.isRoot ? 'Mis instalaciones' : 'Instalaciones del cliente',
+          subtitle: 'Cada instalación tiene su código para la app, sus puntos de control y sus rondas.' }
+      : workspace && view === 'personas'
+        ? { title: 'Guardias y acceso', subtitle: 'Crea tu equipo y habilita a los guardias en cada instalación.' }
+        : panelViewCopy(panelRole, view);
   const needsOverview = (view === 'resumen' && !webOverview) || (!isSupervisor && view === 'envios');
   const needsSites = !isSupervisor && ['personas', 'recintos', 'envios'].includes(view);
 
@@ -273,7 +284,20 @@ export default async function RoleDashboard({
 
   let panel;
   if (view === 'resumen') {
-    panel = webOverview ? <PortfolioOverview apiUrl={publicApiUrl()} headerScope={centralSite ? (siteId ? 'site:' + siteId : overviewScope || 'all') : undefined} /> : resumen;
+    panel = webOverview ? <div className="panel-view">
+      {workspace && <section className="management-card">
+        <div className="card-heading">
+          <h2>{workspace.isRoot ? 'Organiza tu operación' : 'Operación del cliente'}</h2>
+          <div className="row-actions">
+            <Link className="secondary-button" href="/app/admin?vista=clientes" prefetch={false}>Ver clientes</Link>
+            <Link className="secondary-button" href="/app/admin?vista=recintos" prefetch={false}>Ver instalaciones</Link>
+          </div>
+        </div>
+      </section>}
+      <PortfolioOverview apiUrl={publicApiUrl()} headerScope={centralSite ? (siteId ? 'site:' + siteId : overviewScope || 'all') : undefined} />
+    </div> : resumen;
+  } else if (view === 'clientes' && workspace && directory) {
+    panel = <TrialCompanyForm apiUrl={publicApiUrl()} scope={workspace} clients={directory.clients} />;
   } else if (view === 'supervision') {
     panel=<SupervisionAccess apiUrl={publicApiUrl()}/>;
   } else if (isSupervisor && view === 'recintos') {
@@ -331,7 +355,7 @@ export default async function RoleDashboard({
   } else if (view === 'informes') {
     panel = (
       <div className="panel-view" data-view="informes">
-        <ReportsWorkspace key={isSupervisor ? siteId ?? 'todos' : 'empresa'} apiUrl={publicApiUrl()} initialSiteId={siteId} scopeInHeader={isSupervisor} />
+        <ReportsWorkspace key={siteId ?? 'todos'} apiUrl={publicApiUrl()} initialSiteId={siteId} scopeInHeader={isSupervisor} />
         <details className="management-card">
           <summary>Estadísticas y tendencias del período</summary>
           <StatsCharts role={panelRole} searchParams={query} />
@@ -345,7 +369,13 @@ export default async function RoleDashboard({
   } else if (!isSupervisor && view === 'personas') {
     panel = (
       <div className="panel-view" data-view="personas">
+        {workspace && !workspace.isRoot && <section className="management-card">
+          <h2>Equipo de {workspace.rootName}</h2>
+          <p className="form-note">Asigna guardias desde el detalle de cada instalación.</p>
+          <ContractorHome scope={workspace} apiUrl={publicApiUrl()} view="personas" label="Abrir guardias y acceso de mi cuenta" />
+        </section>}
         <AdminManagement
+          sharedTeam={workspace?.managedClient}
           users={users}
           sites={sites}
           authPolicy={authPolicy}
@@ -358,9 +388,11 @@ export default async function RoleDashboard({
   } else if (!isSupervisor && view === 'recintos') {
     panel = (
       <div className="panel-view" data-view="recintos">
-        <TrialCompanyForm apiUrl={publicApiUrl()} />
-        <CompanyCardSettings apiUrl={publicApiUrl()} role="admin" />
+        {!workspace && <CompanyCardSettings apiUrl={publicApiUrl()} role="admin" />}
+        {workspace && !workspace.isRoot && <Link className="secondary-button" href="/app/admin?vista=clientes"
+          prefetch={false}>Volver a clientes</Link>}
         <SiteManagement
+          workspace={workspace}
           sites={sites}
           apiUrl={publicApiUrl()}
           mapTileUrl={process.env.MAP_TILE_URL ?? null}
@@ -369,10 +401,20 @@ export default async function RoleDashboard({
       </div>
     );
   } else if (!isSupervisor && view === 'reglas') {
+    const advanced = firstParameter(query.seccion) === 'avanzada';
     panel = (
       <div className="panel-view" data-view="reglas">
-        <FuncionesConfiguracion apiUrl={publicApiUrl()} />
-        <ReglasConfiguracion apiUrl={publicApiUrl()} />
+        <nav className={contractorStyles.settingsNav} aria-label="Secciones de configuración">
+          <Link href="?vista=reglas" className={advanced ? 'secondary-button' : 'primary-button'}
+            prefetch={false} aria-current={advanced ? undefined : 'page'}>Configuración habitual</Link>
+          <Link href="?vista=reglas&amp;seccion=avanzada" className={advanced ? 'primary-button' : 'secondary-button'}
+            prefetch={false} aria-current={advanced ? 'page' : undefined}>Reglas avanzadas</Link>
+        </nav>
+        {!advanced ? <FuncionesConfiguracion apiUrl={publicApiUrl()} /> : <ReglasConfiguracion apiUrl={publicApiUrl()} />}
+        {advanced && workspace?.legacyAccess && <details className="management-card">
+          <summary>Acceso anterior de la empresa</summary>
+          <CompanyCardSettings apiUrl={publicApiUrl()} role="admin" />
+        </details>}
       </div>
     );
   } else if (!isSupervisor && view === 'marca') {
@@ -393,7 +435,10 @@ export default async function RoleDashboard({
       </div>
     );
   } else if (!isSupervisor && view === 'facturacion') {
-    panel = <BillingPanel apiUrl={publicApiUrl()} />;
+    panel = workspace?.managedClient ? <section className="management-card">
+      <h2>Facturación de {workspace.rootName}</h2>
+      <ContractorHome scope={workspace} apiUrl={publicApiUrl()} view="facturacion" label="Abrir facturación de mi cuenta" />
+    </section> : <BillingPanel apiUrl={publicApiUrl()} />;
   } else if (!isSupervisor && view === 'cumplimiento') {
     panel = <div className="panel-view" data-view="cumplimiento"><ConsentimientoAdmin apiUrl={publicApiUrl()} /></div>;
   } else if (!isSupervisor && view === 'diagnostico') {
@@ -403,7 +448,7 @@ export default async function RoleDashboard({
       </div>
     );
   } else if (view === 'ronda-patron') {
-    panel = <div className="panel-view" data-view="ronda-patron"><ReferencePatrol apiUrl={publicApiUrl()} inApp={!isWeb} admin={!isSupervisor} /></div>;
+    panel = <div className="panel-view" data-view="ronda-patron"><ReferencePatrol key={siteId ?? "todas"} apiUrl={publicApiUrl()} inApp={!isWeb} admin={!isSupervisor} siteId={workspace ? siteId : undefined} /></div>;
   } else if (isSupervisor && view === 'consentimiento') {
     panel=<div className="panel-view" data-view="consentimiento"><ConsentimientoTrabajador apiUrl={publicApiUrl()} /></div>;
   } else {
@@ -419,6 +464,7 @@ export default async function RoleDashboard({
       activeView={view}
       siteId={isSupervisor ? siteId : undefined}
       overviewScope={centralSite ? overviewScope : undefined}
+      contractorWorkspace={workspace}
     >
       {/* La app solicita el aviso antes de operar en terreno. */}
       {isSupervisor && !isWeb && view !== 'consentimiento' ? (

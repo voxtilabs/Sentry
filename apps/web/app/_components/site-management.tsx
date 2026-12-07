@@ -1,9 +1,11 @@
 'use client';
 
 import { FormEvent, useMemo, useState, useTransition } from 'react';
+import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { IconPlus, IconX } from '@tabler/icons-react';
 
+import { InstallationTeam } from './installation-team';
 import { HorarioHabilPanel } from './horario-habil-panel';
 import type { TenantSite } from './role-management';
 import { CoordinateMap } from './coordinate-map';
@@ -40,11 +42,13 @@ export function SiteManagement({
   apiUrl,
   mapTileUrl,
   mapAttribution,
+  workspace,
 }: {
   sites: TenantSite[];
   apiUrl: string;
   mapTileUrl: string | null;
   mapAttribution: string;
+  workspace?: { isRoot: boolean } | null;
 }) {
   const router = useRouter();
   const { codes, codeError } = useSiteGuardCodes(apiUrl, sites.filter(site => site.isActive).map(site => site.id).join('/'));
@@ -78,7 +82,7 @@ export function SiteManagement({
       return setMessage('Completa latitud y longitud, o deja ambas vacías.');
     }
     const response = await jsonRequest(`${apiUrl}/admin/sites`, 'POST', {
-      branchName: data.get('branchName'),
+      branchName: String(data.get('branchName') ?? '').trim() || 'General',
       name: data.get('name'),
       address: data.get('address'),
       timezone: data.get('timezone'),
@@ -89,7 +93,8 @@ export function SiteManagement({
     form.reset();
     setSiteCoordinates([null, null]);
     setCreating(false);
-    setMessage('Recinto creado. Ya puedes cargar sus puntos y horarios.');
+    setMessage(workspace ? 'Instalación creada. Ya puedes asignar guardias y configurar la ronda.'
+      : 'Recinto creado. Ya puedes cargar sus puntos y horarios.');
     startTransition(() => router.refresh());
   }
 
@@ -262,7 +267,7 @@ export function SiteManagement({
         <button type="button" className={creating ? 'secondary-button' : 'primary-button'}
           aria-expanded={creating} aria-controls="panel-site-create" onClick={() => setCreating(!creating)}>
           {creating ? <IconX size={18} aria-hidden="true" /> : <IconPlus size={18} aria-hidden="true" />}
-          {creating ? 'Cerrar formulario' : 'Nuevo recinto'}
+          {creating ? 'Cerrar formulario' : workspace ? 'Nueva instalación' : 'Nuevo recinto'}
         </button>
       </div>
 
@@ -274,14 +279,16 @@ export function SiteManagement({
 
       <div className="management-grid site-create-grid panel-create-site" id="panel-site-create" hidden={!creating}>
         <section className="management-card">
-          <div className="card-heading"><div><span className="eyebrow">Alta</span><h3>Nuevo recinto</h3></div></div>
+          <div className="card-heading"><div><span className="eyebrow">Alta</span><h3>{workspace ? 'Nueva instalación' : 'Nuevo recinto'}</h3></div></div>
           <form className="management-form" onSubmit={createSite}>
-            <label>Sucursal<input name="branchName" required minLength={2} /></label>
+            <label>{workspace ? 'Agrupación (opcional)' : 'Sucursal'}
+              <input name="branchName" required={!workspace} minLength={2} />
+            </label>
             <label>Nombre<input name="name" required minLength={2} /></label>
             <label>Dirección<input name="address" required minLength={3} /></label>
             <label>Zona horaria<input name="timezone" defaultValue="America/Santiago" required /></label>
             <CoordinateFields value={siteCoordinates} onChange={setSiteCoordinates} />
-            <button className="primary-button" disabled={pending}>Crear recinto</button>
+            <button className="primary-button" disabled={pending}>{workspace ? 'Crear instalación' : 'Crear recinto'}</button>
           </form>
         </section>
         {creating ? <CoordinateMap
@@ -334,6 +341,13 @@ export function SiteManagement({
       {selected ? (
         <div className="site-detail">
           <div className="card-heading"><div><span className="eyebrow">Recinto seleccionado</span><h2>{selected.name}</h2></div><button className="secondary-button" onClick={() => setSelectedId(null)}>Cerrar</button></div>
+          {workspace && selected.isActive && <>
+            <div className="row-actions">
+              <Link className="secondary-button" href={`/app/admin?vista=ronda-patron&siteId=${selected.id}`} prefetch={false}>Ronda patrón</Link>
+              <Link className="secondary-button" href={`/app/admin?vista=informes&siteId=${selected.id}`} prefetch={false}>Informes de la instalación</Link>
+            </div>
+            <InstallationTeam key={selected.id} siteId={selected.id} apiUrl={apiUrl} isRoot={workspace.isRoot} />
+          </>}
           {loadingDetail ? <p className="dashboard-empty">Cargando recinto…</p> : (
             <>
               <div className="management-grid">

@@ -4,13 +4,14 @@ import { headers } from 'next/headers';
 
 import { peticionDeAppDelGuardia } from '../_lib/app-del-guardia';
 import { SupervisorSummaryGroups } from './supervisor-summary-groups';
+import type { ContractorScope } from './trial-company-form';
 import { CompanySwitcher } from './staff-companies';
 import { Brand } from './brand';
 import type { MarcaDelShell } from './dashboard-shell';
 import { HelpButton } from './help-button';
 import { LogoutButton } from './logout-button';
 import { PanelLinks, PanelMenu } from './panel-menu';
-import { PANEL_NAVIGATION, type PanelRole } from './panel-navigation';
+import { panelNavigation, type PanelRole } from './panel-navigation';
 import { SesionViva } from './sesion-viva';
 import styles from './panel-shell.module.css';
 
@@ -19,19 +20,20 @@ const roleNames: Record<PanelRole, string> = {
 };
 
 /** Administrative surface only. Guard markup and styles stay in DashboardShell. */
-export async function PanelShell({ role, title, subtitle, children, marca, activeView, siteId, overviewScope }: {
+export async function PanelShell({ role, title, subtitle, children, marca, activeView, siteId, overviewScope, contractorWorkspace }: {
   role: PanelRole; title: string; subtitle: string; children: ReactNode;
-  marca?: MarcaDelShell; activeView: string; siteId?: string; overviewScope?: string;
+  marca?: MarcaDelShell; activeView: string; siteId?: string; overviewScope?: string; contractorWorkspace?: ContractorScope | null;
 }) {
-  const group = PANEL_NAVIGATION[role].find(g => g.items.some(item => item.view === activeView));
-  const item = group?.items.find(link => link.view === activeView);
   const requestHeaders = await headers();
   const web = !peticionDeAppDelGuardia(requestHeaders);
+  const contractor = Boolean(contractorWorkspace);
+  const group = panelNavigation(role, web, contractor).find(g => g.items.some(item => item.view === activeView));
+  const item = group?.items.find(link => link.view === activeView);
   const billingOnly = role === 'ADMIN' && requestHeaders.get('x-sentrycore-billing-only') === '1';
   const webSupervisor = role === 'SUPERVISOR' && web;
   // La sesión conserva su empresa activa incluso cuando el filtro abarca varios recintos.
   const panelBrand = webSupervisor && !siteId ? undefined : marca;
-  const name = panelBrand?.commercialName ?? 'SentryCore';
+  const name = contractorWorkspace?.currentName ?? panelBrand?.commercialName ?? 'SentryCore';
   const brand = <Brand nombre={panelBrand?.commercialName} logoUri={panelBrand?.logoUri} />;
   return <SupervisorSummaryGroups><main className={`dashboard-shell ${styles.workspace}`} data-role={role}
     data-web-panel={web || undefined} style={panelBrand?.cssVariables as CSSProperties}>
@@ -39,7 +41,7 @@ export async function PanelShell({ role, title, subtitle, children, marca, activ
     <a className={styles.skipLink} href="#panel-main-content">Ir al contenido</a>
     <aside className={styles.sidebar} aria-label="Panel administrativo">
       {web ? <div className={styles.masthead}>{brand}</div> : brand}
-      <PanelLinks role={role} activeView={activeView} siteId={siteId} centralSite={webSupervisor} web={web} billingOnly={billingOnly} />
+      <PanelLinks role={role} activeView={activeView} siteId={siteId} centralSite={webSupervisor} web={web} billingOnly={billingOnly} contractor={contractor} />
       <div className={styles.account}>
         <IconUserCircle size={27} stroke={1.5} aria-hidden="true" />
         <div><strong>{name}</strong><span>{roleNames[role]}</span></div>
@@ -47,9 +49,10 @@ export async function PanelShell({ role, title, subtitle, children, marca, activ
     </aside>
     <section className={styles.main}>
       <header className={styles.utility}>
-        <PanelMenu role={role} activeView={activeView} siteId={siteId} centralSite={webSupervisor} name={name} web={web} billingOnly={billingOnly} />
+        <PanelMenu role={role} activeView={activeView} siteId={siteId} centralSite={webSupervisor} name={name} web={web} billingOnly={billingOnly} contractor={contractor} />
         <div className={styles.context}>
-          {billingOnly || activeView === 'ronda-patron' || role === 'SUPERADMIN' || (web && !webSupervisor && activeView === 'resumen') ? <strong>{name}</strong>
+          {contractorWorkspace ? <strong>{contractorWorkspace.isRoot ? name : `${contractorWorkspace.rootName} / ${name}`}</strong>
+            : billingOnly || activeView === 'ronda-patron' || role === 'SUPERADMIN' || (web && !webSupervisor && activeView === 'resumen') ? <strong>{name}</strong>
             : <CompanySwitcher role={role} activeView={activeView} siteId={siteId} webSupervisor={webSupervisor} overviewScope={overviewScope} />}
           {!web && <span>{roleNames[role]}</span>}
         </div>

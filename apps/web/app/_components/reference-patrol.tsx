@@ -3,7 +3,7 @@ import { useEffect, useRef, useState } from 'react';
 import { crearClientePuente, type ClientePuente } from '../_lib/bridge/web-client';
 import type { ReferenceState } from '../_lib/bridge/protocol';
 import { TareasTurnoEditor } from './tareas-turno-editor';
-import { ReferenceSetup, type ReferenceFix } from './reference-setup';
+import { type ReferenceSetupSite, ReferenceSetup, type ReferenceFix } from './reference-setup';
 import { pedirApi } from './guard-outbox';
 interface Walk { site_id: string; checkpoints?:Array<{id:string;name:string;uids:string[]}>; id:string; deadline:string; target_accuracy_m:number; status:string }
 interface Detail { walk:Walk; checkpoints:Array<{id:string;name:string;position:number;scans:number;estimate:{accuracyM:number;samples:number;stationary:boolean}|null}>;
@@ -42,9 +42,11 @@ async function retryPointLocation(client:ClientePuente, timeoutMs: number):Promi
   }
 }
 
-export function ReferencePatrol({apiUrl,inApp,admin}:{apiUrl:string;inApp:boolean;admin:boolean}) {
+export function ReferencePatrol({apiUrl,inApp,admin,siteId}:{apiUrl:string;inApp:boolean;admin:boolean;siteId?:string}) {
   const bridge=useRef<ClientePuente|null>(null),signatureReady=useRef(false),busySync=useRef(false),walkRef=useRef<Walk|null>(null);
   const [showTasks,setShowTasks]=useState(false);
+  const [sites,setSites]=useState<ReferenceSetupSite[]>();
+  const installation = sites?.find(site => site.id === siteId);
   const [setup,setSetup]=useState(false),[consent,setConsent]=useState(false);
   const [supported,setSupported]=useState(false),[walk,setWalk]=useState<Walk|null>(null);
   const [routes,setRoutes]=useState<Array<{id:string;name:string;site_name:string;site_id:string}>>([]),[route,setRoute]=useState('');
@@ -56,7 +58,13 @@ export function ReferencePatrol({apiUrl,inApp,admin}:{apiUrl:string;inApp:boolea
     if(!r.ok){if(r.status===401||r.status===403)void bridge.current?.referencia({action:'stop'}).catch(()=>undefined);const b=await r.json().catch(()=>null) as {message?:string;code?:string}|null;throw new ReferenceApiError(typeof b?.message==='string'?b.message:'No pudimos sincronizar la ronda patrón.',b?.code);}
     return await r.json() as T;
   }
-  async function load(){const c=await api<{routes:typeof routes;active:Walk|null}>('');setRoutes(c.routes);setCurrent(c.active);if(c.active)setDetail(await api<Detail>(`/${c.active.id}`));}
+  async function load(){
+    const catalog=await api<{routes:typeof routes;active:Walk|null;sites:ReferenceSetupSite[]}>('');
+    setRoutes(catalog.routes);
+    setSites(catalog.sites);
+    setCurrent(catalog.active);
+    if(catalog.active)setDetail(await api<Detail>(`/${catalog.active.id}`));
+  }
   async function flush(id:string,all=false){
     if(busySync.current)return false;busySync.current=true;
     try{
@@ -169,15 +177,21 @@ export function ReferencePatrol({apiUrl,inApp,admin}:{apiUrl:string;inApp:boolea
   const latitudes=coordinates.map(p=>p.latitude),longitudes=coordinates.map(p=>p.longitude);
   const minLat=Math.min(...latitudes),maxLat=Math.max(...latitudes),minLng=Math.min(...longitudes),maxLng=Math.max(...longitudes);
   const path=coordinates.filter((_,i)=>i%Math.max(1,Math.ceil(coordinates.length/1500))===0).map(p=>`${10+380*(p.longitude-minLng)/(maxLng-minLng||1)},${190-180*(p.latitude-minLat)/(maxLat-minLat||1)}`).join(' ');
+  const visibleRoutes = siteId ? routes.filter(item => item.site_id === siteId) : routes;
   return <section className="activity-card reference-patrol">
     {!inApp && <p className="form-note">Puedes preparar la ruta aquí. Para grabar el recorrido, abre Ronda patrón en SentryCore para Android.</p>}
     {inApp && !supported && <p role="status">Comprueba que tienes una versión de SentryCore con captura de Ronda patrón.</p>}
     {!walk ? <>
-      {!setup && <div className="row-actions">
-        <button type="button" className="primary-button" onClick={()=>setSetup(true)}>Crear recinto y ruta nueva</button>
+      {!setup && siteId && !installation && <p role="status">
+        {sites ? 'La instalación no está disponible.' : 'Cargando instalación…'}
+      </p>}
+      {!setup && (!siteId || installation) && <div className="row-actions">
+        <button type="button" className="primary-button" onClick={()=>setSetup(true)}>
+          {installation ? `Preparar ruta en ${installation.name}` : 'Crear recinto y ruta nueva'}
+        </button>
       </div>}
       {setup && <>
-        <ReferenceSetup {...(supported ? {readTag:scanSetupPoint,measureFix:measureSetupPoint} : {})}
+        <ReferenceSetup site={installation} {...(supported ? {readTag:scanSetupPoint,measureFix:measureSetupPoint} : {})}
           create={async input => {
             const created=await api<{routeId:string}>('/setup',input);
             await load();
@@ -185,13 +199,13 @@ export function ReferencePatrol({apiUrl,inApp,admin}:{apiUrl:string;inApp:boolea
             setConsent(false);
             setSetup(false);
             const pending=input.points.filter(point=>!point.fix).length;
-            setMessage(pending ? `Recinto y etiquetas guardados. ${pending} ${pending===1 ? 'punto sigue' : 'puntos siguen'} sin ubicación. Inicia la ronda patrón para medirlos.`
-              : 'Recinto, etiquetas y ubicaciones guardados. Inicia la ronda patrón para grabar el recorrido.');
+            setMessage(pending ? `Ruta y etiquetas guardadas. ${pending} ${pending===1 ? 'punto sigue' : 'puntos siguen'} sin ubicación. Inicia la ronda patrón para medirlos.`
+              : 'Ruta, etiquetas y ubicaciones guardadas. Inicia la ronda patrón para grabar el recorrido.');
           }} />
         <button type="button" className="text-button" onClick={()=>setSetup(false)}>Volver a las rutas</button>
       </>}
-      {!setup && routes.length>0 && <label>Usar una ruta existente<select value={route} onChange={event=>setRoute(event.target.value)}>
-        <option value="">Seleccionar ruta</option>{routes.map(item=><option key={item.id} value={item.id}>{item.site_name} · {item.name}</option>)}
+      {!setup && visibleRoutes.length>0 && <label>Usar una ruta existente<select value={route} onChange={event=>setRoute(event.target.value)}>
+        <option value="">Seleccionar ruta</option>{visibleRoutes.map(item=><option key={item.id} value={item.id}>{item.site_name} · {item.name}</option>)}
       </select></label>}
       {!setup && taskSite && <details onToggle={event=>setShowTasks(event.currentTarget.open)}>
         <summary>Configurar tareas de la ruta</summary>

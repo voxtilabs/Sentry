@@ -29,7 +29,13 @@ export class ReferenceService {
       JOIN sites s ON s.tenant_id=r.tenant_id AND s.id=r.site_id WHERE r.is_active AND s.is_active AND NOT r.is_free_roam AND
       ($1::text='ADMIN' OR EXISTS(SELECT 1 FROM supervisor_sites ss WHERE ss.tenant_id=r.tenant_id AND ss.site_id=r.site_id AND ss.supervisor_id=$2)) ORDER BY s.name,r.name`, [user.role,user.sub]);
     const active = await this.db.query(`SELECT * FROM reference_walks WHERE operator_id=$1 AND status='recording' ORDER BY started_at DESC LIMIT 1`, [user.sub]);
-    return { routes: rows, active: active[0] ?? null };
+    const sites = await this.db.query<Array<{id: string; name: string; branch_name: string; address: string}>>(
+      `SELECT id,name,branch_name,address FROM sites s WHERE s.is_active
+        AND ($1::text='ADMIN' OR EXISTS (SELECT 1 FROM supervisor_sites ss
+          WHERE ss.tenant_id=s.tenant_id AND ss.site_id=s.id AND ss.supervisor_id=$2))
+        ORDER BY s.name`, [user.role,user.sub],
+    );
+    return { routes: rows, active: active[0] ?? null, sites };
   }
   async setup(input: ReferenceSetupDto, user: AuthenticatedUser) {
     if (user.role !== 'ADMIN' && user.role !== 'SUPERVISOR') throw new ForbiddenException();
@@ -41,10 +47,21 @@ export class ReferenceService {
     const [existing] = await this.db.query<Array<{ site_id: string }>>('SELECT site_id FROM routes WHERE id=$1', [input.setupId]);
     if (existing) {
       await this.scope(existing.site_id, user);
+      if (input.siteId && existing.site_id !== input.siteId) throw new ConflictException('La ruta pertenece a otra instalación.');
       return { routeId: input.setupId, siteId: existing.site_id };
     }
 
-    const site = await this.admin.createSite(input, supervisorId ?? undefined);
+    let site: { id: string };
+    if (input.siteId) {
+      await this.scope(input.siteId, user);
+      const [existingSite] = await this.db.query<Array<{ id: string }>>(
+        'SELECT id FROM sites WHERE id=$1 AND is_active FOR UPDATE', [input.siteId],
+      );
+      if (!existingSite) throw new NotFoundException('Instalación no disponible');
+      site = existingSite;
+    } else {
+      site = await this.admin.createSite(input, supervisorId ?? undefined);
+    }
     const context = { actorId: user.sub, actorLabel: user.role, ...(supervisorId ? { supervisorId } : {}) };
     const checkpoints = [];
     const items: ChecklistItemDto[] = [];

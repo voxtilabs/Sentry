@@ -57,6 +57,20 @@ describeDb('ronda patrón y relevo con PostgreSQL/RLS reales',()=>{
   afterEach(async()=>{await q.rollbackTransaction();await q.release()});
   const sample=():ReferencePointDto=>({clientPointId:randomUUID(),recordedAt:new Date().toISOString(),latitude:-33.4,longitude:-70.6,accuracyM:3,
     stationary:true,accelSamples:200,gyroSamples:200,satellitesUsed:12,speedMps:0,accelRmsG:0.01,gyroRmsRadS:0.01});
+  it('prepara una ronda en la instalación seleccionada sin duplicarla', async () => ctx.run(q, tenant, async () => {
+    const input = {
+      siteId: site, setupId: randomUUID(), name: 'Datos de una instalación existente',
+      branchName: 'Sucursal', address: 'Dirección',
+      routeName: 'Ronda de la instalación', estimatedDurationMin: 15,
+      points: [{ name: 'Acceso', uid: '04621122222222' }, { name: 'Patio', uid: '04621122222223' }],
+    };
+    const setup = await service.setup(input, user);
+    expect(setup).toEqual({ siteId: site, routeId: input.setupId });
+    expect(await service.setup(input, user)).toEqual(setup);
+    expect(await q.query('SELECT id FROM sites')).toEqual([{ id: site }]);
+    expect((await service.catalog(user)).sites).toEqual([{ id: site, name: 'Sitio', branch_name: 'Sucursal', address: 'Dirección' }]);
+    await expect(service.setup({ ...input, siteId: randomUUID() }, user)).rejects.toThrow('otra instalación');
+  }));
   it('crea recinto y ruta con permisos reales y guarda las primeras coordenadas del punto',async()=>ctx.run(q,tenant,async()=>{
     const firstUid='0445ABABABCDEF', secondUid='0445ABABABCDF0';
     const input={

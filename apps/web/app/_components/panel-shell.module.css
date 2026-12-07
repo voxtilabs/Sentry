@@ -44,6 +44,7 @@
 .drawerHeading button { display: grid; min-width: 44px; min-height: 44px; place-items: center; border: 0; color: inherit; background: none; cursor: pointer; }
 .navigation { display: grid; align-content: start; gap: 1.3rem; margin-top: 1.5rem; }
 .navGroup { display: grid; gap: .1rem; }
+.navGroup > summary { cursor: pointer; }
 .groupLabel { padding: 0 .8rem .45rem; opacity: .65; font-size: 10px; font-weight: 650; letter-spacing: .1em; text-transform: uppercase; }
 .navLink { display: flex; min-height: 44px; align-items: center; gap: .8rem; border-inline-start: 2px solid transparent; border-radius: 0; padding: .65rem .8rem; color: inherit; background: transparent; box-shadow: none; opacity: .78; font-size: 13px; line-height: 1.35; font-weight: 500; transition: opacity .14s ease; }
 .navLink svg { flex: 0 0 auto; }

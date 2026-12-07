@@ -7,16 +7,21 @@ interface PointTask { label: string; responseType: 'si_no' | 'texto' | 'foto'; r
 interface PointInput { name: string; uid: string; fix?: ReferenceFix; tasks?: PointTask[] }
 interface Point extends Omit<PointInput, 'tasks'> { id: number; tasks: Array<PointTask & { id: number }> }
 interface SetupInput {
-  setupId: string; name: string; branchName: string; address: string;
+  setupId: string; siteId?: string; name: string; branchName: string; address: string;
   routeName: string; estimatedDurationMin: number; points: PointInput[];
 }
 
 const emptyPoint = (id: number): Point => ({ id, name: '', uid: '', tasks: [] });
 
-export function ReferenceSetup({ readTag, measureFix, create }: {
+export interface ReferenceSetupSite {
+  id: string; name: string; branch_name: string; address: string;
+}
+
+export function ReferenceSetup({ readTag, measureFix, create, site }: {
   readTag?: () => Promise<{ uid: string; fix?: ReferenceFix }>;
   measureFix?: () => Promise<ReferenceFix>;
   create: (values: SetupInput) => Promise<void>;
+  site?: ReferenceSetupSite;
 }) {
   const [points, setPoints] = useState<Point[]>([emptyPoint(1), emptyPoint(2)]);
   const [action, setAction] = useState<{ id: number; kind: 'nfc' | 'gps' } | null>(null);
@@ -73,8 +78,10 @@ export function ReferenceSetup({ readTag, measureFix, create }: {
     setSaving(true);
     setError(null);
     try {
-      await create({ setupId: setupId.current, name: name('siteName'), branchName: name('branchName'),
-        address: name('address'), routeName: name('routeName'), estimatedDurationMin: Number(form.get('duration')),
+      const location = site
+        ? { siteId: site.id, name: site.name, branchName: site.branch_name, address: site.address }
+        : { name: name('siteName'), branchName: name('branchName'), address: name('address') };
+      await create({ setupId: setupId.current, ...location, routeName: name('routeName'), estimatedDurationMin: Number(form.get('duration')),
         points: points.map(point => ({ name: point.name.trim(), uid: point.uid,
           ...(point.fix ? { fix: point.fix } : {}),
           ...(point.tasks.length ? { tasks: point.tasks.map(({ label, responseType, requiresPhoto }) =>
@@ -88,12 +95,12 @@ export function ReferenceSetup({ readTag, measureFix, create }: {
   }
 
   return <form className="management-form" onSubmit={event => void submit(event)}>
-    <fieldset disabled={busy}>
+    {site ? <p>Instalación: <strong>{site.name}</strong></p> : <fieldset disabled={busy}>
       <legend>Recinto</legend>
       <label>Nombre<input name="siteName" required minLength={2} maxLength={120} /></label>
       <label>Sucursal<input name="branchName" required minLength={2} maxLength={100} /></label>
       <label>Dirección<input name="address" required minLength={3} maxLength={240} /></label>
-    </fieldset>
+    </fieldset>}
     <fieldset disabled={busy}>
       <legend>Ruta</legend>
       <label>Nombre de la ruta<input name="routeName" required minLength={2} maxLength={120} /></label>
@@ -154,7 +161,7 @@ export function ReferenceSetup({ readTag, measureFix, create }: {
     </fieldset>
     <div className="row-actions">
       <button type="submit" className="primary-button" disabled={busy || points.some(point => !point.uid)}>
-        {saving ? 'Guardando…' : 'Crear recinto y ruta'}
+        {saving ? 'Guardando…' : site ? 'Crear ruta' : 'Crear recinto y ruta'}
       </button>
       {locationsPending && <button type="submit" className="secondary-button" value="measure-later"
         disabled={busy || points.some(point => !point.uid)}>Guardar y medir durante la ronda patrón</button>}

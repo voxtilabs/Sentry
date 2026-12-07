@@ -25,6 +25,7 @@ class ReferenceCheckpointSetup {
   @ValidateNested({ each: true }) @Type(() => ReferenceCheckpointTask) tasks?: ReferenceCheckpointTask[];
 }
 export class ReferenceSetupDto extends CreateSiteDto {
+  @IsOptional() @IsUUID() siteId?: string;
   @IsUUID() setupId!: string;
   @IsString() @Length(2,120) routeName!: string;
   @IsInt() @Min(5) @Max(240) estimatedDurationMin!: number;
