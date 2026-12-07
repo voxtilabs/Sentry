@@ -85,11 +85,35 @@ describeDatabase('visitas con PostgreSQL real: aislamiento, privilegios e idempo
     expect([first.visits.length,second.visits.length,third.visits.length]).toEqual([50,50,12]);
     expect(new Set([...first.visits,...second.visits,...third.visits].map(v=>v.id)).size).toBe(112);
     expect(third.next).toBeNull();
+    expect(first.metrics).toEqual({total:112,open:112,exited:0,vehicles:0});
+    expect(second.metrics).toEqual(first.metrics);
     const [{ day }]=(await db.query("SELECT ((now()-interval '112 days') AT TIME ZONE 'America/Santiago')::date::text AS day")).rows;
     expect(await service.history({search:'12.345.678-5',date:day},guard,'ADMIN')).toMatchObject({visits:[third.visits.at(-1)],next:null});
     await db.query("SELECT set_config('app.tenant_id',$1,true)",[tenantB]);
-    expect(await service.history({},guard,'ADMIN')).toEqual({visits:[],next:null});
+    expect(await service.history({},guard,'ADMIN')).toEqual({visits:[],next:null,metrics:{total:0,open:0,exited:0,vehicles:0}});
   });
+  it('filtra por nombre sin tildes y conserva métricas, salida y zona horaria del recinto', async () => {
+    const open = await insert();
+    await db.query(`INSERT INTO visitor_sessions(tenant_id,site_id,guard_id,client_visit_id,given_names,family_names,run,
+      entered_at_device,arrives_in_vehicle,notice_version,plate,exited_at_device,exited_at_server,exit_guard_id)
+      VALUES(app_tenant_id(),$1,$2,gen_random_uuid(),'Ángela','González','12345678-5',now(),true,'fixture',
+      'ABCD12',now(),now(),$2)`, [site,guard]);
+    const context = { tenantId:tenantA, manager:{query:async(sql:string,args:unknown[])=>(await db.query(sql,args)).rows} };
+    const service = new VisitsService(context as unknown as TenantContextService,
+      {effective:async()=>({visitorRetentionDays:30})} as RulesService,
+      {} as ConstructorParameters<typeof VisitsService>[2],{} as ConstructorParameters<typeof VisitsService>[3]);
+    const all = await service.history({},guard,'ADMIN');
+    expect(all.metrics).toEqual({total:2,open:1,exited:1,vehicles:1});
+    expect(all.visits).toEqual(expect.arrayContaining([expect.objectContaining({id:open.rows[0].id,timezone:'America/Santiago'})]));
+    for (const search of ['Gonzalez Angela', 'AB-CD-12']) {
+      const found = await service.history({search},guard,'ADMIN');
+      expect(found.metrics).toEqual({total:1,open:0,exited:1,vehicles:1});
+      expect(found.visits).toMatchObject([{givenNames:'Ángela',plate:'ABCD12'}]);
+    }
+    expect(await service.history({},guard,'SUPERVISOR')).toMatchObject({metrics:{total:0},visits:[]});
+    await expect(service.history({siteId:site},guard,'SUPERVISOR')).rejects.toThrow('No tienes acceso');
+  });
+
   it('el rol aplicación no dispone de columnas para imagen, serial o texto OCR',async()=>{
     const {rows}=await db.query("SELECT column_name FROM information_schema.columns WHERE table_name='visitor_sessions'");
     expect(rows.map(r=>r.column_name)).not.toEqual(expect.arrayContaining(['document_number','image','raw_text']));

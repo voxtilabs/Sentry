@@ -74,21 +74,52 @@ export class VisitsService {
     const { sites } = await this.sites(actorId,role,true);
     if (input.siteId && !sites.some(site => site.id === input.siteId)) throw new ForbiddenException('No tienes acceso a este recinto');
     const siteIds = input.siteId ? [input.siteId] : sites.map(site => site.id);
-    const search = input.search?.toLowerCase() || null;
-    const rows = await this.context.manager.query<Array<{ id: string }>>(
-      `${VISITS_SELECT}
-       JOIN sites s ON s.tenant_id=v.tenant_id AND s.id=v.site_id
-       WHERE v.tenant_id=app_tenant_id() AND v.site_id=ANY($1::uuid[])
-         AND ($2::date IS NULL OR (v.entered_at_device AT TIME ZONE s.timezone)::date=$2)
-         AND ($3::text IS NULL OR strpos(lower(concat_ws(' ',v.given_names,v.family_names,v.run,v.plate)), $3)>0
-           OR regexp_replace(lower(v.run),'[^0-9k]','','g')=$6)
-         AND ($4::uuid IS NULL OR (v.entered_at_device,v.id) < (SELECT anchor.entered_at_device,anchor.id
-           FROM visitor_sessions anchor WHERE anchor.id=$4 AND anchor.site_id=ANY($1::uuid[])))
-       ORDER BY v.entered_at_device DESC,v.id DESC LIMIT $5`,
-      [siteIds, input.date ?? null, search, input.before ?? null, PAGE_SIZE+1, search && /^[0-9.k-]+$/.test(search) ? search.replace(/[.-]/g,'') : null],
+    const search = input.search?.toLowerCase().normalize('NFD').replace(/\p{M}/gu, '').trim();
+    const terms = search?.split(/[,\s]+/).filter(Boolean) ?? [];
+    const identifier = search?.replace(/[.\s-]/g, '');
+    const compact = identifier && /^[a-z0-9]{5,12}$/.test(identifier) ? identifier : null;
+    const [history] = await this.context.manager.query<Array<{
+      visits: Array<{ id: string }>;
+      metrics: { total: number; open: number; exited: number; vehicles: number };
+    }>>(
+      `WITH matching AS NOT MATERIALIZED (
+        SELECT v.id,v.entered_at_device,v.exited_at_device,v.arrives_in_vehicle,s.timezone
+        FROM visitor_sessions v JOIN sites s ON s.tenant_id=v.tenant_id AND s.id=v.site_id
+        WHERE v.tenant_id=app_tenant_id() AND v.site_id=ANY($1::uuid[])
+          AND ($2::date IS NULL OR (v.entered_at_device AT TIME ZONE s.timezone)::date=$2)
+          AND (cardinality($3::text[])=0 OR NOT EXISTS (
+            SELECT 1 FROM unnest($3::text[]) term
+            WHERE strpos(translate(lower(concat_ws(' ',v.given_names,v.family_names,v.run,v.plate,
+              v.destination,v.origin_company)), 'áéíóúüñ','aeiouun'), term)=0
+          ) OR ($6::text IS NOT NULL AND
+            (replace(replace(lower(v.run),'.',''),'-','')=$6 OR lower(v.plate)=$6)))
+      ), page AS (
+        SELECT m.id,m.entered_at_device,m.timezone FROM matching m
+        WHERE $4::uuid IS NULL OR (m.entered_at_device,m.id) < (
+          SELECT a.entered_at_device,a.id FROM matching a WHERE a.id=$4
+        )
+        ORDER BY m.entered_at_device DESC,m.id DESC LIMIT $5
+      ), counts AS (
+        SELECT count(*)::int AS total,
+          count(*) FILTER (WHERE exited_at_device IS NULL)::int AS open,
+          count(*) FILTER (WHERE exited_at_device IS NOT NULL)::int AS exited,
+          count(*) FILTER (WHERE arrives_in_vehicle)::int AS vehicles
+        FROM matching
+      )
+      SELECT to_jsonb(counts) AS metrics,
+        COALESCE((SELECT jsonb_agg(to_jsonb(detail) ORDER BY detail."enteredAt" DESC,detail.id DESC)
+          FROM (SELECT details.*,page.timezone FROM (${VISITS_SELECT}
+            JOIN page ON page.id=v.id WHERE v.tenant_id=app_tenant_id()
+          ) details JOIN page ON page.id=details.id) detail), '[]'::jsonb) AS visits
+      FROM counts`,
+      [siteIds, input.date ?? null, terms, input.before ?? null, PAGE_SIZE+1, compact],
     );
+    const rows = history?.visits ?? [];
     const visits = rows.slice(0,PAGE_SIZE);
-    return { visits, next: rows.length>PAGE_SIZE ? visits.at(-1)!.id : null };
+    return {
+      visits, next: rows.length > PAGE_SIZE ? visits.at(-1)!.id : null,
+      metrics: history?.metrics ?? { total: 0, open: 0, exited: 0, vehicles: 0 },
+    };
   }
 
   async findExit(actorId: string, input: FindVisitExitDto) {

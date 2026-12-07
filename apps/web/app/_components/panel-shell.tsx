@@ -52,13 +52,13 @@ export async function PanelShell({ role, title, subtitle, children, marca, activ
         <PanelMenu role={role} activeView={activeView} siteId={siteId} centralSite={webSupervisor} name={name} web={web} billingOnly={billingOnly} contractor={contractor} />
         <div className={styles.context}>
           {contractorWorkspace ? <strong>{contractorWorkspace.isRoot ? name : `${contractorWorkspace.rootName} / ${name}`}</strong>
-            : billingOnly || activeView === 'ronda-patron' || role === 'SUPERADMIN' || (web && !webSupervisor && activeView === 'resumen') ? <strong>{name}</strong>
+            : billingOnly || (activeView === 'ronda-patron' && !webSupervisor) || role === 'SUPERADMIN' || (web && !webSupervisor && activeView === 'resumen') ? <strong>{name}</strong>
             : <CompanySwitcher role={role} activeView={activeView} siteId={siteId} webSupervisor={webSupervisor} overviewScope={overviewScope} />}
           {!web && <span>{roleNames[role]}</span>}
         </div>
         <div className={styles.actions}>
           {!web && <span className={styles.session}><IconCircleCheck size={17} stroke={1.7} aria-hidden="true" /> Sesión activa</span>}
-          <HelpButton />
+          <HelpButton webPanel={web} />
           <LogoutButton />
         </div>
       </header>

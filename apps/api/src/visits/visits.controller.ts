@@ -42,6 +42,10 @@ export class VisitsManagementController {
   context(@Req() req: UserRequest) { return this.visits.sites(req.user.sub,req.user.role,true); }
   @Get('history') @Header('Cache-Control','no-store') @Permissions('visitors:read')
   history(@Query() input: VisitHistoryDto,@Req() req: UserRequest) { return this.visits.history(input,req.user.sub,req.user.role); }
+  @Post('history') @HttpCode(200) @Header('Cache-Control','no-store') @Permissions('visitors:read')
+  searchHistory(@Body() input: VisitHistoryDto,@Req() req: UserRequest) {
+    return this.visits.history(input,req.user.sub,req.user.role);
+  }
   @Get('sites/:siteId') @Permissions('visitors:read')
   list(@Param('siteId',ParseUUIDPipe) id: string,@Req() req: UserRequest) { return this.visits.list(id,req.user.sub,req.user.role); }
 }
