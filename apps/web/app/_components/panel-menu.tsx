@@ -4,7 +4,7 @@ import { useEffect, useId, useRef, useState } from 'react';
 import Link, { useLinkStatus } from 'next/link';
 import {
   IconActivity, IconAdjustments, IconBuilding, IconBuildingCommunity, IconCalendar,
-  IconChartBar, IconClipboardCheck, IconDashboard, IconDeviceMobile, IconFingerprint, IconFileInvoice,
+  IconChartBar, IconClipboardCheck, IconDashboard, IconDeviceMobile, IconFingerprint, IconFileInvoice, IconBook2,
   IconMail, IconMapPin, IconMenu2, IconPalette, IconRoute, IconScale, IconUsers, IconX,
 } from '@tabler/icons-react';
 
@@ -17,8 +17,8 @@ const icons = {
   envios: IconMail, correos: IconMail, personas: IconUsers, recintos: IconBuilding,
   reglas: IconAdjustments, marca: IconPalette, cumplimiento: IconScale,
   diagnostico: IconActivity, sesiones: IconDeviceMobile, planificacion: IconCalendar,
-  'ronda-patron': IconRoute, terreno: IconFingerprint, IconFileInvoice, monitoreo: IconActivity,
-  consentimiento: IconMapPin,
+  'ronda-patron': IconRoute, terreno: IconFingerprint, IconFileInvoice, IconBook2, monitoreo: IconActivity,
+  consentimiento: IconMapPin, guia: IconBook2,
 };
 
 function NavigationFeedback() {

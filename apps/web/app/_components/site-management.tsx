@@ -5,6 +5,9 @@ import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { IconPlus, IconX } from '@tabler/icons-react';
 
+import { openStaffCompany } from './company-navigation';
+import { operationError, operationRequest } from './operations-client';
+import type { ClientCompany, ContractorScope } from './trial-company-form';
 import { InstallationTeam } from './installation-team';
 import { HorarioHabilPanel } from './horario-habil-panel';
 import type { TenantSite } from './role-management';
@@ -43,12 +46,14 @@ export function SiteManagement({
   mapTileUrl,
   mapAttribution,
   workspace,
+  clients = [],
 }: {
   sites: TenantSite[];
   apiUrl: string;
   mapTileUrl: string | null;
   mapAttribution: string;
-  workspace?: { isRoot: boolean } | null;
+  workspace?: ContractorScope | null;
+  clients?: ClientCompany[];
 }) {
   const router = useRouter();
   const { codes, codeError } = useSiteGuardCodes(apiUrl, sites.filter(site => site.isActive).map(site => site.id).join('/'));
@@ -62,6 +67,14 @@ export function SiteManagement({
   const [checkpointCoordinates, setCheckpointCoordinates] = useState<Coordinates>([null, null]);
   const [csv, setCsv] = useState<CsvResult | null>(null);
   const [creating, setCreating] = useState(false);
+  const [savingSite, setSavingSite] = useState(false);
+  const [siteError, setSiteError] = useState('');
+  const [destination, setDestination] = useState<{ id: string; name: string; slug: string }>();
+  const [opening, setOpening] = useState(false);
+  const siteTargets = workspace ? [
+    { id: workspace.rootId, name: workspace.rootName, slug: workspace.rootSlug },
+    ...clients.filter(client => !client.archived),
+  ] : [];
   const [search, setSearch] = useState('');
   const [showInactive, setShowInactive] = useState(false);
   const visibleSites = useMemo(() => sites.filter(site => showInactive || site.isActive), [sites, showInactive]);
@@ -75,27 +88,61 @@ export function SiteManagement({
 
   async function createSite(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
+    if (savingSite) return;
     setMessage(null);
+    setSiteError('');
+    setDestination(undefined);
     const form = event.currentTarget;
     const data = new FormData(form);
     if (!coordinatesComplete(siteCoordinates)) {
-      return setMessage('Completa latitud y longitud, o deja ambas vacías.');
+      setSiteError('Completa latitud y longitud, o deja ambas vacías.');
+      return;
     }
-    const response = await jsonRequest(`${apiUrl}/admin/sites`, 'POST', {
-      branchName: String(data.get('branchName') ?? '').trim() || 'General',
-      name: data.get('name'),
-      address: data.get('address'),
-      timezone: data.get('timezone'),
-      latitude: siteCoordinates[0] ?? undefined,
-      longitude: siteCoordinates[1] ?? undefined,
-    });
-    if (!response.ok) return setMessage(await responseMessage(response));
-    form.reset();
-    setSiteCoordinates([null, null]);
-    setCreating(false);
-    setMessage(workspace ? 'Instalación creada. Ya puedes asignar guardias y configurar la ronda.'
-      : 'Recinto creado. Ya puedes cargar sus puntos y horarios.');
-    startTransition(() => router.refresh());
+    const company = siteTargets.find(target => target.id === data.get('companyId'));
+    if (workspace && !company) {
+      setSiteError('Selecciona el cliente o tus instalaciones propias.');
+      return;
+    }
+    setSavingSite(true);
+    try {
+      await operationRequest(`${apiUrl}/admin/sites${company ? '/contractor' : ''}`, 'POST', {
+        ...(company ? { companyId: company.id } : {}),
+        branchName: String(data.get('branchName') ?? '').trim() || 'General',
+        name: data.get('name'),
+        address: data.get('address'),
+        timezone: data.get('timezone'),
+        latitude: siteCoordinates[0] ?? undefined,
+        longitude: siteCoordinates[1] ?? undefined,
+      });
+      form.reset();
+      setSiteCoordinates([null, null]);
+      setCreating(false);
+      if (workspace && company) {
+        setMessage(`Instalación creada en ${company.name}.`);
+        if (company.id !== workspace.currentId) setDestination(company);
+      } else {
+        setMessage('Recinto creado. Ya puedes cargar sus puntos y horarios.');
+      }
+      startTransition(() => router.refresh());
+    } catch (cause) {
+      setSiteError(operationError(cause));
+    } finally {
+      setSavingSite(false);
+    }
+  }
+
+  async function openDestination() {
+    if (!destination || opening) return;
+    setOpening(true);
+    setSiteError('');
+    try {
+      await openStaffCompany(apiUrl, {
+        tenantId: destination.id, tenantSlug: destination.slug, tenantName: destination.name, role: 'ADMIN', sites: [],
+      }, workspace?.currentId ?? null);
+    } catch (cause) {
+      setSiteError(operationError(cause));
+      setOpening(false);
+    }
   }
 
   async function selectSite(site: TenantSite) {
@@ -262,10 +309,15 @@ export function SiteManagement({
   return (
     <section className="sites-management" id="recintos">
       {message ? <p className="management-message sticky-message" role="status">{message}</p> : null}
+      {destination && <div className="row-actions">
+        <button type="button" className="secondary-button" disabled={opening}
+          onClick={() => void openDestination()}>Abrir instalaciones de {destination.name}</button>
+      </div>}
+      {siteError && !creating && <p role="alert">{siteError}</p>}
       <div className="card-heading panel-section-heading">
         <div><h2>Catálogo</h2></div>
         <button type="button" className={creating ? 'secondary-button' : 'primary-button'}
-          aria-expanded={creating} aria-controls="panel-site-create" onClick={() => setCreating(!creating)}>
+          aria-expanded={creating} aria-controls="panel-site-create" disabled={savingSite} onClick={() => setCreating(!creating)}>
           {creating ? <IconX size={18} aria-hidden="true" /> : <IconPlus size={18} aria-hidden="true" />}
           {creating ? 'Cerrar formulario' : workspace ? 'Nueva instalación' : 'Nuevo recinto'}
         </button>
@@ -281,6 +333,13 @@ export function SiteManagement({
         <section className="management-card">
           <div className="card-heading"><div><span className="eyebrow">Alta</span><h3>{workspace ? 'Nueva instalación' : 'Nuevo recinto'}</h3></div></div>
           <form className="management-form" onSubmit={createSite}>
+            {workspace && <label>Cliente o instalaciones propias
+              <select name="companyId" defaultValue={workspace.currentId} required disabled={savingSite}>
+                {siteTargets.map(target => <option key={target.id} value={target.id}>
+                  {target.id === workspace.rootId ? `Instalaciones propias · ${target.name}` : target.name}
+                </option>)}
+              </select>
+            </label>}
             <label>{workspace ? 'Agrupación (opcional)' : 'Sucursal'}
               <input name="branchName" required={!workspace} minLength={2} />
             </label>
@@ -288,7 +347,10 @@ export function SiteManagement({
             <label>Dirección<input name="address" required minLength={3} /></label>
             <label>Zona horaria<input name="timezone" defaultValue="America/Santiago" required /></label>
             <CoordinateFields value={siteCoordinates} onChange={setSiteCoordinates} />
-            <button className="primary-button" disabled={pending}>{workspace ? 'Crear instalación' : 'Crear recinto'}</button>
+            {siteError && <p role="alert">{siteError}</p>}
+            <button className="primary-button" disabled={pending || savingSite}>
+              {savingSite ? 'Guardando…' : workspace ? 'Crear instalación' : 'Crear recinto'}
+            </button>
           </form>
         </section>
         {creating ? <CoordinateMap

@@ -158,6 +158,7 @@ const ENDPOINT_AUTHORIZATION: readonly EndpointAuthorization[] = [
   secured(AdminController, 'assignWorkspaceGuard', ['tenant:users:manage'], ['ADMIN'], true),
   secured(AdminController, 'listSites', ['tenant:sites:manage'], ['ADMIN'], true),
   secured(AdminController, 'createSite', ['tenant:sites:manage'], ['ADMIN'], true),
+  secured(AdminController, 'createContractorSite', ['tenant:sites:manage'], ['ADMIN'], true),
   secured(AdminController, 'updateSite', ['tenant:sites:manage'], ['ADMIN'], true),
   secured(AdminController, 'setSiteActive', ['tenant:sites:manage'], ['ADMIN'], true),
   secured(AdminController, 'deleteSite', ['tenant:sites:manage'], ['ADMIN'], true),

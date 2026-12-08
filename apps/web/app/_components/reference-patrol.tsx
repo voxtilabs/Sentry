@@ -1,7 +1,9 @@
 'use client';
+import Link from 'next/link';
 import { useEffect, useRef, useState } from 'react';
 import { crearClientePuente, type ClientePuente } from '../_lib/bridge/web-client';
 import type { ReferenceState } from '../_lib/bridge/protocol';
+import styles from './staff-guide.module.css';
 import { TareasTurnoEditor } from './tareas-turno-editor';
 import { type ReferenceSetupSite, ReferenceSetup, type ReferenceFix } from './reference-setup';
 import { pedirApi } from './guard-outbox';
@@ -179,7 +181,11 @@ export function ReferencePatrol({apiUrl,inApp,admin,siteId}:{apiUrl:string;inApp
   const path=coordinates.filter((_,i)=>i%Math.max(1,Math.ceil(coordinates.length/1500))===0).map(p=>`${10+380*(p.longitude-minLng)/(maxLng-minLng||1)},${190-180*(p.latitude-minLat)/(maxLat-minLat||1)}`).join(' ');
   const visibleRoutes = siteId ? routes.filter(item => item.site_id === siteId) : routes;
   return <section className="activity-card reference-patrol">
-    {!inApp && <p className="form-note">Puedes preparar la ruta aquí. Para grabar el recorrido, abre Ronda patrón en SentryCore para Android.</p>}
+    {!inApp && <section className={styles.androidHelp} aria-label="Grabar con Android">
+      <h2>Para grabar, usa la app SentryCore en un celular Android</h2>
+      <p>En la web puedes preparar la ruta y cargar sus puntos. En el celular, inicia sesión en la app con la misma cuenta, abre <strong>Ronda patrón</strong> y elige la ruta para registrar GPS y escanear sus etiquetas NFC.</p>
+      <Link className="secondary-button" href={`?vista=guia${siteId ? `&siteId=${encodeURIComponent(siteId)}` : ''}#ronda-patron`} prefetch={false}>Ver tutorial de ronda patrón</Link>
+    </section>}
     {inApp && !supported && <p role="status">Comprueba que tienes una versión de SentryCore con captura de Ronda patrón.</p>}
     {!walk ? <>
       {!setup && siteId && !installation && <p role="status">
@@ -218,7 +224,7 @@ export function ReferencePatrol({apiUrl,inApp,admin,siteId}:{apiUrl:string;inApp
         </label>
         <button className="primary-button" type="button" disabled={!supported||!route||!consent||busy} onClick={()=>void start()}>Iniciar ronda patrón</button>
       </>}
-    </>: <>
+    </>: !inApp ? <p role="status">Hay una captura abierta. Vuelve al celular donde la iniciaste para continuar o finalizar.</p> : <>
       <p><strong>{state?.active?'Capturando GPS':'GPS detenido'}</strong> · Objetivo ≤ {walk.target_accuracy_m} m · {state?.pending??0} posiciones por enviar</p>
       <dl><dt>Precisión informada por el GPS</dt><dd>{state?.accuracyM===null||state?.accuracyM===undefined?'Esperando señal':`± ${state.accuracyM.toFixed(1)} m`}</dd>
       <dt>Velocidad</dt><dd>{state?.speedMps===null||state?.speedMps===undefined?'Sin dato':`${(state.speedMps*3.6).toFixed(1)} km/h`}</dd>
