@@ -70,6 +70,7 @@ export const PANEL_NAVIGATION: Record<PanelRole, PanelNavigationGroup[]> = {
         { view: 'cumplimiento', icon: '⚖', label: 'Privacidad y ubicación' },
         { view: 'diagnostico', icon: '◇', label: 'Diagnóstico de la app' },
         { view: 'sesiones', icon: '◉', label: 'Sesiones' },
+        { view: 'guia', icon: '?', label: 'Guía de uso' },
       ],
     },
   ],
@@ -99,6 +100,7 @@ export const PANEL_NAVIGATION: Record<PanelRole, PanelNavigationGroup[]> = {
       items: [
         { view: 'consentimiento', icon: '⌖', label: 'Mi ubicación' },
         { view: 'sesiones', icon: '◉', label: 'Sesiones' },
+        { view: 'guia', icon: '?', label: 'Guía de uso' },
       ],
     },
   ],
@@ -134,10 +136,11 @@ export function panelNavigation(role: PanelRole, web = false, contractor = false
       group('Operación', ['ronda-patron', 'informes', 'visitas', 'revisiones'], true),
       group('Administración', ['reglas', 'correos', 'facturacion'], true),
       group('Más opciones', ['supervision', 'envios', 'marca', 'cumplimiento', 'diagnostico', 'sesiones'], true),
+      group('Ayuda', ['guia']),
     ];
   }
   return navigation.map(group => ({
-    ...group, items: group.items.filter(item => item.view !== 'clientes'
+    ...group, items: group.items.filter(item => item.view !== 'clientes' && (item.view !== 'guia' || web)
       && (item.view !== 'consentimiento' || !web || role !== 'SUPERVISOR')),
   }));
 }
@@ -150,6 +153,7 @@ export function resolvePanelView(role: PanelRole, requested: string | undefined,
 export function panelViewCopy(role: PanelRole, view: string): { title: string; subtitle: string } {
   const copy: Record<PanelRole, Record<string, { title: string; subtitle: string }>> = {
     ADMIN: {
+      guia: { title: 'Guía de uso', subtitle: 'Pasos para configurar tus recintos y empezar a operar.' },
       clientes: { title: 'Clientes e instalaciones', subtitle: 'Administra tus instalaciones y las de tus clientes desde la misma cuenta.' },
       facturacion: { title: 'Facturación', subtitle: 'Suscripción, datos tributarios y documentos de tu empresa.' },
       supervision: {title:'Accesos de supervisión',subtitle:'Asigna los recintos de tus empresas a cada supervisor.'},
@@ -169,6 +173,7 @@ export function panelViewCopy(role: PanelRole, view: string): { title: string; s
       sesiones: { title: 'Sesiones activas', subtitle: 'Revisa y revoca dispositivos con acceso a tu cuenta.' },
     },
     SUPERVISOR: {
+      guia: { title: 'Guía de uso', subtitle: 'Pasos para preparar rondas y consultar la operación de tus recintos.' },
       recintos: {title:'Todos mis recintos',subtitle:'Accede a puntos, seguimiento e informes de tus empresas asignadas.'},
       correos: {title:'Correos e informes',subtitle:'Configura alertas y resúmenes de tus recintos asignados.'},
       personas: {title:'Guardias de mis recintos',subtitle:'Crea guardias y completa la identificación opcional del personal asignado.'},

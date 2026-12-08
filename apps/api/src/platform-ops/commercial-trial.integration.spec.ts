@@ -213,9 +213,24 @@ withDatabase('Prueba comercial con PostgreSQL y los permisos reales de aplicaciÃ
     await expect(as(otherRoot, outsider, () => admin.archiveClient(child, true))).rejects.toThrow('no encontrado');
     await expect(as(child, owner, () => admin.createTrialCompany(create))).rejects.toThrow('cuenta contratante');
 
-    const site = await as(child, owner, () => admin.createSite({
-      branchName: 'Casa matriz', name: 'Bodega', address: 'Calle de prueba 123',
+    const second = await as(root, owner, () => admin.createTrialCompany({
+      displayName: 'Otro cliente', legalName: 'Otro cliente SpA',
     }));
+    const installation = { branchName: 'Casa matriz', name: 'Bodega', address: 'Calle de prueba 123' };
+    await expect(as(otherRoot, outsider, () => admin.createContractorSite({ ...installation, companyId: child })))
+      .rejects.toThrow('no estÃ¡ disponible');
+    const site = await as(root, owner, async () => {
+      const created = await admin.createContractorSite({ ...installation, companyId: child });
+      expect(await query('SELECT app_tenant_id() AS id', [])).toEqual([{ id: root }]);
+      expect(await query('SELECT id FROM sites WHERE id=$1', [created.id])).toEqual([]);
+      return created;
+    });
+    const otherSite = await as(child, owner, () => admin.createContractorSite({ ...installation, companyId: second.tenantId }));
+    expect(await as(second.tenantId, owner, () => admin.listSites()))
+      .toEqual(expect.arrayContaining([expect.objectContaining({ id: otherSite.id })]));
+    const ownSite = await as(child, owner, () => admin.createContractorSite({ ...installation, companyId: root }));
+    expect(await as(root, owner, () => admin.listSites()))
+      .toEqual(expect.arrayContaining([expect.objectContaining({ id: ownSite.id })]));
     expect(await as(otherRoot, outsider, () => admin.siteTeam(site.id))).toEqual([]);
     await expect(as(otherRoot, outsider, () => admin.assignWorkspaceGuard(guard.id, site.id, true)))
       .rejects.toThrow('no disponible');
@@ -232,7 +247,7 @@ withDatabase('Prueba comercial con PostgreSQL y los permisos reales de aplicaciÃ
     expect(await query('SELECT user_id,site_id FROM authenticate_site_code($1)', [siteCode.guard_access_code_hash]))
       .toEqual([{ user_id: guard.id, site_id: site.id }]);
     await as(root, owner, async () => {
-      expect(await query('SELECT contractor_site_usage() AS count', [])).toEqual([{ count: 1 }]);
+      expect(await query('SELECT contractor_site_usage() AS count', [])).toEqual([{ count: 3 }]);
       await expect(admin.archiveClient(child, true)).rejects.toThrow('instalaciones');
     });
     await as(child, owner, () => admin.assignWorkspaceGuard(guard.id, site.id, false));
@@ -240,8 +255,10 @@ withDatabase('Prueba comercial con PostgreSQL y los permisos reales de aplicaciÃ
     await as(child, owner, () => admin.setSiteActive(site.id, false));
 
     await as(root, owner, () => admin.archiveClient(child, true));
+    await expect(as(root, owner, () => admin.createContractorSite({ ...installation, companyId: child })))
+      .rejects.toThrow('no estÃ¡ disponible');
     expect(await as(root, owner, () => admin.trialCompanyStatus())).toMatchObject({
-      clients: [{ id: child, archived: true }],
+      clients: [{ id: second.tenantId, archived: false }, { id: child, archived: true }],
     });
     expect(await query("SELECT is_active_tenant_session($1,$2,'ADMIN') AS active", [owner, child])).toEqual([{ active: false }]);
     await as(root, owner, () => admin.archiveClient(child, false));

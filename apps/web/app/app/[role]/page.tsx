@@ -9,6 +9,7 @@ import { PanelAutoRefresh } from '../../_components/panel-auto-refresh';
 import { ReportsWorkspace } from '../../_components/reports-workspace';
 import { ReportRecipients } from '../../_components/report-recipients';
 import { GuardPersonnel } from '../../_components/guard-personnel';
+import { StaffGuide } from '../../_components/staff-guide';
 import { ReferencePatrol } from '../../_components/reference-patrol';
 import { cookies, headers } from 'next/headers';
 import { notFound } from 'next/navigation';
@@ -298,7 +299,8 @@ export default async function RoleDashboard({
       <PortfolioOverview apiUrl={publicApiUrl()} initialFrom={firstParameter(query.desde)} initialTo={firstParameter(query.hasta)} headerScope={centralSite ? (siteId ? 'site:' + siteId : overviewScope || 'all') : undefined} />
     </div> : resumen;
   } else if (view === 'clientes' && workspace && directory) {
-    panel = <TrialCompanyForm apiUrl={publicApiUrl()} scope={workspace} clients={directory.clients} />;
+    panel = <TrialCompanyForm apiUrl={publicApiUrl()} scope={workspace} clients={directory.clients}
+      startCreating={firstParameter(query.alta) === 'cliente'} />;
   } else if (view === 'supervision') {
     panel=<SupervisionAccess apiUrl={publicApiUrl()}/>;
   } else if (isSupervisor && view === 'recintos') {
@@ -397,6 +399,7 @@ export default async function RoleDashboard({
           prefetch={false}>Volver a clientes</Link>}
         <SiteManagement
           workspace={workspace}
+          clients={directory?.clients}
           sites={sites}
           apiUrl={publicApiUrl()}
           mapTileUrl={process.env.MAP_TILE_URL ?? null}
@@ -453,6 +456,8 @@ export default async function RoleDashboard({
         <CrashReportsSummary apiUrl={publicApiUrl()} />
       </div>
     );
+  } else if (view === 'guia') {
+    panel = <StaffGuide supervisor={isSupervisor} contractor={Boolean(workspace)} siteId={selectedSiteId} />;
   } else if (view === 'ronda-patron') {
     panel = <div className="panel-view" data-view="ronda-patron"><ReferencePatrol key={siteId ?? "todas"} apiUrl={publicApiUrl()} inApp={!isWeb} admin={!isSupervisor} siteId={workspace || centralSite ? siteId : undefined} /></div>;
   } else if (isSupervisor && view === 'consentimiento') {

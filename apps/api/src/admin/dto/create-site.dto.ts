@@ -4,6 +4,7 @@ import {
   IsOptional,
   IsString,
   IsTimeZone,
+  IsUUID,
   MaxLength,
   MinLength,
 } from 'class-validator';
@@ -35,4 +36,9 @@ export class CreateSiteDto {
   @IsOptional()
   @IsTimeZone()
   timezone?: string;
+}
+
+export class CreateContractorSiteDto extends CreateSiteDto {
+  @IsUUID()
+  companyId!: string;
 }

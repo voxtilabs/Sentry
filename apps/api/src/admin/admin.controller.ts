@@ -11,7 +11,7 @@ import { Permissions } from '../auth/decorators/permissions.decorator';
 import { TenantScope } from '../auth/decorators/tenant-scope.decorator';
 import { AdminService } from './admin.service';
 import { CreateCheckpointDto } from './dto/create-checkpoint.dto';
-import { CreateSiteDto } from './dto/create-site.dto';
+import { CreateContractorSiteDto, CreateSiteDto } from './dto/create-site.dto';
 import { CreateTenantUserDto, UpdateTenantUserDto } from './dto/create-user.dto';
 import { ImportCheckpointsDto } from './dto/import-checkpoints.dto';
 import { UpdateActiveDto } from './dto/update-active.dto';
@@ -192,6 +192,12 @@ export class AdminController {
   @Permissions('tenant:sites:manage')
   createSite(@Body() input: CreateSiteDto) {
     return this.admin.createSite(input);
+  }
+
+  @Post('sites/contractor')
+  @Permissions('tenant:sites:manage')
+  createContractorSite(@Body() input: CreateContractorSiteDto) {
+    return this.admin.createContractorSite(input);
   }
 
   @Patch('sites/:siteId')

@@ -26,7 +26,7 @@ import { MailService } from '../auth/mail.service';
 import { filasDe } from '../consent/sql-result';
 import { TenantContextService } from '../database/tenant-context/tenant-context.service';
 import type { CreateCheckpointDto } from './dto/create-checkpoint.dto';
-import type { CreateSiteDto } from './dto/create-site.dto';
+import type { CreateContractorSiteDto, CreateSiteDto } from './dto/create-site.dto';
 import type { CreateTenantUserDto, UpdateTenantUserDto } from './dto/create-tenant-user.dto';
 
 import type { ImportCheckpointRowDto } from './dto/import-checkpoints.dto';
@@ -615,7 +615,7 @@ export class AdminService {
       ? await manager.query<Array<{id:string;name:string;slug:string;archived:boolean;installations:number}>>(
         'SELECT * FROM contractor_clients()')
       : [];
-    return { workspace: workspace ?? null, canCreate: workspace?.canCreate ?? false, isTrial: workspace?.isTrial ?? false, clients };
+    return { workspace: workspace ? { ...workspace, currentId: this.tenantContext.tenantId } : null, canCreate: workspace?.canCreate ?? false, isTrial: workspace?.isTrial ?? false, clients };
   }
 
   async createTrialCompany(input: CreateTrialCompanyDto) {
@@ -673,6 +673,33 @@ export class AdminService {
       if (round) throw new ConflictException('Espera a que el guardia termine su ronda para quitarle acceso.');
     }
     return this.setSupervisorSite(userId, siteId, assigned);
+  }
+
+  async createContractorSite(input: CreateContractorSiteDto) {
+    const manager = this.tenantContext.manager;
+    const originalTenantId = this.tenantContext.tenantId;
+    const [destination] = await manager.query<Array<{ id: string }>>(
+      `SELECT target.id
+       FROM contractor_workspace() scope
+       CROSS JOIN LATERAL (
+         SELECT scope.root_id AS id
+         UNION ALL
+         SELECT id FROM contractor_clients() WHERE NOT archived
+       ) target
+       WHERE target.id=$1 AND is_active_tenant_session(app_user_id(),target.id,'ADMIN')`,
+      [input.companyId],
+    );
+    if (!destination || !originalTenantId) throw new NotFoundException('El cliente seleccionado no está disponible.');
+
+    await manager.query("SELECT set_config('app.tenant_id',$1,true)", [destination.id]);
+    const [active] = await manager.query<Array<{ id: string }>>(
+      "SELECT id FROM tenants WHERE id=$1 AND status='active' FOR KEY SHARE", [destination.id],
+    );
+    if (!active) throw new NotFoundException('El cliente seleccionado ya no está activo.');
+
+    const site = await this.createSite(input);
+    await manager.query("SELECT set_config('app.tenant_id',$1,true)", [originalTenantId]);
+    return site;
   }
 
   async createSite(input: CreateSiteDto, supervisorId?: string) {

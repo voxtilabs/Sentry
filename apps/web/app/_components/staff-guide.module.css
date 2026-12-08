@@ -1,0 +1,32 @@
+.index {
+  display: flex;
+  flex-wrap: wrap;
+  gap: .65rem 1.15rem;
+}
+.index a { font-weight: 600; }
+.tutorial {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 1.25rem;
+  scroll-margin-block-start: 7rem;
+}
+.tutorial:has(.images) { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }
+.steps h3 { font-size: 1rem; margin-block: 1rem .4rem; }
+.steps ol { padding-inline-start: 1.4rem; line-height: 1.55; }
+.steps li + li { margin-block-start: .45rem; }
+.steps a { margin-block-start: .5rem; justify-self: start; }
+.images { display: grid; align-content: start; gap: .75rem; }
+.images figure { margin: 0; }
+.images img { display: block; max-width: 100%; height: auto; border: 1px solid #dce3e8; border-radius: .6rem; }
+@media (max-width: 1050px) {
+  .tutorial:has(.images) { grid-template-columns: minmax(0, 1fr); }
+}
+.androidHelp {
+  margin-block: 0 1.1rem;
+  padding: 1rem;
+  background: var(--panel-surface, #f4f7fa);
+  border: 1px solid var(--panel-line, #dce3e8);
+  border-radius: .65rem;
+}
+.androidHelp h2 { margin: 0; font-size: 1.15rem; }
+.androidHelp p { margin-block: .5rem .85rem; }
