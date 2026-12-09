@@ -92,7 +92,7 @@ export function VisitsManagement({ apiUrl, initialSiteId, scopeInHeader = false 
       <h2 id="visits-management-title">Historial de visitas</h2>
       <p className="form-note">{site?.name ?? (scopeInHeader ? 'Recintos autorizados de la empresa activa' : 'Todos los recintos de esta empresa')}</p>
     </div></div>
-    <form className={styles.filters} role="search" aria-label="Buscar visitas" onSubmit={event => {
+    <form className={styles.filters} data-tour-detail="visitas" role="search" aria-label="Buscar visitas" onSubmit={event => {
       event.preventDefault();
       setSearch(entry.trim());
     }}>

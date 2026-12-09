@@ -49,3 +49,24 @@
   .metric dt { align-items: flex-start; gap: .35rem; }
   .metric strong { overflow-wrap: anywhere; }
 }
+
+.metric:has(.metricAction) { position: relative; transition: border-color 170ms ease-out, box-shadow 170ms ease-out, transform 150ms ease-out; }
+.metricAction, .detailAction { text-align: start; color: inherit; border: 0; background: none; padding: 0; font: inherit; cursor: pointer; }
+.metricAction svg { margin-inline-start: .35rem; vertical-align: middle; transition: transform 170ms ease-out; }
+.metricAction::after { position: absolute; inset: 0; border-radius: .8rem; content: ''; }
+.metric:has(.metricAction:hover) { border-color: var(--blue); box-shadow: 0 6px 18px rgb(37 53 90 / 9%); transform: translateY(-2px); }
+.metric:has(.metricAction:active) { transform: translateY(0); }
+.metricAction:is(:hover, :focus-visible) svg { transform: translate(2px, -2px); }
+.metricAction:focus-visible::after { outline: 2px solid var(--blue-dark); outline-offset: 3px; }
+.detailAction { text-decoration: underline; text-underline-offset: .18em; text-decoration-color: var(--line); }
+.detailAction:hover { text-decoration-color: currentColor; color: var(--blue-dark); }
+@media (prefers-reduced-motion: no-preference) {
+  .metric { animation: metric-enter 230ms cubic-bezier(.22, 1, .36, 1) both; }
+  .metric:nth-child(2) { animation-delay: 30ms; }
+  .metric:nth-child(3) { animation-delay: 60ms; }
+  .metric:nth-child(4) { animation-delay: 90ms; }
+  .metric:nth-child(5) { animation-delay: 120ms; }
+  .track i { transform-origin: left; animation: bar-enter 320ms cubic-bezier(.22, 1, .36, 1) both; }
+}
+@keyframes metric-enter { from { opacity: .35; transform: translateY(5px); } }
+@keyframes bar-enter { from { transform: scaleX(.05); } }

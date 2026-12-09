@@ -43,7 +43,7 @@ interface GroupRow {
 }
 
 const empty = {
-  patrols: 0, voluntary: 0, completed: 0, incomplete: 0, expired: 0, active: 0, waiting: 0, reviewPending: 0,
+  patrols: 0, voluntary: 0, completed: 0, incomplete: 0, expired: 0, active: 0, waiting: 0,
   complianceSum: 0, complianceCount: 0, scans: 0, scansFlagged: 0, scansNfc: 0, scansWithGps: 0,
   gpsAccuracyCount: 0, gpsAccuracySum: 0, tasksExpected: 0, tasksDone: 0, tasksFailed: 0, legacyResponses: 0,
 };

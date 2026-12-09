@@ -1,6 +1,7 @@
 import { defineCatalog } from '@json-render/core';
 import { schema } from '@json-render/react/schema';
 import { z } from 'zod';
+import { metricActions } from './summary-actions';
 
 const components = {
   Grid: { props: z.object({ layout: z.enum(['stack', 'charts']) }) },
@@ -8,7 +9,7 @@ const components = {
     label: z.string(), value: z.union([z.number(), z.string()]), detail: z.string(),
     icon: z.enum(['route', 'check', 'review', 'target', 'gps', 'tasks', 'company', 'users', 'sites']),
     attention: z.boolean().optional(),
-    href: z.literal('#revisiones').optional(),
+    action: z.enum(metricActions).optional(),
   })) }) },
   PatrolStates: { props: z.object({
     completed: z.number(), active: z.number(), waiting: z.number(), incomplete: z.number(), expired: z.number(), upcoming: z.number(),

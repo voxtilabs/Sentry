@@ -185,9 +185,10 @@ export default async function RoleDashboard({
     const view = resolvePanelView('SUPERADMIN', firstParameter(query.vista));
     const copy = panelViewCopy('SUPERADMIN', view);
     const sessions = view === 'sesiones' ? await loadSessions() : [];
-    const [tenants, billing] = view === 'resumen'
-      ? await Promise.all([loadPlatformTenants(), loadPlatformBilling()])
-      : [[], [] as PlatformBilling[]];
+    const [tenants, billing] = await Promise.all([
+      view === 'resumen' || view === 'revisiones' ? loadPlatformTenants() : [],
+      view === 'resumen' ? loadPlatformBilling() : [] as PlatformBilling[],
+    ]);
     return (
       <DashboardShell
         role={content.role}
@@ -196,7 +197,7 @@ export default async function RoleDashboard({
         marca={marca}
         activeView={view}
       >
-        {view === 'facturacion' ? <BillingPlatformPanel apiUrl={publicApiUrl()} /> : view === 'grupos' ? <CompanyGroups apiUrl={publicApiUrl()} /> : view === 'supervision' ? <SupervisionAccess apiUrl={publicApiUrl()}/> : view === 'sesiones' ? (
+        {view === 'revisiones' ? <ReviewQueue apiUrl={publicApiUrl()} tenants={tenants} /> : view === 'facturacion' ? <BillingPlatformPanel apiUrl={publicApiUrl()} /> : view === 'grupos' ? <CompanyGroups apiUrl={publicApiUrl()} /> : view === 'supervision' ? <SupervisionAccess apiUrl={publicApiUrl()}/> : view === 'sesiones' ? (
           <SessionManagement sessions={sessions} apiUrl={publicApiUrl()} />
         ) : (
           <PlatformManagement tenants={tenants} billing={billing} apiUrl={publicApiUrl()} />
@@ -356,12 +357,13 @@ export default async function RoleDashboard({
     );
   } else if (view === 'visitas') {
     panel = <VisitsManagement key={siteId ?? "todos"} apiUrl={publicApiUrl()} initialSiteId={siteId} scopeInHeader={centralSite} />;
-  } else if (view === 'revisiones') {
-    panel = <ReviewQueue apiUrl={publicApiUrl()} siteId={siteId} from={firstParameter(query.desde)} to={firstParameter(query.hasta)} />;
   } else if (view === 'informes') {
     panel = (
       <div className="panel-view" data-view="informes">
-        <ReportsWorkspace key={siteId ?? 'todos'} apiUrl={publicApiUrl()} initialSiteId={siteId} scopeInHeader={isSupervisor} />
+        <ReportsWorkspace key={[siteId, query.desde, query.hasta, query.estado, query.diaOperativo].join('/')}
+          apiUrl={publicApiUrl()} initialSiteId={siteId} scopeInHeader={isSupervisor}
+          initialFrom={firstParameter(query.desde)} initialTo={firstParameter(query.hasta)}
+          initialStatus={firstParameter(query.estado)} operationalDay={firstParameter(query.diaOperativo) === 'true'} />
         <details className="management-card">
           <summary>Estadísticas y tendencias del período</summary>
           <StatsCharts role={panelRole} searchParams={query} />
