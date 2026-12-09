@@ -4,6 +4,9 @@ export class SiteFilter {
   @IsOptional() @IsUUID() siteId?:string;
 }
 export class OperationsQuery extends SiteFilter {
+  @IsOptional() @IsIn(['completada', 'en_curso', 'incompleta', 'vencida', 'atrasada', 'programada'])
+  status?: 'completada' | 'en_curso' | 'incompleta' | 'vencida' | 'atrasada' | 'programada';
+  @IsOptional() @IsIn(['true']) operationalDay?: 'true';
   @IsOptional() @IsISO8601() from?:string;
   @IsOptional() @IsISO8601() to?:string;
   @IsOptional() @Type(()=>Number) @IsInt() @Min(1) @Max(100) limit=50;

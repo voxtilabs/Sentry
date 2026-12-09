@@ -412,3 +412,19 @@
 .workspace :global(.reference-setup-task) { min-inline-size: 0; padding: .75rem; border: 1px solid #d6dfe9; border-radius: 6px; }
 .workspace :global(.reference-task-evidence) { display: flex; flex-flow: row nowrap; align-items: center; gap: .55rem; }
 .workspace :global(.reference-task-evidence input) { width: 1.15rem; min-height: 1.15rem; padding: 0; }
+
+.helpRail {
+  flex: none;
+  display: grid;
+  gap: .4rem;
+  padding: .7rem .85rem;
+  border-top: 1px solid var(--rail-hover, rgb(255 255 255 / 15%));
+}
+.helpRail > span { padding-inline: .22rem; font-size: .75rem; font-weight: 650; }
+.drawer .helpRail { margin-top: .75rem; padding-inline: 0; }
+@media (prefers-reduced-motion: no-preference) {
+  .workspace[data-web-panel] .navLink svg { transition: transform 180ms var(--ease-out); }
+  .workspace[data-web-panel] .navLink:is(:hover, :focus-visible) svg { transform: translateX(2px); }
+  .workspace[data-web-panel] .content :global(.management-card button) { transition: background-color 150ms ease-out, border-color 150ms ease-out, transform 140ms ease-out; }
+  .workspace[data-web-panel] .content :global(.management-card button:active:not(:disabled)) { transform: translateY(1px); }
+}

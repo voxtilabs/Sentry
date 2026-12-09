@@ -1,8 +1,10 @@
 'use client';
 
+import { useContext } from 'react';
 import { createRenderer } from '@json-render/react';
 import { IconAlertCircle, IconBuilding, IconCircleCheck, IconClipboardCheck, IconCrosshair, IconMapPin,
-  IconRoute, IconTarget, IconUsers } from '@tabler/icons-react';
+  IconArrowUpRight, IconRoute, IconTarget, IconUsers } from '@tabler/icons-react';
+import { reportStatuses, SummaryActions } from './summary-actions';
 import { summaryCatalog } from './summary-catalog';
 import { formatearEntero, formatearPorcentaje } from './stats-charts-data';
 import { SerieCumplimiento } from './stats-charts-svg';
@@ -10,23 +12,28 @@ import styles from './summary-stats.module.css';
 
 const icons = { route: IconRoute, check: IconCircleCheck, review: IconAlertCircle, target: IconTarget,
   gps: IconCrosshair, tasks: IconClipboardCheck, company: IconBuilding, users: IconUsers, sites: IconMapPin };
-const statuses = { completed: 'Completadas', active: 'En curso', waiting: 'Inicio atrasado', incomplete: 'Incompletas', expired: 'Vencidas', upcoming: 'Programadas por iniciar' } as const;
+const statuses = { completed: 'completada', active: 'en_curso', waiting: 'atrasada', incomplete: 'incompleta', expired: 'vencida', upcoming: 'programada' } as const;
 const dayLabel = (day: string) => day.slice(0, 10).split('-').reverse().join('/');
 
 export default createRenderer(summaryCatalog, {
   Grid: ({ element: { props }, children }) => <div className={styles[props.layout]}>{children}</div>,
-  Metrics: ({ element: { props } }) => <dl className={styles.metrics}>
+  Metrics: ({ element: { props } }) => {
+    const onAction = useContext(SummaryActions);
+    return <dl className={styles.metrics} data-tour-topic="metrics">
     {props.items.map(item => {
       const Icon = icons[item.icon];
       return <div key={item.label} className={styles.metric} data-attention={item.attention || undefined}>
         <dt><Icon size={18} stroke={1.7} aria-hidden="true" />
-          {item.href ? <a href={item.href}>{item.label}</a> : item.label}</dt>
+          {item.action && onAction ? <button type="button" className={styles.metricAction}
+            onClick={() => onAction(item.action!)}>{item.label}<IconArrowUpRight size={15} aria-hidden="true" /></button> : item.label}</dt>
         <dd><strong>{typeof item.value === 'number' ? formatearEntero(item.value) : item.value}</strong>
           <small>{item.detail}</small></dd>
       </div>;
     })}
-  </dl>,
+  </dl>;
+  },
   PatrolStates: ({ element: { props } }) => {
+    const onAction = useContext(SummaryActions);
     const keys = Object.keys(statuses) as Array<keyof typeof statuses>;
     const total = keys.reduce((sum, key) => sum + props[key], 0);
     return <section className={styles.panel}>
@@ -34,7 +41,9 @@ export default createRenderer(summaryCatalog, {
       {total ? <>
         <div className={styles.distribution} aria-hidden="true">{keys.filter(key => props[key] > 0).map(key =>
           <span key={key} data-status={key} style={{ flexGrow: props[key] }} />)}</div>
-        <dl className={styles.legend}>{keys.map(key => <div key={key}><dt><i aria-hidden="true" data-status={key} />{statuses[key]}</dt>
+        <dl className={styles.legend}>{keys.map(key => <div key={key}><dt><i aria-hidden="true" data-status={key} />
+          {onAction ? <button type="button" className={styles.detailAction} onClick={() => onAction(statuses[key])}>
+            {reportStatuses[statuses[key]]}</button> : reportStatuses[statuses[key]]}</dt>
           <dd>{formatearEntero(props[key])}</dd></div>)}</dl>
       </> : <p>Sin rondas en el período.</p>}
     </section>;
@@ -53,12 +62,16 @@ export default createRenderer(summaryCatalog, {
       </> : <p>Sin mediciones en el período.</p>}
     </section>;
   },
-  Ranking: ({ element: { props } }) => <section className={styles.panel}>
+  Ranking: ({ element: { props } }) => {
+    const onAction = useContext(SummaryActions);
+    return <section className={styles.panel}>
     <h3>{props.title}</h3>{props.items.length ? <><p>{props.caption}</p>
       <ol className={styles.ranking}>{props.items.map(item => <li key={item.key}>
-        <div><span>{item.label}</span>{item.attention && <small>Por revisar</small>}<strong>{item.display}</strong></div>
+        <div>{onAction ? <button type="button" className={styles.detailAction} onClick={() => onAction('site', item.key)}>
+          {item.label}</button> : <span>{item.label}</span>}<strong>{item.display}</strong></div>
         <div className={styles.track} aria-hidden="true"><i data-attention={item.attention || undefined}
           style={{ width: `${props.scale > 0 ? Math.min(100, 100 * item.value / props.scale) : 0}%` }} /></div>
       </li>)}</ol></> : <p>{props.empty}</p>}
-  </section>,
+  </section>;
+  },
 });

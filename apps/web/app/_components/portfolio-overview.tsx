@@ -1,12 +1,13 @@
 'use client';
 
-import { useEffect, useState, type FormEvent } from 'react';
+import { useEffect, useRef, useState, type FormEvent } from 'react';
 import Link from 'next/link';
 import type { StaffCompany } from '@sentrycore/shared';
 import { openStaffCompany } from './company-navigation';
 import { operationError, operationRequest } from './operations-client';
 import { staffCompanyLabel, staffSiteLabel } from './staff-site-labels';
 import { usePublishSummaryGroups } from './supervisor-summary-groups';
+import { isReportStatus, reportStatuses, SummaryActions, type ReportStatus, type SummaryAction } from './summary-actions';
 import { SummaryStats } from './summary-stats';
 import { formatearPorcentaje } from './stats-charts-data';
 import styles from './portfolio.module.css';
@@ -20,7 +21,6 @@ interface Metrics {
   expired: number;
   active: number;
   waiting: number;
-  reviewPending?: number;
   compliancePct: number | null;
   scans: number;
   scansNfc: number;
@@ -58,7 +58,6 @@ const metricChoices: Record<MetricKey, string> = {
 };
 
 const displayScope = (scope: Selection) => scope.scopeId ? `${scope.scope}:${scope.scopeId}` : scope.scope;
-const review = (row: Metrics) => row.reviewPending ?? row.incomplete + row.expired + row.waiting;
 const shortDate = (date: string) => date.split('-').reverse().join('/');
 const meters = (value: number | null) => value === null ? '—' : `± ${new Intl.NumberFormat('es-CL', {
   maximumFractionDigits: 1,
@@ -87,7 +86,13 @@ export function PortfolioOverview({ apiUrl, headerScope, initialFrom, initialTo 
   const [retry, setRetry] = useState(0);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
-  const [reviewError, setReviewError] = useState('');
+  const [reportSelection, setReportSelection] = useState<{ status?: ReportStatus; summary: Overview }>();
+  const reportChoice = useRef<HTMLHeadingElement>(null);
+  const analysisHeading = useRef<HTMLHeadingElement>(null);
+  useEffect(() => {
+    if (!reportSelection) return;
+    reportChoice.current?.focus();
+  }, [reportSelection]);
   const [scopeError, setScopeError] = useState('');
   const [switching, setSwitching] = useState(false);
 
@@ -142,9 +147,9 @@ export function PortfolioOverview({ apiUrl, headerScope, initialFrom, initialTo 
   }));
   const companyNames = new Map(companies.map(company => [company.tenantId, staffCompanyLabel(company)]));
   const sites = [...(data?.sites ?? [])].sort((a, b) =>
-    review(b) - review(a) || (a.compliancePct ?? 101) - (b.compliancePct ?? 101));
+    (a.compliancePct ?? 101) - (b.compliancePct ?? 101));
   const byCompany = [...(data?.companyMetrics ?? [])].sort((a, b) =>
-    review(b) - review(a) || (a.compliancePct ?? 101) - (b.compliancePct ?? 101));
+    (a.compliancePct ?? 101) - (b.compliancePct ?? 101));
   const points = (data?.days ?? []).map(day => ({
     bucket: day.day, patrols: day.patrols, completed: day.completed, sites: 0, compliancePct: day[metric],
   }));
@@ -152,13 +157,52 @@ export function PortfolioOverview({ apiUrl, headerScope, initialFrom, initialTo 
   const bars = measuredSites.slice(0, 10).map(site => ({
       key: site.siteId, label: siteNames.get(site.siteId) ?? 'Recinto',
       value: site[metric] ?? 0, display: formatearPorcentaje(site[metric]),
-      attention: (metric === 'compliancePct' && review(site) > 0) || (metric === 'taskPct' && site.tasksDone < site.tasksExpected),
+      attention: (metric === 'compliancePct' && site.incomplete + site.expired > 0) || (metric === 'taskPct' && site.tasksDone < site.tasksExpected),
     }));
   const total = data?.totals;
+  const selectedSite = data?.selected.scope === 'site' ? data.selected.scopeId : undefined;
+  const reportCompanies = companies.filter(company =>
+    sites.some(site => company.tenantId === site.tenantId && (!selectedSite || site.siteId === selectedSite)));
+
+  async function openReports(company: StaffCompany, status?: ReportStatus) {
+    if (!data || switching) return;
+    setSwitching(true);
+    setScopeError('');
+    try {
+      await openStaffCompany(apiUrl, company, data.currentTenantId ?? null, 'informes', selectedSite, undefined, {
+        from: data.range.desde, to: data.range.hasta, status, operationalDay: true,
+      });
+    } catch (cause) {
+      setScopeError(operationError(cause));
+      setSwitching(false);
+    }
+  }
+
+  function showAnalysis() {
+    const heading = analysisHeading.current;
+    if (!heading) return;
+    heading.scrollIntoView({ block: 'center', behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'instant' : 'smooth' });
+    heading.focus({ preventScroll: true });
+  }
+
+  function handleAction(action: SummaryAction, siteId?: string) {
+    if (!data) return;
+    if (action === 'site' && siteId) {
+      if (siteId === selectedSite) { showAnalysis(); return; }
+      void selectScope('site', siteId, companies.find(company => company.sites.some(site => site.id === siteId)));
+    } else if (action === 'compliancePct' || action === 'scanGpsPct' || action === 'taskPct') {
+      setMetric(action);
+      showAnalysis();
+    } else if (action === 'patrols' || isReportStatus(action)) {
+      const status = action === 'patrols' ? undefined : action;
+      if (reportCompanies.length === 1 && reportCompanies[0]) void openReports(reportCompanies[0], status);
+      else setReportSelection({ status, summary: data });
+    }
+  }
 
   return (
     <div className={styles.overview} aria-busy={loading || switching}>
-      <section className={styles.filters} aria-label="Filtros del resumen">
+      <section className={styles.filters} data-tour-topic="period" aria-label="Filtros del resumen">
         {headerScope === undefined && <label>Alcance
           <select aria-label="Alcance" value={scope || (data ? displayScope(data.selected) : 'all')}
             onChange={event => setScope(event.target.value)} disabled={!data}>
@@ -191,37 +235,31 @@ export function PortfolioOverview({ apiUrl, headerScope, initialFrom, initialTo 
       {loading && <p role="status" className={styles.loadMessage}>Consultando rondas…</p>}
       {error && <div role="alert" className={styles.loadMessage}>{error} <button type="button" className="text-button"
         onClick={() => setRetry(value => value + 1)}>Reintentar</button></div>}
-      {total && data && !error && !loading && <>
+      {total && data && !error && !loading && <SummaryActions.Provider value={sites.length ? handleAction : null}>
         <div className={styles.periodCaption}>
           {shortDate(data.range.desde)} – {shortDate(data.range.hasta)} · {sites.length} {sites.length === 1 ? 'recinto' : 'recintos'}
         </div>
         <SummaryStats blocks={[
           { type: 'Metrics', props: { items: [
-            { label: 'Rondas', icon: 'route', value: total.patrols, detail: `${total.scheduled} programadas · ${total.voluntary} voluntarias` },
-            { label: 'Completadas', icon: 'check', value: total.completed, detail: `${total.active} en curso · ${total.waiting} con inicio atrasado` },
-            { label: 'Requieren revisión', icon: 'review', value: review(total), attention: review(total) > 0,
-              detail: 'Pendientes de cierre o revisión', ...(review(total) ? { href:'#revisiones' as const } : {}) },
-            { label: 'Cumplimiento', icon: 'target', value: formatearPorcentaje(total.compliancePct), detail: 'Promedio de rondas cerradas con medición' },
-            { label: 'Escaneos con ubicación', icon: 'gps', value: formatearPorcentaje(total.scanGpsPct),
+            { label: 'Rondas', icon: 'route', action: 'patrols', value: total.patrols, detail: `${total.scheduled} programadas · ${total.voluntary} voluntarias` },
+            { label: 'Completadas', icon: 'check', action: 'completada', value: total.completed, detail: `${total.active} en curso · ${total.waiting} con inicio atrasado` },
+            { label: 'Cumplimiento', icon: 'target', action: 'compliancePct', value: formatearPorcentaje(total.compliancePct), detail: 'Promedio de rondas cerradas con medición' },
+            { label: 'Escaneos con ubicación', icon: 'gps', action: 'scanGpsPct', value: formatearPorcentaje(total.scanGpsPct),
               detail: `${total.scansWithGps} de ${total.scans} escaneos${total.avgAccuracyM === null ? '' : ` · ${meters(total.avgAccuracyM)} de precisión media`}` },
-            { label: 'Tareas ejecutadas', icon: 'tasks', value: formatearPorcentaje(total.taskPct),
+            { label: 'Tareas ejecutadas', icon: 'tasks', action: 'taskPct', value: formatearPorcentaje(total.taskPct),
               detail: `${total.tasksDone} de ${total.tasksExpected} · ${total.tasksFailed} con falla reportada` },
           ] } },
           { type: 'PatrolStates', props: { completed: total.completed, active: total.active, waiting: total.waiting,
             incomplete: total.incomplete, expired: total.expired,
             upcoming: Math.max(0, total.patrols - total.completed - total.active - total.waiting - total.incomplete - total.expired) } },
         ]} />
-        {review(total)>0 && <section className={styles.summaryCard} id="revisiones" aria-label="Revisiones por recinto">
-          <h2>Revisiones pendientes</h2>
-          {reviewError && <p role="alert">{reviewError}</p>}
-          <ul>{sites.filter(site=>review(site)>0).map(site=>{
-            const company=companies.find(entry=>entry.tenantId===site.tenantId);
-            return !company ? null : <li key={site.siteId}><button type="button" className="text-button"
-              onClick={()=>void openStaffCompany(apiUrl,company,data.currentTenantId??null,'revisiones',site.siteId,undefined,range)
-                .catch(cause=>setReviewError(operationError(cause)))}>
-              {siteNames.get(site.siteId)} · {review(site)} por revisar
-            </button></li>;
-          })}</ul>
+        {reportSelection && reportSelection.summary === data && <section className={styles.summaryCard}>
+          <h2 ref={reportChoice} tabIndex={-1}>{reportSelection.status ? reportStatuses[reportSelection.status] : 'Rondas'} por empresa</h2>
+          <p>Elige una empresa para abrir sus informes del período.</p>
+          <div className={styles.companyGrid}>{reportCompanies.map(company =>
+            <button className={styles.companyButton} type="button" key={company.tenantId} disabled={switching}
+              onClick={() => void openReports(company, reportSelection.status)}>{companyNames.get(company.tenantId)}</button>)}
+          </div>
         </section>}
         {!sites.length ? <div className={styles.loadMessage}>
           <p>Este alcance aún no tiene recintos visibles.</p>
@@ -229,7 +267,7 @@ export function PortfolioOverview({ apiUrl, headerScope, initialFrom, initialTo 
         </div> : <>
           <section className={styles.analysis}>
             <div className={styles.sectionHeader}>
-              <h2>Evolución y comparación</h2>
+              <h2 ref={analysisHeading} tabIndex={-1}>Evolución y comparación</h2>
               <label>Métrica<select aria-label="Métrica" value={metric} onChange={event => setMetric(event.target.value as MetricKey)}>
                 {Object.entries(metricChoices).map(([id, label]) => <option key={id} value={id}>{label}</option>)}
               </select></label>
@@ -245,10 +283,10 @@ export function PortfolioOverview({ apiUrl, headerScope, initialFrom, initialTo 
           {byCompany.length > 1 && <section className={styles.summaryCard}>
             <h2>Por empresa</h2>
             <div className={styles.companyGrid}>{byCompany.map(company => <button type="button" className={styles.companyButton}
-              key={company.tenantId} data-review={review(company)>0} disabled={switching}
+              key={company.tenantId} disabled={switching}
               onClick={() => void selectScope('company', company.tenantId, companies.find(item => item.tenantId === company.tenantId))}>
               <strong>{companyNames.get(company.tenantId)}</strong>
-              <span>Por revisar {review(company)} de {company.completed + review(company)}</span>
+              <span>{company.completed} completadas de {company.patrols} rondas</span>
               <span>{formatearPorcentaje(company.compliancePct)} de cumplimiento</span>
             </button>)}</div>
           </section>}
@@ -277,7 +315,7 @@ export function PortfolioOverview({ apiUrl, headerScope, initialFrom, initialTo 
             {total.legacyResponses > 0 && <p className="form-note">{total.legacyResponses} respuestas históricas sin una tarea esperada identificable quedan fuera del porcentaje de ejecución.</p>}
           </section>
         </>}
-      </>}
+      </SummaryActions.Provider>}
     </div>
   );
 }

@@ -111,11 +111,17 @@ conBase('operación de supervisión con PostgreSQL y rol de aplicación', () => 
     await db.query("UPDATE patrols SET scheduled_start_at=now()-interval '90 minutes',scheduled_end_at=now()-interval '10 minutes' WHERE route_id=$1",[route]);
     const operations=new OperationsService(ctx,rules);
     const supervisorActor={sub:supervisor,role:'SUPERVISOR' as const};
-    const queue=await operations.reviews({limit:50,offset:0,siteId:site},supervisorActor);
+    const query={limit:50,offset:0,siteId:site};
+    await expect(operations.reviews(query,supervisorActor)).rejects.toThrow();
+    expect((await operations.recent({...query,status:'atrasada'},supervisorActor)).patrols).toHaveLength(1);
+    const platformReviewer={sub:supervisor,role:'SUPERADMIN' as const};
+    const queue=await operations.reviews(query,platformReviewer);
     expect(queue).toHaveLength(1);
     expect(queue[0]).toMatchObject({status:'pendiente'});
-    await operations.finishReview(queue[0].id,'Turno terminó sin marcas.',supervisorActor);
-    expect(await operations.reviews({limit:50,offset:0,siteId:site},supervisorActor)).toHaveLength(0);
+    await expect(operations.finishReview(queue[0].id,'Turno terminó sin marcas.',supervisorActor)).rejects.toThrow();
+    await operations.finishReview(queue[0].id,'Turno terminó sin marcas.',platformReviewer);
+    expect(await operations.reviews(query,platformReviewer)).toHaveLength(0);
+    expect((await operations.recent({...query,status:'vencida'},supervisorActor)).patrols).toHaveLength(1);
     expect((await db.query('SELECT status,compliance_pct FROM patrols WHERE id=$1',[queue[0].id])).rows[0])
       .toMatchObject({status:'vencida',compliance_pct:'0.00'});
   });

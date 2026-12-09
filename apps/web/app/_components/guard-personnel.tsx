@@ -108,7 +108,7 @@ export function GuardPersonnel({ apiUrl, canCreate = false, centralSite = false,
     {canCreate && centralSite && !siteId && <p>Selecciona un recinto en el encabezado para crear un guardia.</p>}
     {canCreate && (!centralSite || siteId) && <details>
       <summary>Crear guardia</summary>
-      <form className="management-form" onSubmit={create}>
+      <form className="management-form" data-tour-detail="personas" onSubmit={create}>
         <label>Nombre<input name="givenName" required minLength={2} maxLength={80} /></label>
         <label>Apellido<input name="familyName" required minLength={2} maxLength={80} /></label>
         {!centralSite && <label>Recinto<select name="siteId" required><option value="">Selecciona un recinto</option>

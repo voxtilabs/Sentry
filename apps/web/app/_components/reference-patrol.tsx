@@ -181,7 +181,7 @@ export function ReferencePatrol({apiUrl,inApp,admin,siteId}:{apiUrl:string;inApp
   const path=coordinates.filter((_,i)=>i%Math.max(1,Math.ceil(coordinates.length/1500))===0).map(p=>`${10+380*(p.longitude-minLng)/(maxLng-minLng||1)},${190-180*(p.latitude-minLat)/(maxLat-minLat||1)}`).join(' ');
   const visibleRoutes = siteId ? routes.filter(item => item.site_id === siteId) : routes;
   return <section className="activity-card reference-patrol">
-    {!inApp && <section className={styles.androidHelp} aria-label="Grabar con Android">
+    {!inApp && <section className={styles.androidHelp} data-tour-detail="ronda-patron" aria-label="Grabar con Android">
       <h2>Para grabar, usa la app SentryCore en un celular Android</h2>
       <p>En la web puedes preparar la ruta y cargar sus puntos. En el celular, inicia sesión en la app con la misma cuenta, abre <strong>Ronda patrón</strong> y elige la ruta para registrar GPS y escanear sus etiquetas NFC.</p>
       <Link className="secondary-button" href={`?vista=guia${siteId ? `&siteId=${encodeURIComponent(siteId)}` : ''}#ronda-patron`} prefetch={false}>Ver tutorial de ronda patrón</Link>

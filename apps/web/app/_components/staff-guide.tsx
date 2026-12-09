@@ -3,6 +3,7 @@ import Link from 'next/link';
 import type { ReactNode } from 'react';
 
 import { staffViewQuery } from './panel-navigation';
+import { StaffTourTrigger } from './staff-tour';
 import styles from './staff-guide.module.css';
 
 const tutorials = {
@@ -50,9 +51,15 @@ export function StaffGuide({ supervisor, contractor, siteId }: {
   const panel = supervisor ? '/app/supervisor' : '/app/admin';
   const route = (view: string) => panel + staffViewQuery(view, supervisor ? siteId : undefined);
   return <div className="panel-view">
+    <section className="management-card">
+      <h2>Recorre el panel paso a paso</h2>
+      <p>El tour señala los controles en las pantallas que usas a diario. Puedes avanzar, retroceder u omitirlo en cualquier momento.</p>
+      <StaffTourTrigger variant="inline" />
+    </section>
     <nav className={`management-card ${styles.index}`} aria-label="Tutoriales">
       {Object.entries(tutorials).filter(([id]) => id !== 'clientes' || contractor)
         .map(([id, title]) => <a key={id} href={`#${id}`}>{title}</a>)}
+      <a href="#preguntas-frecuentes">Preguntas frecuentes</a>
     </nav>
     {contractor && <Tutorial id="clientes" href={route('clientes')} button="Ir a Clientes" illustrations={[
       { file: 'clientes', alt: 'Panel de Clientes con el botón Agregar cliente y las instalaciones de cada cliente', width: 868, height: 379 },
@@ -113,5 +120,20 @@ export function StaffGuide({ supervisor, contractor, siteId }: {
         <li>En <strong>Correos e informes</strong>, configura los destinatarios y la frecuencia de los resúmenes del recinto.</li>
       </ol>
     </Tutorial>
+    <section id="preguntas-frecuentes" className="management-card">
+      <h2>Preguntas frecuentes</h2>
+      <details><summary>¿Cómo llego desde el Resumen a una ronda?</summary>
+        <p>Pulsa <strong>Rondas</strong> o el estado que quieres revisar. Si el resumen abarca varias empresas, elige cuál abrir. Informes conservará el período y el estado seleccionados.</p>
+      </details>
+      <details><summary>¿Por qué no veo un recinto?</summary>
+        <p>{supervisor ? 'Elige Todos mis recintos en el encabezado. Si la instalación sigue sin aparecer, pide al administrador que verifique tu asignación.' : 'Abre Recintos o Instalaciones y verifica a qué cliente pertenece. Revisa también las instalaciones propias.'}</p>
+      </details>
+      <details><summary>¿Qué hago si la ronda patrón aún no tiene puntos con ubicación?</summary>
+        <p>Revisa que la app Android tenga permiso de ubicación precisa. Espera a que confirme la ubicación de cada punto y, antes de cerrar, revisa que todos los NFC se hayan registrado.</p>
+      </details>
+      <details><summary>¿Cómo encuentro una visita sin salida?</summary>
+        <p>Abre Registro de visitas, elige el recinto y filtra por visitas que siguen dentro. Puedes combinar el filtro con una búsqueda por RUN o patente.</p>
+      </details>
+    </section>
   </div>;
 }

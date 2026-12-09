@@ -34,11 +34,17 @@ export class OperationsService {
         }>>(`SELECT p.id,p.site_id AS "siteId",s.name AS "siteName",s.branch_name AS "branchName",s.timezone,
     r.name AS "routeName",trim(u.given_name||' '||u.family_name) AS "guardName",p.status,p.scheduled_start_at AS "scheduledStartAt",p.started_at AS "startedAt",p.closed_at AS "closedAt",p.compliance_pct::float AS "compliancePct"
    FROM patrols p JOIN sites s ON s.id=p.site_id JOIN routes r ON r.id=p.route_id JOIN users u ON u.id=p.guard_id
+   LEFT JOIN shift_assignments a ON a.tenant_id=p.tenant_id AND a.id=p.shift_assignment_id
    WHERE ($1::boolean OR EXISTS(SELECT 1 FROM supervisor_sites ss WHERE ss.site_id=p.site_id AND ss.supervisor_id=$2))
     AND ($3::uuid IS NULL OR p.site_id=$3)
-    AND ($4::text IS NULL OR p.scheduled_start_at >= CASE WHEN length($4::text)=10 THEN ($4::date::timestamp AT TIME ZONE s.timezone) ELSE $4::timestamptz END)
-    AND ($5::text IS NULL OR p.scheduled_start_at < CASE WHEN length($5::text)=10 THEN (($5::date+1)::timestamp AT TIME ZONE s.timezone) ELSE $5::timestamptz END)
-   ORDER BY p.scheduled_start_at DESC,p.id DESC LIMIT $6 OFFSET $7`, [actor.role === 'ADMIN', actor.sub, query.siteId ?? null, query.from ?? null, query.to ?? null, limit + 1, offset]);
+    AND ($4::text IS NULL OR CASE WHEN $9::boolean THEN app_stats_service_day(p.scheduled_start_at,a.service_date,s.timezone)>=$4::date ELSE p.scheduled_start_at >= CASE WHEN length($4::text)=10 THEN ($4::date::timestamp AT TIME ZONE s.timezone) ELSE $4::timestamptz END END)
+    AND ($5::text IS NULL OR CASE WHEN $9::boolean THEN app_stats_service_day(p.scheduled_start_at,a.service_date,s.timezone)<=$5::date ELSE p.scheduled_start_at < CASE WHEN length($5::text)=10 THEN (($5::date+1)::timestamp AT TIME ZONE s.timezone) ELSE $5::timestamptz END END)
+    AND CASE $8::text
+      WHEN 'en_curso' THEN p.status IN ('en_curso','pausada')
+      WHEN 'atrasada' THEN p.status='pendiente' AND p.scheduled_start_at<=now()
+      WHEN 'programada' THEN p.status='pendiente' AND p.scheduled_start_at>now()
+      ELSE $8::text IS NULL OR p.status=$8 END
+   ORDER BY p.scheduled_start_at DESC,p.id DESC LIMIT $6 OFFSET $7`, [actor.role === 'ADMIN', actor.sub, query.siteId ?? null, query.from ?? null, query.to ?? null, limit + 1, offset, query.status ?? null, query.operationalDay === 'true']);
         return { patrols: rows.slice(0, limit), hasMore: rows.length > limit, nextOffset: offset + limit };
     }
     async recipients(siteId: string, actor: Actor) { await this.site(siteId, actor); const rules = await this.rules.effective({ siteId }); return this.mailSettings(siteId, rules); }
@@ -79,29 +85,28 @@ export class OperationsService {
         return this.mailSettings(siteId, saved.effective);
     }
     async reviews(query: OperationsQuery, actor: Actor) {
-        if (query.siteId) await this.site(query.siteId, actor);
+        if (actor.role !== 'SUPERADMIN') throw new ForbiddenException();
         return this.ctx.manager.query(`SELECT p.id,p.status,p.is_voluntary AS "isVoluntary",
             p.scheduled_start_at AS "scheduledStartAt",s.timezone,s.name AS "siteName",r.name AS "routeName",
             trim(u.given_name||' '||u.family_name) AS "guardName",p.compliance_pct::float AS "compliancePct"
           FROM patrols p JOIN sites s ON s.id=p.site_id JOIN routes r ON r.id=p.route_id JOIN users u ON u.id=p.guard_id
           LEFT JOIN shift_assignments a ON a.tenant_id=p.tenant_id AND a.id=p.shift_assignment_id
-          WHERE ($1::boolean OR EXISTS(SELECT 1 FROM supervisor_sites ss WHERE ss.site_id=p.site_id AND ss.supervisor_id=$2))
-            AND ($3::uuid IS NULL OR p.site_id=$3)
-            AND ($4::date IS NULL OR app_stats_service_day(p.scheduled_start_at,a.service_date,s.timezone)>=$4)
-            AND ($5::date IS NULL OR app_stats_service_day(p.scheduled_start_at,a.service_date,s.timezone)<=$5)
+          WHERE ($1::uuid IS NULL OR p.site_id=$1)
+            AND ($2::date IS NULL OR app_stats_service_day(p.scheduled_start_at,a.service_date,s.timezone)>=$2)
+            AND ($3::date IS NULL OR app_stats_service_day(p.scheduled_start_at,a.service_date,s.timezone)<=$3)
             AND (p.status IN ('incompleta','vencida') OR (p.status='pendiente' AND p.scheduled_start_at<=now()))
             AND NOT EXISTS (SELECT 1 FROM patrol_reviews v WHERE v.tenant_id=p.tenant_id AND v.patrol_id=p.id)
-          ORDER BY p.scheduled_start_at DESC,p.id LIMIT $6`,
-        [actor.role === 'ADMIN', actor.sub, query.siteId ?? null, query.from?.slice(0,10) ?? null,
-          query.to?.slice(0,10) ?? null, query.limit ?? 50]);
+          ORDER BY p.scheduled_start_at DESC,p.id LIMIT $4 OFFSET $5`,
+        [query.siteId ?? null, query.from?.slice(0,10) ?? null,
+          query.to?.slice(0,10) ?? null, query.limit ?? 50, query.offset ?? 0]);
     }
 
     async finishReview(id: string, note: string, actor: Actor) {
+        if (actor.role !== 'SUPERADMIN') throw new ForbiddenException();
         const manager = this.ctx.manager;
         const [patrol] = await manager.query<Array<{ site_id: string; status: string; scheduled_start_at: Date }>>(
             'SELECT site_id,status,scheduled_start_at FROM patrols WHERE id=$1 FOR UPDATE', [id]);
         if (!patrol) throw new NotFoundException('Ronda no disponible.');
-        await this.site(patrol.site_id, actor);
         const [previous] = await manager.query<Array<{ reviewed_at: Date }>>(
             'SELECT reviewed_at FROM patrol_reviews WHERE patrol_id=$1', [id]);
         if (previous) return { id, reviewedAt: previous.reviewed_at };

@@ -143,7 +143,7 @@ export function TrialCompanyForm({ apiUrl, scope, clients, startCreating = false
       </div>
     </section>
     <section className="management-card">
-      <div className="card-heading">
+      <div className="card-heading" data-tour-detail="clientes">
         <h2>Clientes</h2>
         {scope.canCreate && <button className="primary-button" aria-expanded={formOpen}
           onClick={() => setFormOpen(!formOpen)}>{formOpen ? 'Cancelar alta' : 'Agregar cliente'}</button>}

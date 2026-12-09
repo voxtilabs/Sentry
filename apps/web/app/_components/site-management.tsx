@@ -314,7 +314,7 @@ export function SiteManagement({
           onClick={() => void openDestination()}>Abrir instalaciones de {destination.name}</button>
       </div>}
       {siteError && !creating && <p role="alert">{siteError}</p>}
-      <div className="card-heading panel-section-heading">
+      <div className="card-heading panel-section-heading" data-tour-detail="recintos">
         <div><h2>Catálogo</h2></div>
         <button type="button" className={creating ? 'secondary-button' : 'primary-button'}
           aria-expanded={creating} aria-controls="panel-site-create" disabled={savingSite} onClick={() => setCreating(!creating)}>

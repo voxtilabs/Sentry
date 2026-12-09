@@ -24,8 +24,6 @@ export const PORTFOLIO_DAILY = `
     count(*) FILTER (WHERE p.status='vencida')::int AS "expired",
     count(*) FILTER (WHERE p.status IN ('en_curso','pausada'))::int AS "active",
     count(*) FILTER (WHERE p.status='pendiente' AND p.scheduled_start_at<=now())::int AS "waiting",
-    count(*) FILTER (WHERE (p.status IN ('incompleta','vencida')
-      OR (p.status='pendiente' AND p.scheduled_start_at<=now())) AND reviews.patrol_id IS NULL)::int AS "reviewPending",
     coalesce(sum(p.compliance_pct) FILTER (WHERE p.closed),0)::float8 AS "complianceSum",
     count(p.compliance_pct) FILTER (WHERE p.closed)::int AS "complianceCount",
     coalesce(sum(scan.total),0)::int AS "scans",
@@ -39,7 +37,6 @@ export const PORTFOLIO_DAILY = `
     coalesce(sum(task.failed),0)::int AS "tasksFailed",
     coalesce(sum(task.legacy),0)::int AS "legacyResponses"
   FROM period p
-  LEFT JOIN patrol_reviews reviews ON reviews.tenant_id=p.tenant_id AND reviews.patrol_id=p.id
   LEFT JOIN LATERAL (
     SELECT count(*) AS total,
       count(*) FILTER (WHERE jsonb_array_length(s.anomalies)>0) AS flagged,
