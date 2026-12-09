@@ -37,11 +37,18 @@ database('site guard enrollment and optional RUT against PostgreSQL',()=>{
     const otherSite=randomUUID();
     await q.query("INSERT INTO sites(id,tenant_id,name,branch_name,address) VALUES($1,app_tenant_id(),'Segundo','Segundo','Calle de prueba')",[otherSite]);
     const monitor=new SupervisorService(ctx,rules,audit);
+    await q.query('INSERT INTO guard_login_presence(tenant_id,guard_id,site_id,entered_at) VALUES(app_tenant_id(),$1,$2,now())',
+      [guard.id,site.id]);
     await expect(monitor.liveBoard(supervisor,otherSite)).rejects.toThrow('asignado');
+    await expect(monitor.guardArrivals(supervisor,otherSite)).rejects.toThrow('asignado');
+    expect(await monitor.guardArrivals(supervisor,site.id)).toEqual(expect.arrayContaining([expect.objectContaining({guardId:guard.id})]));
     expect((await monitor.liveBoard(supervisor,site.id)).patrols).toEqual(expect.arrayContaining([expect.objectContaining({siteId:site.id})]));
     await expect(ops.guards(actor,otherSite)).rejects.toThrow('asignado');
     await q.query('INSERT INTO supervisor_sites(tenant_id,supervisor_id,site_id) VALUES(app_tenant_id(),$1,$2)',[supervisor,otherSite]);
-    expect((await monitor.liveBoard(supervisor,otherSite)).patrols).toEqual([]);
+    const emptyLive = await monitor.liveBoard(supervisor,otherSite);
+    expect(emptyLive.patrols).toEqual([]);
+    expect(emptyLive).not.toHaveProperty('guardArrivals');
+    expect((await monitor.guardArrivals(supervisor,otherSite)).some((entry) => entry.guardId === guard.id)).toBe(false);
     expect((await ops.guards(actor,otherSite)).some((person:{id:string})=>person.id===guard.id)).toBe(false);
     expect((await ops.guards(actor)).find((g:{id:string})=>g.id===guard.id)).not.toHaveProperty('rut');
     await q.query("SELECT set_config('app.tenant_id',$1,true)",['a0000000-0000-4000-8000-000000000002']);expect(await q.query('SELECT * FROM guard_personal_data WHERE user_id=$1',[guard.id])).toEqual([]);

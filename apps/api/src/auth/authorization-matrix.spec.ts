@@ -242,6 +242,7 @@ const ENDPOINT_AUTHORIZATION: readonly EndpointAuthorization[] = [
   secured(SupervisorController, 'listSites', ['patrols:monitor'], ['SUPERVISOR'], true),
   secured(SupervisorController, 'listRoutes', ['routes:manage'], ['SUPERVISOR'], true),
   secured(SupervisorController, 'liveBoard', ['patrols:monitor'], ['SUPERVISOR'], true),
+  secured(SupervisorController, 'guardArrivals', ['patrols:monitor'], ['SUPERVISOR'], true),
   secured(SupervisorController, 'routeEditorSites', ['routes:manage'], ['SUPERVISOR'], true),
   secured(SupervisorController, 'createRoute', ['routes:manage'], ['SUPERVISOR'], true),
   secured(SupervisorController, 'updateRoute', ['routes:manage'], ['SUPERVISOR'], true),

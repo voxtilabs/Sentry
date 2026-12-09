@@ -104,11 +104,11 @@ export function GuardPersonnel({ apiUrl, canCreate = false, centralSite = false,
     && `${guard.givenName} ${guard.familyName}`.toLocaleLowerCase('es-CL').includes(query.trim().toLocaleLowerCase('es-CL')));
 
   return <section className="management-card management-wide">
-    <div className="card-heading"><h2>Guardias de mis recintos</h2></div>
+    <div className="card-heading"><h2 data-tour-detail="personas">Guardias de mis recintos</h2></div>
     {canCreate && centralSite && !siteId && <p>Selecciona un recinto en el encabezado para crear un guardia.</p>}
     {canCreate && (!centralSite || siteId) && <details>
       <summary>Crear guardia</summary>
-      <form className="management-form" data-tour-detail="personas" onSubmit={create}>
+      <form className="management-form" onSubmit={create}>
         <label>Nombre<input name="givenName" required minLength={2} maxLength={80} /></label>
         <label>Apellido<input name="familyName" required minLength={2} maxLength={80} /></label>
         {!centralSite && <label>Recinto<select name="siteId" required><option value="">Selecciona un recinto</option>
