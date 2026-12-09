@@ -202,22 +202,9 @@ export class SupervisorService {
       rulesBySite.set(siteId, await this.rules.effective({ siteId }));
     }
 
-    const guardArrivals = await this.tenantContext.manager.query<Array<{guardId: string; guardName: string; enteredAt: Date; expectedExitAt:Date; exitedAt:Date|null; siteName:string|null}>>(
-      `SELECT l.guard_id AS "guardId",trim(u.given_name||' '||u.family_name) AS "guardName",l.entered_at AS "enteredAt",
-        l.entered_at + interval '12 hours' AS "expectedExitAt",l.exited_at AS "exitedAt",s.name AS "siteName"
-       FROM guard_login_presence l JOIN users u ON u.id=l.guard_id
-       LEFT JOIN sites s ON s.id=l.site_id AND s.tenant_id=l.tenant_id
-       WHERE l.entered_at>=now()-interval '24 hours' AND u.is_active AND EXISTS (
-         SELECT 1 FROM guard_sites gs JOIN supervisor_sites ss ON ss.tenant_id=gs.tenant_id AND ss.site_id=gs.site_id
-         WHERE gs.tenant_id=l.tenant_id AND gs.guard_id=l.guard_id AND ss.supervisor_id=$1
-           AND (l.site_id IS NULL OR gs.site_id=l.site_id)
-           AND ($2::uuid IS NULL OR gs.site_id=$2)
-       )
-       ORDER BY l.entered_at DESC LIMIT 30`, [supervisorId, siteId ?? null]);
     return {
       refreshedAt: new Date().toISOString(),
       pollAfterMs: 5_000,
-      guardArrivals,
       patrols: rows.map((row) => {
         // gpsTrackingEnabled y NO gpsSharingMandatory: el segundo decide
         // obligatorio vs OPCIONAL, no encendido vs apagado. Leerlo mal
@@ -255,6 +242,22 @@ export class SupervisorService {
         };
       }),
     };
+  }
+
+  async guardArrivals(supervisorId: string, siteId?: string) {
+    if (siteId) await this.ensureAssignedSite(siteId, supervisorId);
+    return this.tenantContext.manager.query<Array<{guardId: string; guardName: string; enteredAt: Date; expectedExitAt:Date; exitedAt:Date|null; siteName:string|null}>>(
+      `SELECT l.guard_id AS "guardId",trim(u.given_name||' '||u.family_name) AS "guardName",l.entered_at AS "enteredAt",
+        l.entered_at + interval '12 hours' AS "expectedExitAt",l.exited_at AS "exitedAt",s.name AS "siteName"
+       FROM guard_login_presence l JOIN users u ON u.id=l.guard_id
+       LEFT JOIN sites s ON s.id=l.site_id AND s.tenant_id=l.tenant_id
+       WHERE l.entered_at>=now()-interval '24 hours' AND u.is_active AND EXISTS (
+         SELECT 1 FROM guard_sites gs JOIN supervisor_sites ss ON ss.tenant_id=gs.tenant_id AND ss.site_id=gs.site_id
+         WHERE gs.tenant_id=l.tenant_id AND gs.guard_id=l.guard_id AND ss.supervisor_id=$1
+           AND (l.site_id IS NULL OR gs.site_id=l.site_id)
+           AND ($2::uuid IS NULL OR gs.site_id=$2)
+       )
+       ORDER BY l.entered_at DESC LIMIT 30`, [supervisorId, siteId ?? null]);
   }
 
   /** Catálogo mínimo del editor; el JOIN de alcance evita enumerar recintos ajenos. */

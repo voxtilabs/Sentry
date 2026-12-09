@@ -97,7 +97,11 @@ export function StaffTour({ role, enabled, contractor, activeView, siteId, child
     { view: 'resumen', target: 'period', ...topics.period },
     { view: 'resumen', target: 'metrics', ...topics.metrics },
     ...(contractor ? [section('clientes')] : []),
-    section('recintos'), section('personas'),
+    section('recintos'),
+    role === 'SUPERVISOR' ? {
+      ...section('personas'),
+      description: 'Administra a los guardias del recinto y abre Jornadas de guardias para consultar sus ingresos y salidas.',
+    } : section('personas'),
     ...(role === 'SUPERVISOR' ? [section('planificacion')] : []),
     section('ronda-patron'),
     ...(role === 'SUPERVISOR' ? [section('terreno'), section('monitoreo')] : []),

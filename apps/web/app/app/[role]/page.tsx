@@ -9,6 +9,7 @@ import { PanelAutoRefresh } from '../../_components/panel-auto-refresh';
 import { ReportsWorkspace } from '../../_components/reports-workspace';
 import { ReportRecipients } from '../../_components/report-recipients';
 import { GuardPersonnel } from '../../_components/guard-personnel';
+import { GuardJourneys } from '../../_components/guard-journeys';
 import { StaffGuide } from '../../_components/staff-guide';
 import { ReferencePatrol } from '../../_components/reference-patrol';
 import { cookies, headers } from 'next/headers';
@@ -371,7 +372,10 @@ export default async function RoleDashboard({
       </div>
     );
   } else if (isSupervisor && view === 'personas') {
-    panel=<div className="panel-view"><GuardPersonnel canCreate apiUrl={publicApiUrl()} centralSite={centralSite} siteId={selectedSiteId}/></div>;
+    panel = <div className="panel-view">
+      <GuardJourneys apiUrl={publicApiUrl()} siteId={selectedSiteId} />
+      <GuardPersonnel canCreate apiUrl={publicApiUrl()} centralSite={centralSite} siteId={selectedSiteId} />
+    </div>;
   } else if (view === 'correos') {
     panel=<div className="panel-view">{centralSite && !siteId ? chooseSite : <ReportRecipients apiUrl={publicApiUrl()} initialSiteId={isSupervisor ? siteId : undefined}/>}</div>;
   } else if (!isSupervisor && view === 'personas') {

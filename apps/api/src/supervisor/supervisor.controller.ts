@@ -93,9 +93,17 @@ export class SupervisorController {
    * Va antes de las rutas con :siteId — Nest resuelve por orden de declaracion.
    */
   @Get('live')
+  @Header('Cache-Control', 'no-store')
   @Permissions('patrols:monitor')
   liveBoard(@Req() request: Autenticado, @Query() filter: SiteFilter) {
     return this.supervisor.liveBoard(request.user.sub, filter.siteId);
+  }
+
+  @Get('jornadas')
+  @Header('Cache-Control', 'no-store')
+  @Permissions('patrols:monitor')
+  guardArrivals(@Req() request: Autenticado, @Query() filter: SiteFilter) {
+    return this.supervisor.guardArrivals(request.user.sub, filter.siteId);
   }
 
   @Get('route-editor/sites')
