@@ -306,6 +306,14 @@ export class ChecklistsService {
 
   // -------------------------------------------------------------- ejecucion
 
+  async recoverablePatrolIds(patrolIds: string[], guardId: string): Promise<string[]> {
+    const rows = await this.tenantContext.manager.query<Array<{ id: string }>>(
+      'SELECT id FROM patrols WHERE tenant_id=app_tenant_id() AND guard_id=$1 AND id=ANY($2::uuid[])',
+      [guardId, patrolIds],
+    );
+    return rows.map(row => row.id);
+  }
+
   /** Lo que el guardia tiene que responder en esta ronda, ya resuelto. */
   async templateForPatrol(patrolId: string, guardId: string, includeScanIds = false) {
     const ronda = await this.rondaDelGuardia(patrolId, guardId);

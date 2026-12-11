@@ -19,6 +19,23 @@ interface OpcionesRecuperacion {
   signal?: AbortSignal;
 }
 
+export async function filtrarRondasParaRecuperar(apiUrl: string, patrolIds: readonly string[], signal?: AbortSignal) {
+  const propias = new Set<string>();
+  const valid = patrolIds.filter(id => /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i.test(id));
+  for (let start = 0; start < valid.length; start += 100) {
+    const response = await pedirApi(apiUrl, '/checklists/patrols/recovery-scope', {
+      method: 'POST',
+      signal,
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ patrolIds: valid.slice(start, start + 100) }),
+    });
+    if (!response.ok) throw new Error('No pudimos verificar la evidencia pendiente. Intenta de nuevo.');
+    const body = await response.json() as { patrolIds: string[] };
+    for (const id of body.patrolIds) propias.add(id);
+  }
+  return propias;
+}
+
 /** También se ejecuta cuando el servidor ya no ofrece la ronda recién cerrada. */
 export function tareasGuardadasConTrabajo(storage: Pick<Storage, 'length' | 'key' | 'getItem'>): EstadoTareas[] {
   const estados: EstadoTareas[] = [];
@@ -43,10 +60,19 @@ export async function recuperarTareasGuardadas(apiUrl: string, estados: readonly
   const expiraciones = new Map(Object.entries(guardadas ?? {}).filter(([, vence]) => vence > ahora));
   let cambio = false;
   try {
-    for (const estado of estados) {
+    const candidatas = estados.filter(({ patrolId }) =>
+      patrolId !== activePatrolId && !expiraciones.has(patrolId) && !descartadas?.has(patrolId));
+    const propias = clave && candidatas.length > 1
+      ? await filtrarRondasParaRecuperar(apiUrl, candidatas.map(estado => estado.patrolId), signal)
+      : undefined;
+    for (const estado of candidatas) {
       const id = estado.patrolId;
       if (signal?.aborted) return;
-      if (id === activePatrolId || expiraciones.has(id) || descartadas?.has(id)) continue;
+      if (propias && !propias.has(id)) {
+        expiraciones.set(id, Date.now() + NO_DISPONIBLE_MS);
+        cambio = true;
+        continue;
+      }
       // El servidor valida guardia y empresa. Guardamos solo el rechazo temporal:
       // la cola queda disponible cuando entre el guardia al que le pertenece.
       const ruta = `/checklists/patrols/${encodeURIComponent(id)}/template?includeScanIds=true`;

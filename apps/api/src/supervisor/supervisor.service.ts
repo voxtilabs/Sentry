@@ -246,18 +246,32 @@ export class SupervisorService {
 
   async guardArrivals(supervisorId: string, siteId?: string) {
     if (siteId) await this.ensureAssignedSite(siteId, supervisorId);
-    return this.tenantContext.manager.query<Array<{guardId: string; guardName: string; enteredAt: Date; expectedExitAt:Date; exitedAt:Date|null; siteName:string|null}>>(
-      `SELECT l.guard_id AS "guardId",trim(u.given_name||' '||u.family_name) AS "guardName",l.entered_at AS "enteredAt",
-        l.entered_at + interval '12 hours' AS "expectedExitAt",l.exited_at AS "exitedAt",s.name AS "siteName"
-       FROM guard_login_presence l JOIN users u ON u.id=l.guard_id
-       LEFT JOIN sites s ON s.id=l.site_id AND s.tenant_id=l.tenant_id
-       WHERE l.entered_at>=now()-interval '24 hours' AND u.is_active AND EXISTS (
-         SELECT 1 FROM guard_sites gs JOIN supervisor_sites ss ON ss.tenant_id=gs.tenant_id AND ss.site_id=gs.site_id
-         WHERE gs.tenant_id=l.tenant_id AND gs.guard_id=l.guard_id AND ss.supervisor_id=$1
-           AND (l.site_id IS NULL OR gs.site_id=l.site_id)
-           AND ($2::uuid IS NULL OR gs.site_id=$2)
-       )
-       ORDER BY l.entered_at DESC LIMIT 30`, [supervisorId, siteId ?? null]);
+    return this.tenantContext.manager.query<Array<{
+      guardId: string; guardName: string; siteId: string; siteName: string; timezone: string;
+      enteredAt: Date | null; expectedExitAt: Date | null; exitedAt: Date | null; lastPatrolAt: Date | null;
+    }>>(
+      `SELECT gs.guard_id AS "guardId", trim(u.given_name||' '||u.family_name) AS "guardName",
+        s.id AS "siteId", s.name AS "siteName", s.timezone,
+        l.entered_at AS "enteredAt", l.entered_at + interval '12 hours' AS "expectedExitAt",
+        l.exited_at AS "exitedAt", recent.started_at AS "lastPatrolAt"
+       FROM supervisor_sites ss
+       JOIN sites s ON s.tenant_id=ss.tenant_id AND s.id=ss.site_id AND s.is_active
+       JOIN guard_sites gs ON gs.tenant_id=s.tenant_id AND gs.site_id=s.id
+       JOIN memberships m ON m.tenant_id=gs.tenant_id AND m.user_id=gs.guard_id AND m.role_key='GUARDIA'
+       JOIN users u ON u.id=gs.guard_id AND u.is_active
+       LEFT JOIN guard_site_presence l ON l.tenant_id=gs.tenant_id AND l.site_id=gs.site_id AND l.guard_id=gs.guard_id
+         AND greatest(l.entered_at, l.exited_at)>=now()-interval '24 hours'
+       LEFT JOIN LATERAL (
+         SELECT p.started_at FROM patrols p
+         WHERE p.tenant_id=gs.tenant_id AND p.site_id=gs.site_id AND p.guard_id=gs.guard_id
+           AND p.started_at>=now()-interval '24 hours'
+         ORDER BY p.started_at DESC LIMIT 1
+       ) recent ON true
+       WHERE ss.supervisor_id=$1 AND ($2::uuid IS NULL OR s.id=$2)
+         AND (l.entered_at IS NOT NULL OR recent.started_at IS NOT NULL)
+       ORDER BY greatest(l.entered_at, l.exited_at, recent.started_at) DESC, s.id, gs.guard_id`,
+      [supervisorId, siteId ?? null],
+    );
   }
 
   /** Catálogo mínimo del editor; el JOIN de alcance evita enumerar recintos ajenos. */

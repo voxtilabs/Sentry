@@ -1,5 +1,5 @@
-import { Body, Controller, DefaultValuePipe, Get, Param, ParseBoolPipe, ParseUUIDPipe, Patch, Post, Put, Query, Req } from '@nestjs/common';
-import { IsUUID } from 'class-validator';
+import { Body, Controller, DefaultValuePipe, Get, Header, HttpCode, Param, ParseBoolPipe, ParseUUIDPipe, Patch, Post, Put, Query, Req } from '@nestjs/common';
+import { ArrayMaxSize, ArrayNotEmpty, IsArray, IsUUID } from 'class-validator';
 import type { Request } from 'express';
 
 import { UpdateActiveDto } from '../admin/dto/update-active.dto';
@@ -22,6 +22,14 @@ class TemplateParam {
 class PatrolParam {
   @IsUUID()
   patrolId!: string;
+}
+
+class RecoveryPatrolIds {
+  @IsArray()
+  @ArrayNotEmpty()
+  @ArrayMaxSize(100)
+  @IsUUID('all', { each: true })
+  patrolIds!: string[];
 }
 
 type Autenticado = Request & { user: AuthenticatedUser };
@@ -80,6 +88,14 @@ export class ChecklistsController {
   templateForPatrol(@Param() params: PatrolParam, @Req() request: Autenticado,
     @Query('includeScanIds', new DefaultValuePipe(false), ParseBoolPipe) includeScanIds: boolean) {
     return this.checklists.templateForPatrol(params.patrolId, request.user.sub, includeScanIds);
+  }
+
+  @Post('patrols/recovery-scope')
+  @HttpCode(200)
+  @Header('Cache-Control', 'no-store')
+  @Permissions('patrols:execute')
+  async recoveryScope(@Body() input: RecoveryPatrolIds, @Req() request: Autenticado) {
+    return { patrolIds: await this.checklists.recoverablePatrolIds(input.patrolIds, request.user.sub) };
   }
 
   @Post('patrols/:patrolId/responses')

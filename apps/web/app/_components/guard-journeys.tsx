@@ -6,18 +6,19 @@ import { operationError, operationRequest } from './operations-client';
 interface GuardJourney {
   guardId: string;
   guardName: string;
-  enteredAt: string;
-  expectedExitAt: string;
+  siteId: string;
+  enteredAt: string | null;
+  expectedExitAt: string | null;
   exitedAt: string | null;
-  siteName: string | null;
+  siteName: string;
+  timezone: string;
+  lastPatrolAt: string | null;
 }
 
-const timeOfDay = new Intl.DateTimeFormat('es-CL', {
-  hour: '2-digit', minute: '2-digit', hourCycle: 'h23', timeZone: 'America/Santiago',
-});
-
-function time(value: string) {
-  return <time dateTime={value}>{timeOfDay.format(new Date(value))}</time>;
+function time(value: string, timeZone: string) {
+  return <time dateTime={value}>{new Intl.DateTimeFormat('es-CL', {
+    day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit', hourCycle: 'h23', timeZone,
+  }).format(new Date(value))}</time>;
 }
 
 export function GuardJourneys({ apiUrl, siteId }: { apiUrl: string; siteId?: string }) {
@@ -40,20 +41,24 @@ export function GuardJourneys({ apiUrl, siteId }: { apiUrl: string; siteId?: str
 
   return <details className="management-card management-wide" onToggle={event => setOpen(event.currentTarget.open)}>
     <summary>Jornadas de guardias</summary>
-    <p>Último ingreso y salida registrada por guardia en las últimas 24 horas.</p>
+    <p>Ingresos, salidas y rondas iniciadas por recinto en las últimas 24 horas.</p>
     {error && <p role="alert">{error} <button type="button" className="text-button" onClick={() => setAttempt(value => value + 1)}>Reintentar</button></p>}
     {!entries && !error && <p role="status">Consultando jornadas…</p>}
-    {entries?.length === 0 && <p>Sin ingresos registrados en este alcance.</p>}
+    {entries?.length === 0 && <p>Sin ingresos ni rondas recientes en este alcance.</p>}
     {entries && entries.length > 0 && <ul aria-label="Jornadas registradas">
-      {entries.map(entry => <li key={entry.guardId} className="management-row">
+      {entries.map(entry => <li key={`${entry.guardId}:${entry.siteId}`} className="management-row">
         <div>
           <strong>{entry.guardName}</strong>
-          {entry.siteName && <small>{entry.siteName}</small>}
+          <small>{entry.siteName}</small>
         </div>
         <div>
-          <span>Ingreso {time(entry.enteredAt)}</span>
-          {entry.exitedAt ? <small>Salida registrada {time(entry.exitedAt)}</small>
-            : <small>Salida estimada {time(entry.expectedExitAt)} · Sin cierre registrado</small>}
+          {entry.enteredAt ? <>
+            <span>Ingreso {time(entry.enteredAt, entry.timezone)}</span>
+            {entry.exitedAt
+              ? <small>Salida registrada {time(entry.exitedAt, entry.timezone)}</small>
+              : entry.expectedExitAt && <small>Salida estimada {time(entry.expectedExitAt, entry.timezone)} · Sin cierre registrado</small>}
+          </> : <span>Sin ingreso reciente registrado</span>}
+          {entry.lastPatrolAt && <small>Última ronda iniciada {time(entry.lastPatrolAt, entry.timezone)}</small>}
         </div>
       </li>)}
     </ul>}
