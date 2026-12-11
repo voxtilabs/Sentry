@@ -59,6 +59,19 @@ describe('recuperación tras cerrar una ronda y volver a la portada sin asignaci
     expect(pedir).toHaveBeenCalledTimes(1);
     expect(JSON.stringify(estados)).toBe(antes);
   });
+  it('consulta el lote de rondas y solo pide plantillas que pertenecen a la sesión', async () => {
+    const estados = [pendiente(propia), pendiente(ajena)];
+    const antes = JSON.stringify(estados);
+    pedir.mockResolvedValueOnce(new Response(JSON.stringify({ patrolIds: [propia] })))
+      .mockResolvedValueOnce(new Response(JSON.stringify({ patrolStatus: 'completada' })));
+    await recuperarTareasGuardadas('/api', estados, undefined, { recoveryScope: 'empresa:guardia-A' });
+    expect(pedir).toHaveBeenNthCalledWith(1, '/api', '/checklists/patrols/recovery-scope',
+      expect.objectContaining({ method: 'POST', body: JSON.stringify({ patrolIds: [propia, ajena] }) }));
+    expect(pedir).toHaveBeenNthCalledWith(2, '/api', `/checklists/patrols/${propia}/template?includeScanIds=true`);
+    expect(pedir).toHaveBeenCalledTimes(2);
+    expect(enviarTareasAlTerminar).toHaveBeenCalledWith('/api', propia, { permitirIncompletas: true });
+    expect(JSON.stringify(estados)).toBe(antes);
+  });
   it('al recargar evita repetir un rechazo reciente y separa el trabajo por guardia', async () => {
     const almacenamiento = new Map<string, unknown>();
     jest.mocked(leerJson).mockImplementation(<T>(key: string, fallback: T) => (almacenamiento.get(key) ?? fallback) as T);

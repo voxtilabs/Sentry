@@ -374,6 +374,7 @@ const ENDPOINT_AUTHORIZATION: readonly EndpointAuthorization[] = [
   secured(ChecklistsController, 'updateTemplate', ['tenant:rules:manage'], ['ADMIN'], true),
   secured(ChecklistsController, 'setTemplateActive', ['tenant:rules:manage'], ['ADMIN'], true),
   secured(ChecklistsController, 'templateForPatrol', ['patrols:execute'], ['GUARDIA'], true),
+  secured(ChecklistsController, 'recoveryScope', ['patrols:execute'], ['GUARDIA'], true),
   secured(ChecklistsController, 'submitResponses', ['patrols:execute'], ['GUARDIA'], true),
 
   // El editor de tareas del turno (#265) es del SUPERVISOR y va con

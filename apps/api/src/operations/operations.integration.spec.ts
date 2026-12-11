@@ -37,7 +37,7 @@ database('site guard enrollment and optional RUT against PostgreSQL',()=>{
     const otherSite=randomUUID();
     await q.query("INSERT INTO sites(id,tenant_id,name,branch_name,address) VALUES($1,app_tenant_id(),'Segundo','Segundo','Calle de prueba')",[otherSite]);
     const monitor=new SupervisorService(ctx,rules,audit);
-    await q.query('INSERT INTO guard_login_presence(tenant_id,guard_id,site_id,entered_at) VALUES(app_tenant_id(),$1,$2,now())',
+    await q.query('INSERT INTO guard_site_presence(tenant_id,guard_id,site_id,entered_at) VALUES(app_tenant_id(),$1,$2,now())',
       [guard.id,site.id]);
     await expect(monitor.liveBoard(supervisor,otherSite)).rejects.toThrow('asignado');
     await expect(monitor.guardArrivals(supervisor,otherSite)).rejects.toThrow('asignado');

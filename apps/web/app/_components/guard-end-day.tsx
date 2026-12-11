@@ -7,7 +7,7 @@ import { subirFotoPersistida } from './guard-evidence-upload';
 import { useState } from 'react';
 import { crearClientePuente } from '../_lib/bridge/web-client';
 import { pedirApi, sincronizar, estadoCola } from './guard-outbox';
-import { recuperarTareasGuardadas } from './guard-tareas-recuperacion';
+import { filtrarRondasParaRecuperar, recuperarTareasGuardadas } from './guard-tareas-recuperacion';
 import { cargarEstadoTareas, rehidratarTareasDurables, tareasPendientesDeSubir } from './guard-tareas-modelo';
 
 import { rondasConEvidenciaAlCerrar } from './guard-end-day-evidence';
@@ -24,9 +24,11 @@ export function GuardEndDay() {
       await sincronizar(api);
       if (estadoCola().pendientes) throw new Error('Espera a que se envíen los registros pendientes.');
       const states = rondasConEvidenciaAlCerrar(await rehidratarTareasDurables(), window.localStorage, await listarPendientes());
+      const ownIds = await filtrarRondasParaRecuperar(api, [...states.keys()]);
       const ownPhotoClients=new Set<string>(),ownScanIds=new Set<string>();
       const own: typeof states = new Map();
       for (const [id, e] of states) {
+        if (!ownIds.has(id)) continue;
         const check = await pedirApi(api, `/checklists/patrols/${id}/template?includeScanIds=true`);
         if (check.status === 403 || check.status === 404) continue;
         if (!check.ok) throw new Error('No pudimos verificar la evidencia pendiente. Intenta de nuevo.');

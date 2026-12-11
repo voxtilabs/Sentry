@@ -1202,6 +1202,15 @@ export class AuthService {
         ON CONFLICT(tenant_id,guard_id) DO UPDATE SET entered_at=EXCLUDED.entered_at,session_id=EXCLUDED.session_id,
           site_id=EXCLUDED.site_id,exited_at=NULL WHERE guard_login_presence.entered_at<=EXCLUDED.entered_at`,
       [tenantId,userId,enteredAt,sessionId,siteId??null]);
+
+      // The tenant-wide row keeps older servers compatible during a rollback.
+      if (siteId) {
+        await manager.query(`INSERT INTO guard_site_presence (tenant_id, guard_id, site_id, entered_at, session_id)
+          VALUES ($1, $2, $3, $4, $5)
+          ON CONFLICT (tenant_id, guard_id, site_id) DO UPDATE SET entered_at=EXCLUDED.entered_at,
+            session_id=EXCLUDED.session_id, exited_at=NULL
+          WHERE guard_site_presence.entered_at<=EXCLUDED.entered_at`, [tenantId, userId, siteId, enteredAt, sessionId]);
+      }
     });
   }
 
@@ -1211,6 +1220,8 @@ export class AuthService {
       await manager.query("SELECT set_config('app.tenant_id',$1,true)",[tenantId]);
       await manager.query(`UPDATE guard_login_presence SET exited_at=now()
         WHERE guard_id=$1 AND session_id=$2 AND exited_at IS NULL`,[userId,familyId]);
+      await manager.query(`UPDATE guard_site_presence SET exited_at=now()
+        WHERE guard_id=$1 AND session_id=$2 AND exited_at IS NULL`, [userId, familyId]);
     });
   }
 
