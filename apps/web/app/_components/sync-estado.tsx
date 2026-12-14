@@ -1,5 +1,6 @@
 'use client';
 
+import { RONDA_CERRADA_CONFIRMADA } from './guard-offline-session';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
 import type { EstadoConexionPayload } from '../_lib/bridge/protocol';
@@ -408,8 +409,13 @@ export function SyncEstado({
       evento.preventDefault();
       evento.returnValue = '';
     };
+    const permitirSalidaConfirmada = () => window.removeEventListener('beforeunload', alCerrar);
     window.addEventListener('beforeunload', alCerrar);
-    return () => window.removeEventListener('beforeunload', alCerrar);
+    window.addEventListener(RONDA_CERRADA_CONFIRMADA, permitirSalidaConfirmada, { once: true });
+    return () => {
+      permitirSalidaConfirmada();
+      window.removeEventListener(RONDA_CERRADA_CONFIRMADA, permitirSalidaConfirmada);
+    };
   }, [avisarAlSalir, sinSubir]);
 
   const formato = useMemo(() => crearFormatoHora(zonaHoraria), [zonaHoraria]);

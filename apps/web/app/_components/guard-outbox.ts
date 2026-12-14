@@ -49,6 +49,7 @@ export interface VeredictoSync {
   status: 'aplicado' | 'duplicado' | 'rechazado';
   reason?: string;
   serverId?: string;
+  patrolClosed?: boolean;
 }
 
 export interface EstadoCola {

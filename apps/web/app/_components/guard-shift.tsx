@@ -606,7 +606,7 @@ function Ronda({
   const tareasEnPantalla =
     puntoConTareas !== undefined &&
     tareasDelPuntoPorResponder(itemsTareas, tareas, puntoConTareas.checkpointId).length > 0;
-  const vistaVisible = vistaConEvidenciaPendiente(vista, { plantillaLista,
+  const vistaVisible = vistaConEvidenciaPendiente(vista === 'resumen' && !estado.cierre ? 'ronda' : vista, { plantillaLista,
     fotoPendiente: fotoDePunto !== undefined, tareasPendientes: tareasEnPantalla });
 
   const tareasRetomadas = useRef(false);
@@ -728,6 +728,8 @@ function Ronda({
       // Sin señal la foto la decide el teléfono con la política del recinto que
       // llegó en `GET /guard/home`: es de eso que se trata mandarla.
       const exigeFoto = puntoExigeFoto(destino, politicaFoto);
+      const cierraSinConexion = puntosFaltantes(puntos, estado.puntos).every(punto => punto.id === destino.id)
+        && puntos.some(punto => punto.isClosingPoint && (punto.id === destino.id || estado.puntos[punto.id]));
       actualizar((actual) => {
         const conPunto = registrarEscaneo(actual, {
           checkpointId: destino.id,
@@ -738,7 +740,8 @@ function Ronda({
           metodo,
           fotoRequerida: exigeFoto,
         });
-        if (!destino.isClosingPoint) return conPunto;
+        const tieneCierre = puntos.some(punto => punto.isClosingPoint && conPunto.puntos[punto.id]);
+        if (!tieneCierre || puntosFaltantes(puntos, conPunto.puntos).length > 0) return conPunto;
         return registrarCierre(conPunto, cierreProvisional(conPunto, puntos, clientScanId));
       });
       const guardadoSinSenal =
@@ -758,7 +761,7 @@ function Ronda({
         );
         return;
       }
-      if (destino.isClosingPoint && !tareasDelPuntoPorResponder(itemsTareas, tareas, destino.id).length) setVista('resumen');
+      if (cierraSinConexion && !tareasDelPuntoPorResponder(itemsTareas, tareas, destino.id).length) setVista('resumen');
       return;
     }
 
@@ -945,7 +948,7 @@ function Ronda({
   /** Si el punto fotografiado era el de cierre, ahora sí toca el resumen. */
   function cerrarPuntoConFoto(pendiente: FotoDePunto) {
     const punto = puntos.find((candidato) => candidato.id === pendiente.checkpointId);
-    if (punto?.isClosingPoint && !tareasDelPuntoPorResponder(itemsTareas, tareas, punto.id).length) setVista('resumen');
+    if (estado.cierre && punto && !tareasDelPuntoPorResponder(itemsTareas, tareas, punto.id).length) setVista('resumen');
   }
 
   async function reportar(entrada: { criticidad: Criticidad; texto?: string; foto?: File }) {

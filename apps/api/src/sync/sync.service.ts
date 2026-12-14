@@ -1,3 +1,4 @@
+import { CommittedConflictException } from '../database/tenant-context/committed-conflict.exception';
 import {
   BadRequestException,
   HttpException,
@@ -34,6 +35,7 @@ export interface SyncOperationResult {
   serverId?: string;
   /** Marca atrasada que quedo guardada, cuando la ronda ya estaba cerrada (#73). */
   lateScanId?: string;
+  patrolClosed?: boolean;
 }
 
 interface Veredicto {
@@ -41,6 +43,7 @@ interface Veredicto {
   reason?: string;
   serverId?: string;
   lateScanId?: string;
+  patrolClosed?: boolean;
 }
 
 /** Lo que vale para TODO el lote: el reloj del equipo y las reglas del tenant. */
@@ -286,7 +289,12 @@ export class SyncService {
     operacion: SyncOperationDto,
     contexto: ContextoDeLote,
   ): Promise<Veredicto> {
-    const ejecucion = await this.enSavepoint(() => this.ejecutar(guardId, operacion, contexto));
+    const ejecucion = await this.enSavepoint(() =>
+      this.ejecutar(guardId, operacion, contexto).catch((error: unknown): Veredicto => {
+        if (error instanceof CommittedConflictException) return { status: 'rechazado', reason: error.message };
+        throw error;
+      }),
+    );
     const fallo = ejecucion.ok ? null : ejecucion.error;
     let veredicto: Veredicto = ejecucion.ok
       ? ejecucion.value
@@ -396,6 +404,7 @@ export class SyncService {
       // registerScan no devuelve el id del escaneo y el dispositivo lo necesita
       // para colgarle la foto que tambien trae encolada.
       serverId: await this.idDelEscaneo(operacion.patrolId, payload.clientScanId),
+      ...(resultado.patrol ? { patrolClosed: esRondaCerrada(resultado.patrol.status) } : {}),
     };
   }
 
