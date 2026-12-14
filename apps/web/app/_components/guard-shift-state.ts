@@ -391,7 +391,7 @@ export function aplicarVeredictos(
         : novedad,
     );
 
-    const cierre = resolverCierre(siguiente.cierre, veredicto.clientId, confirmado);
+    const cierre = resolverCierre(siguiente.cierre, veredicto.clientId, confirmado && veredicto.patrolClosed !== false);
     siguiente = {
       patrolId: siguiente.patrolId,
       puntos,

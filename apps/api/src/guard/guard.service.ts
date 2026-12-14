@@ -1,3 +1,4 @@
+import { CommittedConflictException } from '../database/tenant-context/committed-conflict.exception';
 import { ConflictException, ForbiddenException, Injectable, Logger, NotFoundException } from '@nestjs/common';
 import { computeCompliance, type CheckpointKind, type PatrolRules, type ScanAnomaly } from '@sentrycore/shared';
 import { randomUUID } from 'node:crypto';
@@ -687,13 +688,13 @@ export class GuardService {
       ],
     );
 
-    throw new ConflictException(veredicto.mensaje);
+    throw new CommittedConflictException(veredicto.mensaje);
   }
 
   /**
    * El nucleo del producto: el guardia acerca el telefono a la etiqueta y esto
-   * queda registrado. Al escanear el punto de cierre, la ronda se cierra sola
-   * con su porcentaje de cumplimiento.
+   * queda registrado. Con el punto de cierre marcado, la ronda se cierra sola
+   * cuando todos los puntos estén registrados.
    *
    * Idempotente por `clientScanId`: el reenvio tras recuperar señal devuelve el
    * escaneo original. Las anomalias MARCAN, no rechazan (ver CLAUDE.md).
@@ -715,7 +716,7 @@ export class GuardService {
     }>>(
       `SELECT id, status, route_id, expected_checkpoint_ids,
               site_id, started_at, scheduled_start_at, scheduled_end_at, closed_at
-       FROM patrols WHERE id = $1 AND guard_id = $2`,
+       FROM patrols WHERE id = $1 AND guard_id = $2 FOR NO KEY UPDATE`,
       [patrolId, guardId],
     );
     const patrol = patrols[0];
@@ -995,10 +996,13 @@ export class GuardService {
       client_scan_id: string;
       anomalies: ScanAnomaly[];
       scanned_at_server: Date;
+      is_closing_point: boolean | null;
     }>>(
-      `SELECT id, checkpoint_id, client_scan_id, anomalies, scanned_at_server
-       FROM scans WHERE patrol_id = $1`,
-      [patrolId],
+      `SELECT x.id, x.checkpoint_id, x.client_scan_id, x.anomalies, x.scanned_at_server, rc.is_closing_point
+       FROM scans x
+       LEFT JOIN route_checkpoints rc ON rc.tenant_id=x.tenant_id AND rc.route_id=$2 AND rc.checkpoint_id=x.checkpoint_id
+       WHERE x.patrol_id=$1`,
+      [patrolId, patrol.route_id],
     );
     const scanId =
       inserted[0]?.id ??
@@ -1029,14 +1033,12 @@ export class GuardService {
       rules.complianceThreshold,
     );
 
-    // El escaneo del punto de cierre cierra la ronda, este o no completa — pero
-    // el ESTADO dice la verdad. Antes aca se escribia 'completada'
-    // incondicional: una ronda cerrada al 40% quedaba con la misma palabra que
-    // una al 100%, y 'incompleta' era un estado que existia en el CHECK, en las
-    // estadisticas y en los informes sin que nadie lo escribiera jamas. El
-    // porcentaje real quedaba guardado, pero la palabra que lee el admin mentia.
+    // A partir de la marca de cierre, la ronda termina automáticamente cuando llega el último punto pendiente.
+    const puntoDeCierre = target.is_closing_point ? target.checkpoint_id
+      : allScans.find(scan => scan.is_closing_point)?.checkpoint_id;
     let closed = false;
-    if (target.is_closing_point && !replay) {
+    if (puntoDeCierre && !replay && compliance.missedCheckpointIds.length === 0
+      && (patrol.status === 'en_curso' || patrol.status === 'pendiente')) {
       await this.tenantContext.manager.query(
         `UPDATE patrols
          SET status = CASE WHEN $2 >= 100 THEN 'completada' ELSE 'incompleta' END,
@@ -1063,8 +1065,8 @@ export class GuardService {
        */
       try {
         await this.envioInforme.alCerrarRonda(patrolId, {
-          closingCheckpointId: target.checkpoint_id,
-          ...(photoRequired === null ? {} : { closingPhotoRequired: photoRequired }),
+          closingCheckpointId: puntoDeCierre,
+          ...(puntoDeCierre === target.checkpoint_id && photoRequired !== null ? { closingPhotoRequired: photoRequired } : {}),
         });
       } catch (error) {
         // Fallar al encolar no puede tumbar el escaneo: la ronda ya esta cerrada

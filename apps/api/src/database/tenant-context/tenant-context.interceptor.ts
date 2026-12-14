@@ -1,3 +1,4 @@
+import { CommittedConflictException } from './committed-conflict.exception';
 import {
   CallHandler,
   ExecutionContext,
@@ -97,6 +98,7 @@ export class TenantContextInterceptor implements NestInterceptor {
     const queryRunner = this.dataSource.createQueryRunner();
     await queryRunner.connect();
     await queryRunner.startTransaction();
+    let result: unknown;
 
     try {
       // El tercer valor es lo que activa app_has_audited_support_access() en las
@@ -119,14 +121,17 @@ export class TenantContextInterceptor implements NestInterceptor {
         const [site]=await queryRunner.manager.query<Array<{id:string}>>(DEFAULT_GUARD_SITE,[userId]);
         guardSiteId=site?.id;
       }
-      const result = supportAccessId
-        ? await this.context.run(queryRunner, operation)
+      result = await (supportAccessId
+        ? this.context.run(queryRunner, operation)
         : guardSiteId
-          ? await this.context.run(queryRunner,tenantId,operation,guardSiteId)
-          : await this.context.run(queryRunner, tenantId, operation);
+          ? this.context.run(queryRunner,tenantId,operation,guardSiteId)
+          : this.context.run(queryRunner, tenantId, operation)
+      ).catch((error: unknown) => {
+        if (error instanceof CommittedConflictException) return error;
+        throw error;
+      });
       await queryRunner.commitTransaction();
       await this.context.transactionCommitted(queryRunner);
-      return result;
     } catch (error) {
       await queryRunner.rollbackTransaction();
       this.context.transactionRolledBack(queryRunner);
@@ -134,5 +139,8 @@ export class TenantContextInterceptor implements NestInterceptor {
     } finally {
       await queryRunner.release();
     }
+
+    if (result instanceof CommittedConflictException) throw result;
+    return result;
   }
 }

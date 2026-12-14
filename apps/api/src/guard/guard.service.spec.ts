@@ -417,7 +417,7 @@ describe('GuardService.registerScan', () => {
     );
   });
 
-  it('cerrar con puntos faltantes deja la ronda incompleta, no completada', async () => {
+  it('la marca de cierre permite completar los puntos pendientes', async () => {
     const manager = { query: jest.fn() };
     manager.query
       .mockResolvedValueOnce([PATROL])
@@ -430,12 +430,11 @@ describe('GuardService.registerScan', () => {
       .mockResolvedValueOnce([])
       .mockResolvedValueOnce([{ id: 'scan-id' }])
       // Solo el punto de cierre esta escaneado: cp-1 falta, 50%.
-      .mockResolvedValueOnce([{ checkpoint_id: 'cp-2', anomalies: [] }])
-      .mockResolvedValueOnce([]); // cierre
+      .mockResolvedValueOnce([{ checkpoint_id: 'cp-2', anomalies: [] }]);
     const service = new GuardService({ manager } as unknown as TenantContextService, sinCorreo(), sinReglas(), sinEscalamiento(), sinPuertaGps(), sinEnvioInforme());
 
     await expect(service.registerScan('patrol-id', 'guard-id', dto())).resolves.toMatchObject({
-      patrol: { status: 'incompleta', compliancePct: 50 },
+      patrol: { status: 'en_curso', compliancePct: null },
       progress: { scanned: 1, expected: 2, pct: 50 },
     });
   });
@@ -611,42 +610,28 @@ describe('GuardService.registerScan', () => {
     expect(queryCall[1]).toEqual(['04:a1:b2:c3:d4:e5:f6', 'route-id', '04A1B2C3D4E5F6']);
   });
 
-  it('cerrar bajo el umbral alerta al admin, directo (#64)', async () => {
-    const manager = { query: jest.fn() };
-    manager.query
-      .mockResolvedValueOnce([PATROL]) // la ronda
+  it('cierra al recuperar el último punto pendiente si la marca de cierre ya está registrada', async () => {
+    const query = jest.fn()
+      .mockResolvedValueOnce([PATROL])
       .mockResolvedValueOnce([{
-        tag_id: 'tag-id', checkpoint_id: 'cp-2', checkpoint_name: 'Porteria',
-        kind: 'acceso_critico', latitude: null, longitude: null,
-        is_closing_point: true,
+        tag_id: 'tag-id', checkpoint_id: 'cp-1', checkpoint_name: 'Norte B',
+        kind: 'normal', latitude: null, longitude: null, is_closing_point: false,
       }])
-      // (#60) los escaneos previos de la ronda: sin ninguno, sin marcas
       .mockResolvedValueOnce([])
-      .mockResolvedValueOnce([{ id: 'scan-id' }]) // insert
-      .mockResolvedValueOnce([{ checkpoint_id: 'cp-2', anomalies: [] }]) // solo 1 de 2 -> 50%
-      .mockResolvedValueOnce([]); // cierre
-    const correo = sinCorreo();
+      .mockResolvedValueOnce([{ id: 'scan-id' }])
+      .mockResolvedValueOnce([
+        { checkpoint_id: 'cp-2', is_closing_point: true, anomalies: [] },
+        { checkpoint_id: 'cp-1', anomalies: [] },
+      ])
+      .mockResolvedValueOnce([]);
     const envio = sinEnvioInforme();
-    const service = new GuardService({ manager } as unknown as TenantContextService, correo, sinReglas(), sinEscalamiento(), sinPuertaGps(), envio);
+    const service = new GuardService({ manager: { query } } as unknown as TenantContextService,
+      sinCorreo(), sinReglas(), sinEscalamiento(), sinPuertaGps(), envio);
 
-    await expect(
-      service.registerScan('patrol-id', 'guard-id', dto({ latitude: undefined, longitude: undefined })),
-    ).resolves.toMatchObject({
-      alertSent: true,
-      // Al 50% la palabra dice la verdad: incompleta. Antes decia "completada"
-      // incondicional, con la mitad de los puntos sin marcar.
-      patrol: { status: 'incompleta', compliancePct: 50 },
+    await expect(service.registerScan('patrol-id', 'guard-id', dto())).resolves.toMatchObject({
+      patrol: { status: 'completada', compliancePct: 100 },
     });
-
-    // El requisito de #64 sigue en pie —la alerta va DIRECTO al admin— pero la
-    // manda el carril de envio (#86), con el PDF adjunto y quedando en la
-    // bitacora, en vez del texto plano que mandaba este servicio. Aca se prueba
-    // que el cierre lo dispara; el contenido y los destinatarios se prueban en
-    // envio-informe.service.spec.ts, que es donde vive esa decision.
     expect(envio.alCerrarRonda).toHaveBeenCalledWith('patrol-id', { closingCheckpointId: 'cp-2' });
-    // Y ya no manda el aviso por su cuenta: dos correos por la misma ronda mala
-    // fue justo lo que hubo que evitar al enganchar.
-    expect(correo.enqueue).not.toHaveBeenCalled();
   });
 
   it('si el correo falla, el escaneo y el cierre NO se rompen', async () => {
@@ -660,7 +645,7 @@ describe('GuardService.registerScan', () => {
       // (#60) los escaneos previos de la ronda: sin ninguno, sin marcas
       .mockResolvedValueOnce([])
       .mockResolvedValueOnce([{ id: 'scan-id' }])
-      .mockResolvedValueOnce([{ checkpoint_id: 'cp-2', anomalies: [] }])
+      .mockResolvedValueOnce([{ checkpoint_id: 'cp-2', anomalies: [] }, { checkpoint_id: 'cp-1', anomalies: [] }])
       .mockResolvedValueOnce([]) // cierre
       .mockResolvedValueOnce([{
         tenant_id: 'tenant-1', site_name: 'Planta', route_name: 'Ruta', guard_name: 'Ana',
@@ -668,11 +653,13 @@ describe('GuardService.registerScan', () => {
       .mockResolvedValueOnce([{ id: 'admin-1', email: 'admin@empresa.test' }]);
     const correo = { enqueue: jest.fn().mockRejectedValue(new Error('redis caido')) } as
       unknown as MailQueueService;
-    const service = new GuardService({ manager } as unknown as TenantContextService, correo, sinReglas(), sinEscalamiento(), sinPuertaGps(), sinEnvioInforme());
+    const envio = sinEnvioInforme();
+    jest.mocked(envio.alCerrarRonda).mockRejectedValue(new Error('redis caido'));
+    const service = new GuardService({ manager } as unknown as TenantContextService, correo, sinReglas(), sinEscalamiento(), sinPuertaGps(), envio);
 
     await expect(
       service.registerScan('patrol-id', 'guard-id', dto({ latitude: undefined, longitude: undefined })),
-    ).resolves.toMatchObject({ patrol: { status: 'incompleta' } });
+    ).resolves.toMatchObject({ patrol: { status: 'completada' } });
   });
 
   it('el boton de panico registra sin texto y delega el escalamiento (#123, #126)', async () => {

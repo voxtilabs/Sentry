@@ -1,6 +1,8 @@
 import type { GuardShiftData } from './guard-shift';
 import { borrarClave, escribirJson, leerJson } from './guard-storage';
 
+export const RONDA_CERRADA_CONFIRMADA = 'sentrycore:guard:server-confirmed-round-close';
+
 const KEY = 'sentrycore.guard.active-round.v1';
 
 export function forgetOfflineRound() { borrarClave(KEY); }
