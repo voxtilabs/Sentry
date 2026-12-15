@@ -62,7 +62,7 @@ export async function recuperarTareasGuardadas(apiUrl: string, estados: readonly
   try {
     const candidatas = estados.filter(({ patrolId }) =>
       patrolId !== activePatrolId && !expiraciones.has(patrolId) && !descartadas?.has(patrolId));
-    const propias = clave && candidatas.length > 1
+    const propias = clave && candidatas.length > 0
       ? await filtrarRondasParaRecuperar(apiUrl, candidatas.map(estado => estado.patrolId), signal)
       : undefined;
     for (const estado of candidatas) {

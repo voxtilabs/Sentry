@@ -3,6 +3,8 @@ import { AsyncLocalStorage } from 'node:async_hooks';
 interface RequestLogContext {
   requestId: string;
   tenantId: string | null;
+  tenantConnectionWaitMs?: number;
+  tenantTransactionMs?: number;
 }
 
 const storage = new AsyncLocalStorage<RequestLogContext>();

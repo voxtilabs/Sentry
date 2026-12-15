@@ -13,6 +13,7 @@ import type { Request } from 'express';
 import { from, lastValueFrom, type Observable } from 'rxjs';
 import { DataSource } from 'typeorm';
 import { DEFAULT_GUARD_SITE } from '../../auth/guard-site';
+import { requestLogContext } from '../../observability/request-context';
 
 import {
   SKIP_TENANT_CONTEXT,
@@ -96,11 +97,15 @@ export class TenantContextInterceptor implements NestInterceptor {
     guardSiteId?: string|null,
   ): Promise<unknown> {
     const queryRunner = this.dataSource.createQueryRunner();
+    const log = requestLogContext.current();
+    const waitingSince = performance.now();
     await queryRunner.connect();
-    await queryRunner.startTransaction();
+    const acquiredAt = performance.now();
+    log.tenantConnectionWaitMs = Math.round(acquiredAt - waitingSince);
     let result: unknown;
 
     try {
+      await queryRunner.startTransaction();
       // El tercer valor es lo que activa app_has_audited_support_access() en las
       // politicas RLS. Sin acceso de soporte va vacio y la funcion devuelve
       // false, que es el comportamiento normal.
@@ -133,10 +138,14 @@ export class TenantContextInterceptor implements NestInterceptor {
       await queryRunner.commitTransaction();
       await this.context.transactionCommitted(queryRunner);
     } catch (error) {
-      await queryRunner.rollbackTransaction();
-      this.context.transactionRolledBack(queryRunner);
+      try {
+        if (queryRunner.isTransactionActive) await queryRunner.rollbackTransaction();
+      } finally {
+        this.context.transactionRolledBack(queryRunner);
+      }
       throw error;
     } finally {
+      log.tenantTransactionMs = Math.round(performance.now() - acquiredAt);
       await queryRunner.release();
     }
 
