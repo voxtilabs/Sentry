@@ -16,10 +16,9 @@ import type { GuardHomeData } from './guard-home';
 export function GuardEndDay() {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
-  const [puedeDejarPendiente, setPuedeDejarPendiente] = useState(false);
-  async function end(dejarPendiente = false) {
+  async function end() {
     if (busy) return;
-    setBusy(true); setError(''); setPuedeDejarPendiente(false);
+    setBusy(true); setError('');
     const api = process.env.NEXT_PUBLIC_API_URL ?? '/api';
     try {
       if (!navigator.onLine) throw new Error('Conéctate para terminar la jornada y cambiar de guardia.');
@@ -71,10 +70,8 @@ export function GuardEndDay() {
         if (patrol?.status === 'en_curso' || patrol?.status === 'pausada') {
           throw new Error('Termina tu ronda actual antes de cambiar de guardia.');
         }
-        if (!dejarPendiente) {
-          setPuedeDejarPendiente(true);
-          throw new Error('Queda evidencia de una ronda cerrada. Puedes terminar la jornada y el envío se reintentará cuando vuelvas a ingresar.');
-        }
+        // Los pendientes de rondas cerradas conservan sus archivos en este teléfono.
+        // La recuperación por guardia los reintenta al volver a ingresar.
       }
       const response = await pedirApi(api, '/auth/guard-day/end', { method: 'POST' });
       if (!response.ok) {
@@ -103,10 +100,5 @@ export function GuardEndDay() {
       {busy ? 'Finalizando…' : 'Término de Jornada'}
     </button>
     {error ? <p role="alert">{error}</p> : null}
-    {puedeDejarPendiente ? (
-      <button className="secondary-button" type="button" disabled={busy} onClick={() => void end(true)}>
-        Terminar jornada con evidencia pendiente
-      </button>
-    ) : null}
   </div>;
 }

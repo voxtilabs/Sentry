@@ -3,6 +3,7 @@
 import { escribirJson, leerJson } from './guard-storage';
 import { ensureFreshSession } from './use-session-refresh';
 import { reflejarEnColaNativa } from './guard-native-outbox';
+import { fijarServerId } from './guard-photo-store';
 
 /**
  * La única puerta a la API desde la pantalla del guardia (#91, #92, #94).
@@ -264,6 +265,11 @@ export async function sincronizar(apiUrl: string): Promise<void> {
   notificar();
   try {
     const veredictos = await empujar(apiUrl, pendientes);
+    const eventos = new Set(pendientes.filter(operacion => operacion.type === 'event').map(operacion => operacion.clientId));
+    // Persiste el enlace de las fotos de novedades antes de retirar el evento de la cola.
+    await Promise.all(veredictos.map(async ({ clientId, serverId, status }) => {
+      if (status !== 'rechazado' && serverId && eventos.has(clientId)) await fijarServerId(clientId, serverId);
+    }));
     aplicarVeredictos(veredictos);
     fallos = 0;
     ultimoEnvioAt = new Date().toISOString();

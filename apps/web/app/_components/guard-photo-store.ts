@@ -63,6 +63,8 @@ interface RegistroFoto extends FotoPendiente {
   photoId?: string;
 }
 
+export type FotoTareaGuardada = FotoPendiente & { photoId?: string };
+
 /**
  * Reparte las pendientes entre las que ya se pueden subir (tienen `serverId`) y
  * las que todavía esperan que su novedad sincronice. Es lógica pura para poder
@@ -178,14 +180,11 @@ export async function fijarServerId(clientEventId: string, serverId: string): Pr
     () => conAlmacen<RegistroFoto | undefined>('readonly', (a) => a.get(clientEventId)),
     () => memoria.get(clientEventId),
   );
-  if (!registro) return;
-  await guardarFoto(
-    clientEventId,
-    registro.blob,
-    registro.takenAtDevice,
-    serverId,
-    registro.destino ?? 'evento',
-    registro.patrolId,
+  if (!registro || registro.serverId === serverId) return;
+  const actualizado = { ...registro, serverId };
+  await conRespaldo(
+    async () => { await conAlmacen('readwrite', (almacen) => almacen.put(actualizado)); },
+    () => { memoria.set(clientEventId, actualizado); },
   );
 }
 
@@ -200,7 +199,7 @@ export async function fijarServerId(clientEventId: string, serverId: string): Pr
  */
 export function leerFoto(
   clientEventId: string,
-): Promise<{ blob: Blob; takenAtDevice: string; destino: DestinoFoto; patrolId?: string; photoId?: string } | undefined> {
+): Promise<{ blob: Blob; takenAtDevice: string; destino: DestinoFoto; patrolId?: string; photoId?: string; serverId?: string } | undefined> {
   const leida = (registro: RegistroFoto | undefined) =>
     registro
       ? {
@@ -209,6 +208,7 @@ export function leerFoto(
           destino: registro.destino ?? ('evento' as const),
           ...(registro.patrolId ? { patrolId: registro.patrolId } : {}),
           ...(registro.photoId ? { photoId: registro.photoId } : {}),
+          ...(registro.serverId ? { serverId: registro.serverId } : {}),
         }
       : undefined;
   return conRespaldo(
@@ -281,6 +281,17 @@ export function listarPendientes(): Promise<FotoPendiente[]> {
       return registros.filter((r) => !r.photoId).map(metadatos);
     },
     () => Array.from(memoria.values()).filter((r) => !r.photoId).map(metadatos),
+  );
+}
+
+/** Incluye el acuse que pudo guardarse antes que el estado de la respuesta. */
+export function listarFotosDeTarea(patrolId: string): Promise<FotoTareaGuardada[]> {
+  const seleccion = (registros: RegistroFoto[]) => registros
+    .filter((foto) => foto.destino === 'tarea' && (!foto.patrolId || foto.patrolId === patrolId))
+    .map((foto) => ({ ...metadatos(foto), photoId: foto.photoId }));
+  return conRespaldo(
+    async () => seleccion(await conAlmacen<RegistroFoto[]>('readonly', (a) => a.getAll())),
+    () => seleccion(Array.from(memoria.values())),
   );
 }
 

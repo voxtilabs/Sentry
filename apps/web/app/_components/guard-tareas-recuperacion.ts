@@ -5,7 +5,7 @@ import { pedirApi } from './guard-outbox';
 import { sincronizarTareasGuardadas } from './guard-tareas-flujo';
 import { cargarEstadoTareas, modificarEstadoTareas, recuperarCapturasTareas, rehidratarTareasDurables,
   type ItemTarea, type EstadoTareas } from './guard-tareas-modelo';
-import { listarPendientes } from './guard-photo-store';
+import { listarFotosDeTarea, listarPendientes } from './guard-photo-store';
 import { mapaEscaneosRecuperados } from './guard-scan-recovery';
 import { EvidenciaRondaPendiente, enviarTareasAlTerminar } from './guard-round-finish';
 import { escribirJson, leerJson } from './guard-storage';
@@ -93,9 +93,9 @@ export async function recuperarTareasGuardadas(apiUrl: string, estados: readonly
         syncScans?: Array<{ clientScanId: string; scanId: string; checkpointId: string }> };
       if (signal?.aborted) break;
       if (body.template?.items) {
-        const pendientes = await listarPendientes();
+        const fotos = await listarFotosDeTarea(id);
         await modificarEstadoTareas(id, (actual) =>
-          recuperarCapturasTareas(actual, body.template!.items, body.syncScans ?? [], pendientes));
+          recuperarCapturasTareas(actual, body.template!.items, body.syncScans ?? [], fotos));
       }
       if (signal?.aborted) break;
       if (body.patrolStatus && ['completada', 'incompleta', 'vencida'].includes(body.patrolStatus)) {
@@ -128,7 +128,7 @@ export function useRecuperarTareasGuardadas(apiUrl: string, activePatrolId?: str
         const durables = await rehidratarTareasDurables();
         const estados = new Map(durables.map((e) => [e.patrolId, cargarEstadoTareas(e.patrolId)]));
         for (const estado of tareasGuardadasConTrabajo(window.localStorage)) estados.set(estado.patrolId, estado);
-        const fotosDeRondas=new Set((await listarPendientes()).filter(f=>f.destino!=='evento'&&f.patrolId).map(f=>f.patrolId!));
+        const fotosDeRondas=new Set((await listarPendientes()).flatMap(f=>f.patrolId?[f.patrolId]:[]));
         for(const id of fotosDeRondas)if(!estados.has(id))estados.set(id,cargarEstadoTareas(id));
         await recuperarTareasGuardadas(apiUrl, [...estados.values()].filter((e) => e.cola.length ||
           Object.values(e.borradores ?? {}).some((b) => b.fotos.some(f=>!f.photoId))||fotosDeRondas.has(e.patrolId)), activePatrolId,
