@@ -168,6 +168,30 @@ describe('TenantContextInterceptor', () => {
     expect(order).toEqual(['handler', 'commit', 'after-commit', 'release']);
   });
 
+  it('libera la conexión si falla el inicio de la transacción', async () => {
+    const error = new Error('BEGIN falló');
+    const runner = {
+      connect: jest.fn().mockResolvedValue(undefined),
+      startTransaction: jest.fn().mockRejectedValue(error),
+      isTransactionActive: true,
+      rollbackTransaction: jest.fn().mockResolvedValue(undefined),
+      release: jest.fn().mockResolvedValue(undefined),
+    };
+    const interceptor = new TenantContextInterceptor(
+      { createQueryRunner: () => runner } as unknown as DataSource,
+      new TenantContextService(),
+      { getAllAndOverride: () => false } as unknown as Reflector,
+      sinSoporte(),
+    );
+    const handle = jest.fn(() => of(null));
+
+    await expect(lastValueFrom(await interceptor.intercept(executionContext(TENANT_A), { handle })))
+      .rejects.toBe(error);
+    expect(handle).not.toHaveBeenCalled();
+    expect(runner.rollbackTransaction).toHaveBeenCalledTimes(1);
+    expect(runner.release).toHaveBeenCalledTimes(1);
+  });
+
   it('soporte auditado mantiene cache fail-safe sin tenant en ALS', async () => {
     const context = new TenantContextService();
     const runner = {

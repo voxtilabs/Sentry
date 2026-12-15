@@ -76,20 +76,24 @@ describe('recuperación tras cerrar una ronda y volver a la portada sin asignaci
     const almacenamiento = new Map<string, unknown>();
     jest.mocked(leerJson).mockImplementation(<T>(key: string, fallback: T) => (almacenamiento.get(key) ?? fallback) as T);
     jest.mocked(escribirJson).mockImplementation((key, data) => { almacenamiento.set(key, data); });
-    pedir.mockResolvedValueOnce(new Response(null, { status: 404 }))
+    pedir.mockResolvedValueOnce(new Response(JSON.stringify({ patrolIds: [] })))
+      .mockResolvedValueOnce(new Response(JSON.stringify({ patrolIds: [ajena] })))
       .mockResolvedValueOnce(new Response(JSON.stringify({ patrolStatus: 'completada' })))
-      .mockResolvedValueOnce(new Response(JSON.stringify({ patrolStatus: 'completada' })));
+      .mockResolvedValueOnce(new Response(JSON.stringify({ patrolIds: [] })));
     const estados = [pendiente(ajena)];
     const ahora = jest.spyOn(Date, 'now').mockReturnValue(1_000);
     try {
       await recuperarTareasGuardadas('/api', estados, undefined, { recoveryScope: 'empresa:guardia-A' });
       await recuperarTareasGuardadas('/api', estados, undefined, { recoveryScope: 'empresa:guardia-A' });
       expect(pedir).toHaveBeenCalledTimes(1);
+      expect(pedir).toHaveBeenNthCalledWith(1, '/api', '/checklists/patrols/recovery-scope',
+        expect.objectContaining({ method: 'POST', body: JSON.stringify({ patrolIds: [ajena] }) }));
       await recuperarTareasGuardadas('/api', estados, undefined, { recoveryScope: 'empresa:guardia-B' });
+      expect(pedir).toHaveBeenNthCalledWith(3, '/api', `/checklists/patrols/${ajena}/template?includeScanIds=true`);
       expect(enviarTareasAlTerminar).toHaveBeenCalledTimes(1);
       ahora.mockReturnValue(1_000 + 30 * 60_000);
       await recuperarTareasGuardadas('/api', estados, undefined, { recoveryScope: 'empresa:guardia-A' });
-      expect(pedir).toHaveBeenCalledTimes(3);
+      expect(pedir).toHaveBeenCalledTimes(4);
     } finally {
       ahora.mockRestore();
     }

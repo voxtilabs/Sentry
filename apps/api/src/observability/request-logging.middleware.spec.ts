@@ -1,3 +1,5 @@
+import { EventEmitter } from 'node:events';
+
 import type { NextFunction, Request, Response } from 'express';
 
 import { loggedPath, requestLogging } from './request-logging.middleware';
@@ -29,14 +31,11 @@ describe('requestLogging', () => {
     const token = 'b'.repeat(43);
     const write = jest.spyOn(process.stdout, 'write').mockReturnValue(true);
 
-    let finish = (): void => undefined;
-    const response = {
+    const response = Object.assign(new EventEmitter(), {
       statusCode: 303,
+      writableFinished: true,
       setHeader: jest.fn(),
-      once: (_event: string, callback: () => void) => {
-        finish = callback;
-      },
-    } as unknown as Response;
+    });
     const request = {
       method: 'GET',
       path: `/api/auth/handoff/${token}`,
@@ -44,12 +43,56 @@ describe('requestLogging', () => {
     } as unknown as Request;
     const next: NextFunction = jest.fn();
 
-    requestLogging(request, response, next);
-    finish();
-    const linea = String(write.mock.calls[0]?.[0] ?? '');
-    write.mockRestore();
+    try {
+      requestLogging(request, response as unknown as Response, next);
+      response.emit('finish');
+      response.emit('close');
+      expect(write).toHaveBeenCalledTimes(1);
+      const line = String(write.mock.calls[0]?.[0] ?? '');
+      expect(JSON.parse(line)).toMatchObject({
+        event: 'request_completed',
+        path: '/api/auth/handoff/:token',
+        status_code: 303,
+      });
+      expect(line).not.toContain(token);
+    } finally {
+      write.mockRestore();
+    }
+  });
 
-    expect(linea).toContain('/api/auth/handoff/:token');
-    expect(linea).not.toContain(token);
+  it.each([false, true])('correlaciona una conexión interrumpida con cuerpo completo=%s', (complete) => {
+    const write = jest.spyOn(process.stdout, 'write').mockReturnValue(true);
+    const response = Object.assign(new EventEmitter(), {
+      statusCode: 200,
+      writableFinished: false,
+      setHeader: jest.fn(),
+    });
+    const request = {
+      method: 'DELETE',
+      path: '/api/push/devices/token-privado',
+      header: () => 'request-id',
+      user: { tenant_id: 'tenant-id' },
+      complete,
+    } as unknown as Request;
+
+    try {
+      requestLogging(request, response as unknown as Response, jest.fn());
+      response.emit('close');
+      expect(write).toHaveBeenCalledTimes(1);
+      const line = String(write.mock.calls[0]?.[0] ?? '');
+      expect(JSON.parse(line)).toMatchObject({
+        event: 'request_aborted',
+        request_id: 'request-id',
+        tenant_id: 'tenant-id',
+        method: 'DELETE',
+        path: '/api/push/devices/:token',
+        status_code: null,
+        request_complete: complete,
+        duration_ms: expect.any(Number),
+      });
+      expect(line).not.toContain('token-privado');
+    } finally {
+      write.mockRestore();
+    }
   });
 });

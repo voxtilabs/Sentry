@@ -34,21 +34,29 @@ export function requestLogging(
 
   response.setHeader('x-request-id', requestId);
   requestLogContext.run(requestId, () => {
-    response.once('finish', () => {
+    const context = requestLogContext.current();
+    const logRequest = (finished: boolean) => {
       requestLogContext.setTenant(request.user?.tenant_id ?? null);
       process.stdout.write(
         `${JSON.stringify({
           timestamp: new Date().toISOString(),
           level: 'log',
-          event: 'request_completed',
+          event: finished ? 'request_completed' : 'request_aborted',
           request_id: requestId,
           tenant_id: request.user?.tenant_id ?? null,
           method: request.method,
           path: loggedPath(request.path),
-          status_code: response.statusCode,
+          status_code: finished ? response.statusCode : null,
+          ...(!finished && { request_complete: request.complete }),
+          tenant_connection_wait_ms: context.tenantConnectionWaitMs,
+          tenant_transaction_ms: context.tenantTransactionMs,
           duration_ms: Math.round(performance.now() - startedAt),
         })}\n`,
       );
+    };
+    response.once('finish', () => logRequest(true));
+    response.once('close', () => {
+      if (!response.writableFinished) logRequest(false);
     });
     next();
   });
