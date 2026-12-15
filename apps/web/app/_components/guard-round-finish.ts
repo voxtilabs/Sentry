@@ -8,6 +8,8 @@ import { sincronizarTareasGuardadas } from './guard-tareas-flujo';
 import { conSubidasAcotadas } from './guard-upload-pool';
 import { recuperarIdsParaEvidencia } from './guard-scan-recovery';
 
+export class EvidenciaRondaPendiente extends Error {}
+
 /** Persiste la intención antes de la red; un reinicio conserva el reintento. */
 export async function enviarTareasAlTerminar(apiUrl: string, patrolId: string,
   opciones: { permitirIncompletas?: boolean } = {}): Promise<void> {
@@ -26,17 +28,17 @@ export async function enviarTareasAlTerminar(apiUrl: string, patrolId: string,
   const scans = new Map(Object.values(registros).map((p) => [p.clientScanId, p.scanId]));
   await conSubidasAcotadas(fotos, async (foto) => {
     const id = foto.serverId ?? scans.get(foto.clientEventId);
-    if (!id) throw new Error('Espera a que se sincronicen los puntos de la ronda.');
+    if (!id) throw new EvidenciaRondaPendiente('Espera a que se sincronicen los puntos de la ronda.');
     await fijarServerId(foto.clientEventId, id);
     if (await subirFotoPersistida(apiUrl, foto.clientEventId, id) === false) {
-      throw new Error('La foto sigue guardada. Conéctate y vuelve a terminar la ronda para completar el envío.');
+      throw new EvidenciaRondaPendiente('La foto sigue guardada. Conéctate y vuelve a terminar la ronda para completar el envío.');
     }
   });
   await sincronizarTareasGuardadas(apiUrl, patrolId, registros);
   const tareas = cargarEstadoTareas(patrolId);
   if (tareas.cola.length || Object.values(tareas.borradores ?? {}).some((b) =>
     opciones.permitirIncompletas ? b.fotos.some(f => !f.photoId) : b.fotos.length)) {
-    throw new Error('Tus fotos y respuestas siguen guardadas. Conéctate y vuelve a terminar la ronda para completar el envío.');
+    throw new EvidenciaRondaPendiente('Tus fotos y respuestas siguen guardadas. Conéctate y vuelve a terminar la ronda para completar el envío.');
   }
   if(opciones.permitirIncompletas)await conSubidasAcotadas(
     Object.values(tareas.borradores??{}).flatMap(b=>b.fotos).filter(f=>f.photoId),

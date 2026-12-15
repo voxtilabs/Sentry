@@ -2,12 +2,12 @@ import { pedirApi } from './guard-outbox';
 import { sincronizarTareasGuardadas } from './guard-tareas-flujo';
 import { estadoTareasInicial, type EstadoTareas } from './guard-tareas-modelo';
 import { recuperarTareasGuardadas, tareasGuardadasConTrabajo } from './guard-tareas-recuperacion';
-import { enviarTareasAlTerminar } from './guard-round-finish';
+import { EvidenciaRondaPendiente, enviarTareasAlTerminar } from './guard-round-finish';
 import { escribirJson, leerJson } from './guard-storage';
 
 jest.mock('./guard-outbox', () => ({ pedirApi: jest.fn() }));
 jest.mock('./guard-tareas-flujo', () => ({ sincronizarTareasGuardadas: jest.fn() }));
-jest.mock('./guard-round-finish', () => ({ enviarTareasAlTerminar: jest.fn() }));
+jest.mock('./guard-round-finish', () => ({ ...jest.requireActual('./guard-round-finish'), enviarTareasAlTerminar: jest.fn() }));
 jest.mock('./guard-storage', () => ({ ...jest.requireActual('./guard-storage'), leerJson: jest.fn(), escribirJson: jest.fn() }));
 const pedir = jest.mocked(pedirApi), sincronizar = jest.mocked(sincronizarTareasGuardadas);
 const propia = 'a0000000-0000-4000-8000-000000000007';
@@ -22,6 +22,18 @@ describe('recuperación tras cerrar una ronda y volver a la portada sin asignaci
     pedir.mockResolvedValue(new Response(JSON.stringify({patrolStatus:'incompleta',syncScans:[]})));
     await recuperarTareasGuardadas('/api',[pendiente(propia)]);
     expect(enviarTareasAlTerminar).toHaveBeenCalledWith('/api',propia,{permitirIncompletas:true});
+  });
+  it('conserva una ronda cerrada con evidencia pendiente y sigue enviando las demás', async () => {
+    const estados = [pendiente(propia), pendiente(ajena)];
+    const antes = JSON.stringify(estados);
+    pedir.mockImplementation(async () => new Response(JSON.stringify({ patrolStatus: 'completada' })));
+    jest.mocked(enviarTareasAlTerminar)
+      .mockRejectedValueOnce(new EvidenciaRondaPendiente('Falta asociar una foto'))
+      .mockResolvedValueOnce(undefined);
+
+    await expect(recuperarTareasGuardadas('/api', estados)).resolves.toEqual(new Set([propia]));
+    expect(enviarTareasAlTerminar).toHaveBeenNthCalledWith(2, '/api', ajena, { permitirIncompletas: true });
+    expect(JSON.stringify(estados)).toBe(antes);
   });
   it('un borrador con foto ya recibida no se vuelve a reenviar para siempre',()=>{
     const estado={...estadoTareasInicial(propia),borradores:{tarea:{value:'',clientScanId:'scan',fotos:[{clientPhotoId:'foto',photoId:'recibo'}]}}};
