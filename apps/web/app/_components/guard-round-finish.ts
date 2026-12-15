@@ -26,9 +26,11 @@ export async function enviarTareasAlTerminar(apiUrl: string, patrolId: string,
       .filter((r) => r.clientScanId && (r.fotos?.some((f) => !f.photoId) || ('clientPhotoId' in r && r.clientPhotoId && !r.photoId)))
       .map((r) => r.clientScanId!)];
   const registros = await recuperarIdsParaEvidencia(apiUrl, patrolId, ronda.puntos, necesarios);
-  const scans = new Map(Object.values(registros).map((p) => [p.clientScanId, p.scanId]));
+  const scans = new Map(Object.values(registros).map((p) => [p.clientScanId, p]));
   const resultadoFotos = await conSubidasAcotadas(fotos, async (foto) => {
-    const id = foto.serverId ?? scans.get(foto.clientEventId);
+    const escaneo = scans.get(foto.clientEventId);
+    if (foto.checkpointId && escaneo?.checkpointId && foto.checkpointId !== escaneo.checkpointId) return null;
+    const id = foto.serverId ?? escaneo?.scanId;
     if (!id) return 'Espera a que se sincronicen los puntos de la ronda.';
     await fijarServerId(foto.clientEventId, id);
     if (await subirFotoPersistida(apiUrl, foto.clientEventId, id) === false) {
@@ -88,7 +90,9 @@ export async function cerrarRondaManualmente(apiUrl: string, patrolId: string,
 export async function confirmarTerminoDeRonda(apiUrl: string, patrolId: string,
   navegar: (path: string) => void, pedir: typeof pedirApi = pedirApi): Promise<void> {
   await enviarTareasAlTerminar(apiUrl, patrolId);
-  const response = await pedir(apiUrl, `/guard/patrols/${patrolId}/confirm-flow`, { method: 'POST' });
+  const response = await pedir(apiUrl, `/guard/patrols/${patrolId}/confirm-flow`, {
+    method: 'POST', signal: AbortSignal.timeout(15_000),
+  });
   if (!response.ok) {
     const body = await response.json().catch(() => null) as { message?: string } | null;
     throw new Error(typeof body?.message === 'string' ? body.message : 'No pudimos confirmar el cierre. Intenta nuevamente.');

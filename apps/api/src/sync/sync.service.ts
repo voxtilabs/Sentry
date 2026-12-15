@@ -5,6 +5,7 @@ import {
   Injectable,
   Logger,
   PayloadTooLargeException,
+  ServiceUnavailableException,
 } from '@nestjs/common';
 import type { PatrolRules } from '@sentrycore/shared';
 import { plainToInstance, type ClassConstructor } from 'class-transformer';
@@ -33,6 +34,7 @@ export interface SyncOperationResult {
   status: SyncOperationStatus;
   reason?: string;
   serverId?: string;
+  checkpointId?: string;
   /** Marca atrasada que quedo guardada, cuando la ronda ya estaba cerrada (#73). */
   lateScanId?: string;
   patrolClosed?: boolean;
@@ -42,6 +44,7 @@ interface Veredicto {
   status: SyncOperationStatus;
   reason?: string;
   serverId?: string;
+  checkpointId?: string;
   lateScanId?: string;
   patrolClosed?: boolean;
 }
@@ -296,6 +299,11 @@ export class SyncService {
       }),
     );
     const fallo = ejecucion.ok ? null : ejecucion.error;
+    if (fallo instanceof HttpException && fallo.getStatus() >= 500) throw fallo;
+    const codigo = (fallo as { code?: string } | null)?.code;
+    if (codigo === '40P01' || codigo === '40001' || codigo === '55P03') {
+      throw new ServiceUnavailableException('La sincronización se reintentará en unos instantes.');
+    }
     let veredicto: Veredicto = ejecucion.ok
       ? ejecucion.value
       : { status: 'rechazado', reason: motivo(fallo) };
@@ -384,7 +392,8 @@ export class SyncService {
       clientScanId: this.claveDeIdempotencia(operacion, 'clientScanId'),
     });
 
-    await this.verificarRondaCerrada(guardId, operacion.patrolId, payload, contexto);
+    const replay = await this.verificarRondaCerrada(guardId, operacion.patrolId, payload, contexto);
+    if (replay) return replay;
 
     const resultado = await this.guard.registerScan(operacion.patrolId, guardId, payload);
 
@@ -401,9 +410,8 @@ export class SyncService {
 
     return {
       status: resultado.replay ? 'duplicado' : 'aplicado',
-      // registerScan no devuelve el id del escaneo y el dispositivo lo necesita
-      // para colgarle la foto que tambien trae encolada.
-      serverId: await this.idDelEscaneo(operacion.patrolId, payload.clientScanId),
+      serverId: resultado.scanId ?? (await this.escaneoRegistrado(operacion.patrolId, payload.clientScanId))?.id,
+      ...(resultado.checkpoint?.id ? { checkpointId: resultado.checkpoint.id } : {}),
       ...(resultado.patrol ? { patrolClosed: esRondaCerrada(resultado.patrol.status) } : {}),
     };
   }
@@ -411,9 +419,9 @@ export class SyncService {
   /**
    * Ronda ya cerrada: quien gana lo decide late-scan.policy.ts (#73).
    *
-   * Se consulta ANTES de delegar porque registerScan contesta 409 y no deja
-   * rastro del escaneo: el guardia perderia una ronda entera hecha en un
-   * subterraneo solo porque la ronda vencio mientras no tenia señal.
+   * Un reenvío de una marca confirmada conserva su identificador aunque la
+   * ronda ya esté cerrada. Si se cierra entre esta lectura y la escritura,
+   * registerScan vuelve a comprobar el acuse bajo el bloqueo de la ronda.
    *
    * Si la ronda no existe o no es de este guardia, esto no decide nada: deja
    * que registerScan conteste su 404 y no duplica la semantica del error.
@@ -423,9 +431,13 @@ export class SyncService {
     patrolId: string,
     payload: CreateScanDto,
     contexto: ContextoDeLote,
-  ): Promise<void> {
+  ): Promise<Veredicto | undefined> {
     const ronda = await this.conflicts.rondaDeLaOperacion(patrolId, guardId);
     if (!ronda || !esRondaCerrada(ronda.status)) return;
+    const original = await this.escaneoRegistrado(patrolId, payload.clientScanId);
+    if (original) {
+      return { status: 'duplicado', serverId: original.id, checkpointId: original.checkpoint_id, patrolClosed: true };
+    }
     const estado = ronda.status;
 
     // El instante que se compara es el CORREGIDO por el desfase del reloj: con
@@ -523,12 +535,12 @@ export class SyncService {
     return instancia;
   }
 
-  private async idDelEscaneo(patrolId: string, clientScanId: string) {
-    const filas = await this.tenantContext.manager.query<Array<{ id: string }>>(
-      `SELECT id FROM scans WHERE patrol_id = $1 AND client_scan_id = $2`,
+  private async escaneoRegistrado(patrolId: string, clientScanId: string) {
+    const filas = await this.tenantContext.manager.query<Array<{ id: string; checkpoint_id: string }>>(
+      `SELECT id, checkpoint_id FROM scans WHERE patrol_id = $1 AND client_scan_id = $2`,
       [patrolId, clientScanId],
     );
-    return filas[0]?.id;
+    return filas[0];
   }
 
   private async leerBitacora(guardId: string, clientIds: readonly string[]) {
@@ -538,11 +550,15 @@ export class SyncService {
         status: SyncOperationStatus;
         reason: string | null;
         server_id: string | null;
+        checkpoint_id: string | null;
+        patrol_status: string | null;
       }>
     >(
-      `SELECT client_id, status, reason, server_id
-       FROM sync_operations
-       WHERE guard_id = $1 AND client_id = ANY($2::uuid[])`,
+      `SELECT o.client_id, o.status, o.reason, o.server_id, s.checkpoint_id, p.status AS patrol_status
+       FROM sync_operations o
+       LEFT JOIN scans s ON o.kind = 'scan' AND s.tenant_id = o.tenant_id AND s.id = o.server_id
+       LEFT JOIN patrols p ON p.tenant_id = s.tenant_id AND p.id = s.patrol_id AND p.guard_id = o.guard_id
+       WHERE o.guard_id = $1 AND o.client_id = ANY($2::uuid[])`,
       [guardId, [...clientIds]],
     );
 
@@ -553,6 +569,9 @@ export class SyncService {
           status: fila.status,
           ...(fila.reason ? { reason: fila.reason } : {}),
           ...(fila.server_id ? { serverId: fila.server_id } : {}),
+          ...(fila.patrol_status && fila.checkpoint_id ? {
+            checkpointId: fila.checkpoint_id, patrolClosed: esRondaCerrada(fila.patrol_status),
+          } : {}),
         },
       ]),
     );

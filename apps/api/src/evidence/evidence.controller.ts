@@ -70,7 +70,7 @@ export class EvidenceController {
     @Req() request: Autenticado,
   ) {
     if (!foto) throw new BadRequestException('Falta el archivo en el campo "foto"');
-    return this.evidence.storePhoto(params.scanId, request.user.sub, foto, input.takenAtDevice);
+    return this.evidence.storePhoto(params.scanId, request.user.sub, foto, input.takenAtDevice, input.checkpointId);
   }
 
   @Get('patrols/:patrolId/photos')

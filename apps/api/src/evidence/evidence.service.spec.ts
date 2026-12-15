@@ -220,6 +220,15 @@ describe('EvidenceService.requiresPhoto', () => {
 });
 
 describe('EvidenceService.storePhoto', () => {
+  it('rechaza la asociación de una foto a un punto distinto antes de guardar el archivo', async () => {
+    const manager = { query: jest.fn().mockResolvedValueOnce([{
+      id: 'scan-id', tenant_id: 'tenant', patrol_id: 'ronda', checkpoint_id: 'cp-1',
+    }]) };
+    await expect(servicio(manager).storePhoto('scan-id', 'guard-id', fotoPng(), undefined, 'cp-2'))
+      .rejects.toThrow('La foto se tomó para otro punto');
+    expect(manager.query).toHaveBeenCalledTimes(1);
+    expect(writeFile).not.toHaveBeenCalled();
+  });
   it('rechaza un mime que no es jpeg ni png, antes de tocar la base', async () => {
     const manager = { query: jest.fn() };
     const pdf: FotoSubida = {

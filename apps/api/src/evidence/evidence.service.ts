@@ -174,6 +174,7 @@ export class EvidenceService {
     guardId: string,
     archivo: FotoSubida,
     takenAtDevice?: string,
+    checkpointId?: string,
   ) {
     const rules = await this.rules.effective();
     const imagen = validarImagen(archivo, rules.photoMaxSizeMB);
@@ -196,6 +197,9 @@ export class EvidenceService {
     );
     const scan = scans[0];
     if (!scan) throw new NotFoundException('El escaneo no existe o no pertenece a tus rondas');
+    if (checkpointId && scan.checkpoint_id !== checkpointId) {
+      throw new ConflictException('La foto se tomó para otro punto de la ronda');
+    }
 
     const { sha256 } = imagen;
     const takenAtLimpio = takenAtDevice?.trim() || null;

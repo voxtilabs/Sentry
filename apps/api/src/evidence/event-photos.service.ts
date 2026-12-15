@@ -1,7 +1,8 @@
 import { ConflictException, ForbiddenException, Injectable, NotFoundException } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
-import { mkdir, rm, writeFile } from 'node:fs/promises';
-import { join } from 'node:path';
+import { randomUUID } from 'node:crypto';
+import { mkdir, rename, rm, writeFile } from 'node:fs/promises';
+import { dirname, join } from 'node:path';
 
 import type { AuthenticatedUser } from '../auth/auth.guard';
 import { TenantContextService } from '../database/tenant-context/tenant-context.service';
@@ -55,11 +56,44 @@ export class EventPhotosService {
     const evento = eventos[0];
     if (!evento) throw new NotFoundException('La novedad no existe o no la reportaste tu');
 
-    const duplicadas = await this.tenantContext.manager.query<Array<{ id: string }>>(
-      `SELECT id FROM event_photos WHERE sha256 = $1`,
+    const takenAtLimpio = takenAtDevice?.trim() || null;
+    const publicarArchivo = async (ruta: string) => {
+      const destino = join(this.evidencePath, ruta);
+      const temporal = `${destino}.${randomUUID()}.tmp`;
+      await mkdir(dirname(destino), { recursive: true });
+      try {
+        await writeFile(temporal, archivo.buffer);
+        await rename(temporal, destino);
+      } catch (error) {
+        await rm(temporal, { force: true }).catch(() => undefined);
+        throw error;
+      }
+    };
+    const buscarPrevia = async () => (await this.tenantContext.manager.query<Array<{
+      id: string; event_id: string; storage_path: string; mime_type: string;
+      size_bytes: string | number; width: number; height: number;
+      taken_at_device: Date | null; created_at: Date;
+    }>>(
+      `SELECT id, event_id, storage_path, mime_type, size_bytes, width, height,
+              taken_at_device, created_at FROM event_photos WHERE sha256 = $1`,
       [imagen.sha256],
-    );
-    if (duplicadas.length) throw new ConflictException(FOTO_REUSADA);
+    ))[0];
+    const resolverPrevia = async (previa: NonNullable<Awaited<ReturnType<typeof buscarPrevia>>>, rutaPublicada?: string) => {
+      if (previa.event_id !== eventId || !takenAtLimpio || !previa.taken_at_device ||
+          new Date(previa.taken_at_device).getTime() !== new Date(takenAtLimpio).getTime()) {
+        throw new ConflictException(FOTO_REUSADA);
+      }
+      // Una carga que perdió la respuesta puede recuperar también un archivo
+      // borrado por la carrera de versiones anteriores.
+      if (previa.storage_path !== rutaPublicada) await publicarArchivo(previa.storage_path);
+      return {
+        id: previa.id, eventId, mimeType: previa.mime_type, sizeBytes: Number(previa.size_bytes),
+        width: previa.width, height: previa.height, sha256: imagen.sha256,
+        takenAtDevice: takenAtLimpio, createdAt: previa.created_at,
+      };
+    };
+    const previa = await buscarPrevia();
+    if (previa) return resolverPrevia(previa);
 
     // Ruta RELATIVA a EVIDENCE_PATH: mover el volumen no invalida las filas.
     const rutaRelativa = join(
@@ -69,13 +103,9 @@ export class EventPhotosService {
       `${imagen.sha256}.${imagen.extension}`,
     );
     const rutaAbsoluta = join(this.evidencePath, rutaRelativa);
-    await mkdir(join(this.evidencePath, evento.tenant_id, CARPETA_NOVEDADES, eventId), {
-      recursive: true,
-    });
-    await writeFile(rutaAbsoluta, archivo.buffer);
+    await publicarArchivo(rutaRelativa);
 
     const pesoBytes = Math.max(archivo.size, archivo.buffer.length);
-    const takenAtLimpio = takenAtDevice?.trim() || null;
     const insertadas = await this.tenantContext.manager.query<
       Array<{ id: string; created_at: Date }>
     >(
@@ -98,9 +128,12 @@ export class EventPhotosService {
     );
     const foto = insertadas[0];
     if (!foto) {
-      // Carrera: otra subida del mismo contenido gano entre el chequeo y el
-      // INSERT. Mismo veredicto que el pre-chequeo, sin archivo huerfano.
-      await rm(rutaAbsoluta, { force: true });
+      // Dos reintentos de la misma novedad comparten la ruta del archivo.
+      const ganadora = await buscarPrevia();
+      if (ganadora && ganadora.storage_path !== rutaRelativa) {
+        await rm(rutaAbsoluta, { force: true });
+      }
+      if (ganadora) return resolverPrevia(ganadora, rutaRelativa);
       throw new ConflictException(FOTO_REUSADA);
     }
 

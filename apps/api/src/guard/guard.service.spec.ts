@@ -385,6 +385,24 @@ describe('GuardService.registerScan', () => {
     ...extra,
   });
 
+  it('reconoce el escaneo original al reenviarlo por la ruta directa después del cierre', async () => {
+    const manager = { query: jest.fn()
+      .mockResolvedValueOnce([{ ...PATROL, status: 'completada', compliance_pct: '100' }])
+      .mockResolvedValueOnce([
+        { id: 'scan-1', checkpoint_id: 'cp-1', client_scan_id: dto().clientScanId,
+          anomalies: [], name: 'Acceso', kind: 'normal' },
+        { id: 'scan-2', checkpoint_id: 'cp-2', client_scan_id: 'otro', anomalies: [] },
+      ])
+      .mockResolvedValue([]) };
+    const service = new GuardService({ manager } as unknown as TenantContextService,
+      sinCorreo(), sinReglas(), sinEscalamiento(), sinPuertaGps(), sinEnvioInforme());
+    await expect(service.registerScan('patrol-id', 'guard-id', dto())).resolves.toMatchObject({
+      replay: true, scanId: 'scan-1', checkpoint: { id: 'cp-1' },
+      progress: { scanned: 2, expected: 2 }, patrol: { status: 'completada', compliancePct: 100 },
+    });
+    expect(manager.query.mock.calls.some(([sql]) => /INSERT INTO (scans|late_scans)/.test(sql))).toBe(false);
+  });
+
   it('cierra la ronda sola al escanear el punto de cierre, con su cumplimiento', async () => {
     const manager = { query: jest.fn() };
     manager.query
@@ -494,6 +512,7 @@ describe('GuardService.registerScan', () => {
         started_at: new Date(Date.now() - 9 * 3_600_000), // 9 h > 480 min
       }])
       .mockResolvedValueOnce([]) // UPDATE a vencida
+      .mockResolvedValueOnce([]) // no hay un escaneo previo confirmado
       .mockResolvedValueOnce([]); // INSERT en late_scans
     const service = new GuardService({ manager } as unknown as TenantContextService, sinCorreo(), sinReglas(), sinEscalamiento(), sinPuertaGps(), sinEnvioInforme());
 

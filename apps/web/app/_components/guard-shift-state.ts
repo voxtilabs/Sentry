@@ -364,12 +364,28 @@ export function aplicarVeredictos(
   estado: EstadoRonda,
   veredictos: readonly VeredictoSync[],
 ): EstadoRonda {
-  let siguiente = estado;
+  const exitosos = new Map(veredictos.filter(v => v.status !== 'rechazado' && v.checkpointId)
+    .map(v => [v.clientId, v.checkpointId]));
+  const puntosLocales = { ...estado.puntos };
+  const movimientos = new Map<string, RegistroPunto>();
+  for (const [checkpointId, registro] of Object.entries(estado.puntos)) {
+    const confirmado = exitosos.get(registro.clientScanId);
+    if (!confirmado || confirmado === checkpointId) continue;
+    movimientos.set(registro.clientScanId, registro);
+    delete puntosLocales[checkpointId];
+  }
+  let siguiente = { ...estado, puntos: puntosLocales };
 
   for (const veredicto of veredictos) {
     const confirmado = veredicto.status !== 'rechazado';
-
     const puntos = { ...siguiente.puntos };
+    const movido = confirmado && movimientos.get(veredicto.clientId);
+    if (movido && veredicto.checkpointId) {
+      puntos[veredicto.checkpointId] ??= {
+        ...movido, confirmado: true, scanId: veredicto.serverId,
+        fotoRequerida: undefined, fotoSubida: undefined,
+      };
+    }
     for (const [checkpointId, registro] of Object.entries(puntos)) {
       if (registro.clientScanId !== veredicto.clientId) continue;
       if (confirmado) {
@@ -391,7 +407,8 @@ export function aplicarVeredictos(
         : novedad,
     );
 
-    const cierre = resolverCierre(siguiente.cierre, veredicto.clientId, confirmado && veredicto.patrolClosed !== false);
+    const cierre = resolverCierre(siguiente.cierre, veredicto.clientId,
+      confirmado && (veredicto.patrolClosed === true || (!movido && veredicto.patrolClosed !== false)));
     siguiente = {
       patrolId: siguiente.patrolId,
       puntos,

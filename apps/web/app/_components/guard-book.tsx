@@ -81,7 +81,7 @@ export function GuardBook({ apiUrl }: { apiUrl: string }) {
       if (input.foto) await guardarFoto(clientEventId, await procesarFoto(input.foto), reportedAt, null, 'evento');
       const result = await enviarNovedad(apiUrl, { clientEventId, reportedAt, criticality: input.criticidad, text: input.texto });
       if (result.clase === 'rechazado') {
-        await borrarFoto(clientEventId);
+        if (!result.conservarEvidencia) await borrarFoto(clientEventId);
         setMessage(result.mensaje);
       } else if (result.clase === 'encolado') {
         setMessage('Novedad guardada. Se enviará cuando vuelva la conexión.');

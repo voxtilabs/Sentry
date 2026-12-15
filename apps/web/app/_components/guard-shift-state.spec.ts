@@ -184,6 +184,29 @@ describe('aplicarVeredictos y la foto del escaneo encolado', () => {
     expect(estado.puntos['cp-1']).toMatchObject({ confirmado: true, scanId: 'scan-original' });
   });
 
+  it('corrige el punto provisional sin trasladarle la evidencia a la etiqueta real', () => {
+    const estado = aplicarVeredictos(encolado, [
+      { clientId: 'cli-1', status: 'aplicado', serverId: 'scan-99', checkpointId: 'cp-2' },
+    ]);
+    expect(estado.puntos['cp-1']).toBeUndefined();
+    expect(estado.puntos['cp-2']).toMatchObject({ confirmado: true, scanId: 'scan-99' });
+    expect(estado.puntos['cp-2']?.fotoRequerida).toBeUndefined();
+    expect(estado.puntos['cp-2']?.fotoSubida).toBeUndefined();
+  });
+
+  it('conserva ambas marcas cuando dos puntos provisionales se corrigen en orden inverso', () => {
+    const dosPuntos = registrarEscaneo(encolado, {
+      checkpointId: 'cp-2', clientScanId: 'cli-2', anomalias: [], confirmado: false,
+      scannedAt: '2026-08-05T03:02:00.000Z', metodo: 'nfc',
+    });
+    const estado = aplicarVeredictos(dosPuntos, [
+      { clientId: 'cli-1', status: 'aplicado', serverId: 'scan-1', checkpointId: 'cp-2' },
+      { clientId: 'cli-2', status: 'aplicado', serverId: 'scan-2', checkpointId: 'cp-1', patrolClosed: true },
+    ]);
+    expect(estado.puntos['cp-1']).toMatchObject({ confirmado: true, scanId: 'scan-2' });
+    expect(estado.puntos['cp-2']).toMatchObject({ confirmado: true, scanId: 'scan-1' });
+  });
+
   it('un escaneo rechazado se lleva el punto y su deuda de foto', () => {
     const estado = aplicarVeredictos(encolado, [{ clientId: 'cli-1', status: 'rechazado' }]);
     expect(estado.puntos['cp-1']).toBeUndefined();

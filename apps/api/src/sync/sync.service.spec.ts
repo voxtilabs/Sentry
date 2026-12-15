@@ -48,6 +48,7 @@ interface RondaMock {
 interface Escenario {
   bitacora?: Bitacora[];
   scanId?: string;
+  scanPrevio?: { id: string; checkpoint_id: string };
   ronda?: RondaMock;
   /** Marcas de tiempo que devuelve el INSERT de la medicion de reloj. */
   reloj?: { device: string; server: string };
@@ -64,7 +65,7 @@ interface Escenario {
  */
 function consultas(escenario: Escenario = {}): jest.Mock {
   return jest.fn(async (sql: string) => {
-    if (sql.includes('SELECT client_id')) return escenario.bitacora ?? [];
+    if (sql.includes('FROM sync_operations o')) return escenario.bitacora ?? [];
     if (sql.includes('INSERT INTO device_clock_readings')) {
       return escenario.reloj
         ? [
@@ -77,7 +78,12 @@ function consultas(escenario: Escenario = {}): jest.Mock {
     }
     if (sql.includes('FROM patrols')) return escenario.ronda ? [escenario.ronda] : [];
     if (sql.includes('INSERT INTO late_scans')) return [{ id: 'marca-atrasada-1' }];
-    if (sql.includes('FROM scans')) return [{ id: escenario.scanId ?? 'scan-servidor' }];
+    if (sql.includes('FROM scans')) {
+      if (['completada', 'incompleta', 'vencida'].includes(escenario.ronda?.status ?? '')) {
+        return escenario.scanPrevio ? [escenario.scanPrevio] : [];
+      }
+      return [{ id: escenario.scanId ?? 'scan-servidor' }];
+    }
     // SAVEPOINT, RELEASE, ROLLBACK TO y el INSERT ... DO NOTHING no devuelven filas.
     return /^\s*UPDATE/i.test(sql) ? [[], 0] : [];
   });
@@ -350,6 +356,32 @@ describe('SyncService — sincronizacion en lote (#14)', () => {
       status: 'duplicado',
       serverId: 'scan-9',
     });
+  });
+
+  it('reconoce el último escaneo si se perdió su respuesta después de cerrar', async () => {
+    const query = consultas({
+      ronda: { status: 'completada', closed_at: new Date(), scheduled_end_at: new Date(),
+        site_id: 'recinto', server_now: new Date() },
+      scanPrevio: { id: 'escaneo-original', checkpoint_id: 'punto-final' },
+    });
+    const guard = guardiaQueEscanea();
+    const respuesta = await servicio(query, guard).pushBatch('guard-id', {
+      operations: [escaneo(OP1, ESCANEO_VALIDO)],
+    });
+    expect(respuesta.results).toEqual([{ clientId: OP1, status: 'duplicado',
+      serverId: 'escaneo-original', checkpointId: 'punto-final', patrolClosed: true }]);
+    expect(guard.registerScan).not.toHaveBeenCalled();
+    expect(query.mock.calls.some(([sql]) => /INSERT INTO late_scans/.test(sql))).toBe(false);
+  });
+
+  it('un bloqueo transitorio de PostgreSQL permite reintentar el lote', async () => {
+    const query = consultas();
+    const guard = guardiaQueEscanea();
+    guard.registerScan.mockRejectedValueOnce(Object.assign(new Error('bloqueo'), { code: '40P01' }));
+    await expect(servicio(query, guard).pushBatch('guard-id', {
+      operations: [escaneo(OP1, ESCANEO_VALIDO)],
+    })).rejects.toMatchObject({ status: 503 });
+    expect(query.mock.calls.some(([sql]) => /INSERT INTO sync_operations/.test(sql))).toBe(false);
   });
 });
 
