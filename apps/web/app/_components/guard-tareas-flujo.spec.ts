@@ -1,4 +1,4 @@
-import { guardarFoto, leerFoto, _reiniciarMemoria, anotarReciboFotoTarea, listarPendientes } from './guard-photo-store';
+import { guardarFoto, leerFoto, _reiniciarMemoria, anotarReciboFotoTarea, listarFotosDeTarea, listarPendientes } from './guard-photo-store';
 import { adoptarFotosDeTareas, sincronizarTareasGuardadas } from './guard-tareas-flujo';
 import { subirFotoDeTarea, enviarRespuestasDeTareas } from './guard-outbox';
 import { cargarEstadoTareas, guardarEstadoTareas, responderTarea, estadoTareasInicial, _reiniciarTareasDurables,
@@ -106,6 +106,43 @@ describe('fotos y cola de tareas al finalizar sin pérdida de evidencia', () => 
     expect(recuperada.borradores?.tarea?.fotos).toHaveLength(2);
     expect(recuperarCapturasTareas(base, [item, { ...item, id: 'otra' }], scans, fotos)).toEqual(base);
     expect(recuperarCapturasTareas(base, [{ ...tarea, responseType: 'texto' }], scans, fotos).cola).toEqual([]);
+  });
+  it('recupera un recibo perdido y envía la otra foto aunque el UUID local del escaneo ya no coincida', async () => {
+    await guardarDosFotos();
+    await anotarReciboFotoTarea('foto-1', 'recibo-previo');
+    await guardarFoto('foto-2', new Blob(['foto-2']), 'foto-2', 'servidor-scan', 'tarea', 'ronda');
+    const base = cargarEstadoTareas('ronda');
+    const respondida = responderTarea(base, { item: tarea, value: 'no', respondidaAt: 'ahora',
+      clientScanId: 'cliente-anterior', fotos: base.borradores!.tarea!.fotos });
+    const scans = [{ ...registros.punto, checkpointId: 'punto' }];
+    await guardarEstadoTareas(recuperarCapturasTareas(respondida, [tarea], scans, await listarFotosDeTarea('ronda')));
+    await sincronizarTareasGuardadas('/api', 'ronda', registros);
+
+    expect(subir).toHaveBeenCalledTimes(1);
+    expect(subir).toHaveBeenCalledWith('/api', 'servidor-scan', expect.any(Blob), 'foto-2');
+    expect(enviar).toHaveBeenCalledWith('/api', 'ronda', [{ itemId: 'tarea', value: 'no', photoIds: ['recibo-previo', 'foto-2'] }]);
+    expect(await listarFotosDeTarea('ronda')).toEqual([]);
+  });
+  it('usa el escaneo guardado al repetir un punto y conserva las fotos de asociación ambigua', () => {
+    const estado = responderTarea(estadoTareasInicial('ronda'), { item: tarea, value: 'si', respondidaAt: 'ahora',
+      clientScanId: 'cliente-anterior', fotos: [{ clientPhotoId: 'captura' }] });
+    const scans = [
+      { clientScanId: 'primero', scanId: 'scan-1', checkpointId: 'punto' },
+      { clientScanId: 'segundo', scanId: 'scan-2', checkpointId: 'punto' },
+    ];
+    const foto = { clientEventId: 'captura', serverId: 'scan-2', destino: 'tarea' };
+    expect(recuperarCapturasTareas(estado, [tarea], scans, [foto]).cola[0]?.clientScanId).toBe('segundo');
+    expect(recuperarCapturasTareas(estado, [tarea], scans, [{ ...foto, serverId: null }])).toEqual(estado);
+    expect(recuperarCapturasTareas(estado, [tarea], scans.slice(0, 1), [{ ...foto, serverId: null }])).toEqual(estado);
+    expect(recuperarCapturasTareas(estado, [tarea], scans.slice(0, 1), [foto]).cola[0]?.clientScanId).toBe('');
+    const otroPunto = [{ clientScanId: 'cliente-anterior', scanId: 'scan-3', checkpointId: 'otro' }];
+    expect(recuperarCapturasTareas(estado, [tarea], otroPunto, []).cola[0]?.clientScanId).toBe('');
+  });
+  it('no asigna el recibo que quedó tras confirmar otra tarea del mismo punto', () => {
+    const estado = { ...estadoTareasInicial('ronda'), enviadas: ['anterior'] };
+    const scans = [{ ...registros.punto, checkpointId: 'punto' }];
+    const recibos = [{ clientEventId: 'captura-confirmada', serverId: 'servidor-scan', destino: 'tarea', photoId: 'recibo' }];
+    expect(recuperarCapturasTareas(estado, [tarea, { ...tarea, id: 'anterior' }], scans, recibos)).toEqual(estado);
   });
   it('sube cada foto antes de responder y espera la pregunta para completar la tarea', async () => {
     await guardarDosFotos();

@@ -411,15 +411,18 @@ export function fotosDeTareaAdoptables(
   return adoptables;
 }
 
-/** Repara capturas anteriores al diario durable solo cuando su tarea es inequívoca. */
+/** Recupera el vínculo y el recibo de las capturas antes de reintentar el envío. */
 export function recuperarCapturasTareas(estado: EstadoTareas, items: readonly ItemTarea[],
   scans: readonly { clientScanId: string; scanId: string; checkpointId: string }[],
-  fotos: readonly { clientEventId: string; serverId: string | null; destino: string }[]): EstadoTareas {
+  fotos: readonly { clientEventId: string; serverId: string | null; destino: string; photoId?: string }[]): EstadoTareas {
   let siguiente = estado;
+  const fotosDeTarea = new Map(fotos.filter(f => f.destino === 'tarea').map(f => [f.clientEventId, f]));
+  const puntoDeTarea = new Map(items.map(item => [item.id, item.checkpointId]));
   const usadas = new Set([...estado.cola.flatMap((r) => r.fotos?.map((f) => f.clientPhotoId) ?? (r.clientPhotoId ? [r.clientPhotoId] : [])),
     ...Object.values(estado.borradores ?? {}).flatMap((b) => b.fotos.map((f) => f.clientPhotoId))]);
   for (const foto of fotos) {
-    if (foto.destino !== 'tarea' || usadas.has(foto.clientEventId)) continue;
+    // Un recibo huérfano puede pertenecer a una tarea ya enviada.
+    if (foto.destino !== 'tarea' || foto.photoId || usadas.has(foto.clientEventId)) continue;
     const scan = scans.find((s) => s.scanId === foto.serverId);
     if (!scan) continue;
     const candidatas = items.filter((i) => i.checkpointId === scan.checkpointId &&
@@ -436,6 +439,48 @@ export function recuperarCapturasTareas(estado: EstadoTareas, items: readonly It
       : { ...siguiente, borradores: { ...siguiente.borradores, [item.id]: { ...borrador, fotos: nuevas } } };
     usadas.add(foto.clientEventId);
   }
+
+  const recuperarEscaneo = (checkpointId: string | null | undefined, clientScanId: string | undefined,
+    ids: readonly string[]) => {
+    if (!checkpointId || !ids.length) return clientScanId;
+    const vinculados = new Set(ids.flatMap(id => {
+      const guardado = fotosDeTarea.get(id)?.serverId;
+      return guardado ? [guardado] : [];
+    }));
+    if (vinculados.size > 0) {
+      if (vinculados.size !== 1) return '';
+      return scans.find(scan => scan.checkpointId === checkpointId && vinculados.has(scan.scanId))
+        ?.clientScanId ?? '';
+    }
+    const confirmado = scans.find(scan => scan.clientScanId === clientScanId);
+    if (confirmado && confirmado.checkpointId !== checkpointId) return '';
+    if (clientScanId?.startsWith('desde-servidor:') && clientScanId !== `desde-servidor:${checkpointId}`) return '';
+    // Otro escaneo del mismo punto puede estar aún en la cola offline.
+    return clientScanId;
+  };
+
+  siguiente = {
+    ...siguiente,
+    cola: siguiente.cola.map(respuesta => ({
+      ...respuesta,
+      clientScanId: recuperarEscaneo(
+        puntoDeTarea.get(respuesta.itemId) === respuesta.checkpointId ? respuesta.checkpointId : undefined,
+        respuesta.clientScanId,
+        respuesta.fotos?.map(f => f.clientPhotoId) ?? (respuesta.clientPhotoId ? [respuesta.clientPhotoId] : []),
+      ),
+    })),
+    ...(siguiente.borradores ? { borradores: Object.fromEntries(Object.entries(siguiente.borradores)
+      .map(([id, borrador]) => [id, {
+        ...borrador,
+        clientScanId: recuperarEscaneo(puntoDeTarea.get(id), borrador.clientScanId,
+          borrador.fotos.map(f => f.clientPhotoId)) ?? borrador.clientScanId,
+      }])) } : {}),
+  };
+  for (const id of usadas) {
+    const recibo = fotosDeTarea.get(id)?.photoId;
+    if (recibo) siguiente = anotarFotoDeTarea(siguiente, id, recibo);
+  }
+
   for (const item of items) {
     const borrador = siguiente.borradores?.[item.id];
     if (!borrador || siguiente.enviadas.includes(item.id)) continue;

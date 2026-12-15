@@ -1,12 +1,12 @@
 import { enviarTareasAlTerminar } from './guard-round-finish';
-import { pedirApi, subirFotoDeTarea, enviarRespuestasDeTareas } from './guard-outbox';
+import { pedirApi, subirFotoDeTarea, subirFotoNovedad, enviarRespuestasDeTareas } from './guard-outbox';
 import { guardarFoto, listarPendientes, _reiniciarMemoria } from './guard-photo-store';
 import { estadoInicial, guardarEstadoRonda } from './guard-shift-state';
 import { cargarEstadoTareas, guardarEstadoTareas, estadoTareasInicial, responderTarea,
   _reiniciarTareasDurables, type ItemTarea } from './guard-tareas-modelo';
 
 jest.mock('./guard-outbox', () => ({ pedirApi: jest.fn(), sincronizar: jest.fn(),
-  subirFotoDeTarea: jest.fn(), enviarRespuestasDeTareas: jest.fn() }));
+  subirFotoDeTarea: jest.fn(), subirFotoNovedad: jest.fn(), enviarRespuestasDeTareas: jest.fn() }));
 const original = globalThis.window;
 const tarea: ItemTarea = { id: 'tarea', checkpointId: 'punto', position: 1, label: 'Acceso cerrado',
   responseType: 'si_no', requiresPhoto: true, requiresPhotoOnFail: false, photoMinCount: 1, photoMaxCount: 3 };
@@ -68,4 +68,28 @@ it('no reasigna un UUID local desconocido a otro escaneo del mismo punto', async
   await expect(enviarTareasAlTerminar('/api', 'ronda')).rejects.toThrow('siguen guardadas');
   expect(subirFotoDeTarea).not.toHaveBeenCalled();
   expect(await listarPendientes()).toHaveLength(1);
+});
+
+it('al recuperar una ronda cerrada reintenta las fotos de sus novedades y conserva las ajenas', async () => {
+  await guardarFoto('novedad-local', new Blob(['evidencia']), 'captura', 'evento-propio', 'evento', 'ronda');
+  await guardarFoto('novedad-de-otra-ronda', new Blob(['otra']), 'captura', 'evento-ajeno', 'evento', 'otra');
+  jest.mocked(subirFotoNovedad).mockResolvedValue(true);
+
+  await enviarTareasAlTerminar('/api', 'ronda', { permitirIncompletas: true });
+
+  expect(subirFotoNovedad).toHaveBeenCalledTimes(1);
+  expect(subirFotoNovedad).toHaveBeenCalledWith('/api', 'evento-propio', expect.any(Blob), 'captura');
+  expect((await listarPendientes()).map(f => f.clientEventId)).toEqual(['novedad-de-otra-ronda']);
+});
+
+it('reintenta las novedades aunque otra foto siga esperando su escaneo', async () => {
+  await guardarFoto('punto-sin-escaneo', new Blob(['punto']), 'captura', null, 'escaneo', 'ronda');
+  await guardarFoto('novedad-lista', new Blob(['novedad']), 'captura', 'evento-propio', 'evento', 'ronda');
+  jest.mocked(pedirApi).mockResolvedValue(new Response(JSON.stringify({ syncScans: [] })));
+  jest.mocked(subirFotoNovedad).mockResolvedValue(true);
+
+  await expect(enviarTareasAlTerminar('/api', 'ronda', { permitirIncompletas: true }))
+    .rejects.toThrow('Espera a que se sincronicen los puntos');
+  expect(subirFotoNovedad).toHaveBeenCalledTimes(1);
+  expect((await listarPendientes()).map(f => f.clientEventId)).toEqual(['punto-sin-escaneo']);
 });

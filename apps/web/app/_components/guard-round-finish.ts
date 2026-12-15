@@ -17,7 +17,8 @@ export async function enviarTareasAlTerminar(apiUrl: string, patrolId: string,
   await sincronizar(apiUrl);
   const ronda = cargarEstadoRonda(patrolId);
   const idsLocales = new Set(Object.values(ronda.puntos).map((p) => p.clientScanId));
-  const fotos = (await listarPendientes()).filter((f) =>
+  const pendientes = await listarPendientes();
+  const fotos = pendientes.filter((f) =>
     f.destino === 'escaneo' && (idsLocales.has(f.clientEventId) || f.patrolId === patrolId));
   const estadoTareas = cargarEstadoTareas(patrolId);
   const necesarios = [...fotos.filter((f) => !f.serverId).map((f) => f.clientEventId),
@@ -26,15 +27,26 @@ export async function enviarTareasAlTerminar(apiUrl: string, patrolId: string,
       .map((r) => r.clientScanId!)];
   const registros = await recuperarIdsParaEvidencia(apiUrl, patrolId, ronda.puntos, necesarios);
   const scans = new Map(Object.values(registros).map((p) => [p.clientScanId, p.scanId]));
-  await conSubidasAcotadas(fotos, async (foto) => {
+  const resultadoFotos = await conSubidasAcotadas(fotos, async (foto) => {
     const id = foto.serverId ?? scans.get(foto.clientEventId);
-    if (!id) throw new EvidenciaRondaPendiente('Espera a que se sincronicen los puntos de la ronda.');
+    if (!id) return 'Espera a que se sincronicen los puntos de la ronda.';
     await fijarServerId(foto.clientEventId, id);
     if (await subirFotoPersistida(apiUrl, foto.clientEventId, id) === false) {
-      throw new EvidenciaRondaPendiente('La foto sigue guardada. Conéctate y vuelve a terminar la ronda para completar el envío.');
+      return 'La foto sigue guardada. Conéctate y vuelve a terminar la ronda para completar el envío.';
     }
+    return null;
   });
   await sincronizarTareasGuardadas(apiUrl, patrolId, registros);
+  if (opciones.permitirIncompletas) {
+    const eventos = new Set(ronda.novedades.map(novedad => novedad.clientEventId));
+    const fotosDeNovedad = pendientes.filter(foto => foto.destino === 'evento' &&
+      (foto.patrolId ? foto.patrolId === patrolId : eventos.has(foto.clientEventId)));
+    await conSubidasAcotadas(fotosDeNovedad, async (foto) => {
+      if (foto.serverId) await subirFotoPersistida(apiUrl, foto.clientEventId, foto.serverId);
+    });
+  }
+  const fotoPendiente = resultadoFotos.find(resultado => resultado !== null);
+  if (fotoPendiente) throw new EvidenciaRondaPendiente(fotoPendiente);
   const tareas = cargarEstadoTareas(patrolId);
   if (tareas.cola.length || Object.values(tareas.borradores ?? {}).some((b) =>
     opciones.permitirIncompletas ? b.fotos.some(f => !f.photoId) : b.fotos.length)) {

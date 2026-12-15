@@ -51,6 +51,7 @@ export async function subirFotoDeTareaGuardada(
       idsDeFotoDeTarea.set(clientPhotoId, guardada.photoId);
       return true;
     }
+    if (guardada.serverId && guardada.serverId !== scanId) return false;
     // La hora de CAPTURA que quedó con la foto, no la de ahora: esta subida
     // puede ocurrir horas después, al recuperar señal.
     const resultado = await subirFotoDeTarea(
