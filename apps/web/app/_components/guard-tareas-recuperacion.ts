@@ -7,7 +7,7 @@ import { cargarEstadoTareas, modificarEstadoTareas, recuperarCapturasTareas, reh
   type ItemTarea, type EstadoTareas } from './guard-tareas-modelo';
 import { listarPendientes } from './guard-photo-store';
 import { mapaEscaneosRecuperados } from './guard-scan-recovery';
-import { enviarTareasAlTerminar } from './guard-round-finish';
+import { EvidenciaRondaPendiente, enviarTareasAlTerminar } from './guard-round-finish';
 import { escribirJson, leerJson } from './guard-storage';
 
 const NO_DISPONIBLE_MS = 30 * 60_000;
@@ -54,6 +54,7 @@ export function tareasGuardadasConTrabajo(storage: Pick<Storage, 'length' | 'key
 
 export async function recuperarTareasGuardadas(apiUrl: string, estados: readonly EstadoTareas[],
   activePatrolId?: string, { descartadas, recoveryScope, signal }: OpcionesRecuperacion = {}) {
+  const sinEnviar = new Set<string>();
   const clave = recoveryScope ? `sentrycore.guard.rondas-no-disponibles.v1:${recoveryScope}` : undefined;
   const guardadas = clave ? leerJson<Record<string, number> | null>(clave, {}) : {};
   const ahora = Date.now();
@@ -67,7 +68,7 @@ export async function recuperarTareasGuardadas(apiUrl: string, estados: readonly
       : undefined;
     for (const estado of candidatas) {
       const id = estado.patrolId;
-      if (signal?.aborted) return;
+      if (signal?.aborted) break;
       if (propias && !propias.has(id)) {
         expiraciones.set(id, Date.now() + NO_DISPONIBLE_MS);
         cambio = true;
@@ -77,7 +78,7 @@ export async function recuperarTareasGuardadas(apiUrl: string, estados: readonly
       // la cola queda disponible cuando entre el guardia al que le pertenece.
       const ruta = `/checklists/patrols/${encodeURIComponent(id)}/template?includeScanIds=true`;
       const r = signal ? await pedirApi(apiUrl, ruta, { signal }) : await pedirApi(apiUrl, ruta);
-      if (signal?.aborted || r.status === 401) return;
+      if (signal?.aborted || r.status === 401) break;
       if (r.status === 403 || r.status === 404) {
         if (clave) {
           expiraciones.set(id, Date.now() + NO_DISPONIBLE_MS);
@@ -90,15 +91,20 @@ export async function recuperarTareasGuardadas(apiUrl: string, estados: readonly
       if (!r.ok) continue;
       const body = await r.json() as { patrolStatus?: string; template?: { items: ItemTarea[] };
         syncScans?: Array<{ clientScanId: string; scanId: string; checkpointId: string }> };
-      if (signal?.aborted) return;
+      if (signal?.aborted) break;
       if (body.template?.items) {
         const pendientes = await listarPendientes();
         await modificarEstadoTareas(id, (actual) =>
           recuperarCapturasTareas(actual, body.template!.items, body.syncScans ?? [], pendientes));
       }
-      if (signal?.aborted) return;
+      if (signal?.aborted) break;
       if (body.patrolStatus && ['completada', 'incompleta', 'vencida'].includes(body.patrolStatus)) {
-        await enviarTareasAlTerminar(apiUrl, id, { permitirIncompletas: true });
+        try {
+          await enviarTareasAlTerminar(apiUrl, id, { permitirIncompletas: true });
+        } catch (error) {
+          if (!(error instanceof EvidenciaRondaPendiente)) throw error;
+          sinEnviar.add(id);
+        }
       } else {
         await sincronizarTareasGuardadas(apiUrl, id, mapaEscaneosRecuperados(body.syncScans ?? []));
       }
@@ -106,6 +112,7 @@ export async function recuperarTareasGuardadas(apiUrl: string, estados: readonly
   } finally {
     if (clave && cambio) escribirJson(clave, Object.fromEntries([...expiraciones].slice(-MAX_NO_DISPONIBLES)));
   }
+  return sinEnviar;
 }
 
 export function useRecuperarTareasGuardadas(apiUrl: string, activePatrolId?: string, recoveryScope?: string) {
@@ -121,7 +128,7 @@ export function useRecuperarTareasGuardadas(apiUrl: string, activePatrolId?: str
         const durables = await rehidratarTareasDurables();
         const estados = new Map(durables.map((e) => [e.patrolId, cargarEstadoTareas(e.patrolId)]));
         for (const estado of tareasGuardadasConTrabajo(window.localStorage)) estados.set(estado.patrolId, estado);
-        const fotosDeRondas=new Set((await listarPendientes()).filter(f=>f.destino==='escaneo'&&f.patrolId).map(f=>f.patrolId!));
+        const fotosDeRondas=new Set((await listarPendientes()).filter(f=>f.destino!=='evento'&&f.patrolId).map(f=>f.patrolId!));
         for(const id of fotosDeRondas)if(!estados.has(id))estados.set(id,cargarEstadoTareas(id));
         await recuperarTareasGuardadas(apiUrl, [...estados.values()].filter((e) => e.cola.length ||
           Object.values(e.borradores ?? {}).some((b) => b.fotos.some(f=>!f.photoId))||fotosDeRondas.has(e.patrolId)), activePatrolId,
