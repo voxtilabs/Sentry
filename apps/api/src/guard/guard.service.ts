@@ -713,11 +713,15 @@ export class GuardService {
       scheduled_start_at: Date;
       scheduled_end_at: Date;
       closed_at: Date | null;
+      compliance_pct: number | string | null;
+      escaneo_previo: boolean;
     }>>(
       `SELECT id, status, route_id, expected_checkpoint_ids,
-              site_id, started_at, scheduled_start_at, scheduled_end_at, closed_at
+              site_id, started_at, scheduled_start_at, scheduled_end_at, closed_at, compliance_pct,
+              EXISTS (SELECT 1 FROM scans s WHERE s.tenant_id = patrols.tenant_id
+                      AND s.patrol_id = patrols.id AND s.client_scan_id = $3) AS escaneo_previo
        FROM patrols WHERE id = $1 AND guard_id = $2 FOR NO KEY UPDATE`,
-      [patrolId, guardId],
+      [patrolId, guardId, input.clientScanId],
     );
     const patrol = patrols[0];
     if (!patrol) throw new NotFoundException('La ronda asignada no existe');
@@ -746,6 +750,34 @@ export class GuardService {
       estado = 'vencida';
     }
 
+    if (patrol.escaneo_previo || esRondaCerrada(estado)) {
+      const escaneos = await this.tenantContext.manager.query<Array<{
+        id: string; checkpoint_id: string; client_scan_id: string; anomalies: ScanAnomaly[];
+        name: string; kind: string;
+      }>>(
+        `SELECT s.id, s.checkpoint_id, s.client_scan_id, s.anomalies, c.name, c.kind
+         FROM scans s
+         JOIN checkpoints c ON c.tenant_id = s.tenant_id AND c.id = s.checkpoint_id
+         WHERE s.patrol_id = $1`,
+        [patrolId],
+      );
+      const original = escaneos.find(scan => scan.client_scan_id === input.clientScanId);
+      if (original) {
+        const progress = computeCompliance(patrol.expected_checkpoint_ids,
+          escaneos.map(scan => ({ checkpointId: scan.checkpoint_id, anomalies: scan.anomalies })),
+          reglasDelRecinto.complianceThreshold);
+        return {
+          replay: true, alreadyScanned: false, firstScannedAt: null, alertSent: false, scanId: original.id,
+          checkpoint: { id: original.checkpoint_id, name: original.name, kind: original.kind,
+            photoRequired: await this.exigeFoto(original.checkpoint_id) },
+          anomalies: original.anomalies,
+          progress: { scanned: progress.scanned, expected: progress.expected, pct: progress.pct,
+            missedCheckpointIds: progress.missedCheckpointIds },
+          patrol: { id: patrolId, status: estado,
+            compliancePct: patrol.compliance_pct == null ? null : Number(patrol.compliance_pct) },
+        };
+      }
+    }
     if (esRondaCerrada(estado)) {
       /*
        * Antes aca habia un 409 pelado ("La ronda ya está cerrada") y el escaneo
@@ -994,19 +1026,24 @@ export class GuardService {
       id: string;
       checkpoint_id: string;
       client_scan_id: string;
+      checkpoint_name: string;
+      checkpoint_kind: string;
       anomalies: ScanAnomaly[];
       scanned_at_server: Date;
       is_closing_point: boolean | null;
     }>>(
-      `SELECT x.id, x.checkpoint_id, x.client_scan_id, x.anomalies, x.scanned_at_server, rc.is_closing_point
+      `SELECT x.id, x.checkpoint_id, x.client_scan_id, x.anomalies, x.scanned_at_server, rc.is_closing_point,
+              c.name AS checkpoint_name, c.kind AS checkpoint_kind
        FROM scans x
+       JOIN checkpoints c ON c.tenant_id=x.tenant_id AND c.id=x.checkpoint_id
        LEFT JOIN route_checkpoints rc ON rc.tenant_id=x.tenant_id AND rc.route_id=$2 AND rc.checkpoint_id=x.checkpoint_id
        WHERE x.patrol_id=$1`,
       [patrolId, patrol.route_id],
     );
+    const escaneoOriginal = replay ? allScans.find(s => s.client_scan_id === input.clientScanId) : undefined;
     const scanId =
       inserted[0]?.id ??
-      allScans.find((s) => s.client_scan_id === input.clientScanId)?.id ??
+      escaneoOriginal?.id ??
       null;
 
     /*
@@ -1091,14 +1128,14 @@ export class GuardService {
       // reenvio). Es donde el telefono cuelga la foto del punto.
       scanId,
       checkpoint: {
-        id: target.checkpoint_id,
-        name: target.checkpoint_name,
-        kind: target.kind,
+        id: escaneoOriginal?.checkpoint_id ?? target.checkpoint_id,
+        name: escaneoOriginal?.checkpoint_name ?? target.checkpoint_name,
+        kind: escaneoOriginal?.checkpoint_kind ?? target.kind,
         // Veredicto del servidor, con el horario del recinto en ESTE instante.
         // `null` = no se pudo resolver y decide el telefono con su politica.
         photoRequired,
       },
-      anomalies,
+      anomalies: escaneoOriginal?.anomalies ?? anomalies,
       progress: {
         scanned: compliance.scanned,
         expected: compliance.expected,

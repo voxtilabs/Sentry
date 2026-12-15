@@ -1,0 +1,102 @@
+jest.mock('./guard-native-outbox', () => ({ reflejarEnColaNativa: jest.fn().mockResolvedValue(false) }));
+jest.mock('./use-session-refresh', () => ({ ensureFreshSession: jest.fn().mockResolvedValue(true) }));
+
+const windowOriginal = Object.getOwnPropertyDescriptor(globalThis, 'window');
+const navigatorOriginal = Object.getOwnPropertyDescriptor(globalThis, 'navigator');
+let cola: typeof import('./guard-outbox');
+let fetchApi: jest.SpiedFunction<typeof fetch>;
+
+const id = (n: number) => `10000000-0000-4000-8000-${String(n).padStart(12, '0')}`;
+
+function encolarEscaneos(cantidad: number) {
+  for (let n = 0; n < cantidad; n++) {
+    cola.encolar({ clientId: id(n), type: 'scan', patrolId: id(7000), payload: { uid: 'tag' } });
+  }
+}
+
+function idsEnviados(init?: RequestInit): string[] {
+  return (JSON.parse(String(init?.body)).operations as Array<{ clientId: string }>).map(op => op.clientId);
+}
+
+const aceptados = (ids: string[]) => new Response(JSON.stringify({ results: ids
+  .map(clientId => ({ clientId, status: 'aplicado' })) }), { status: 201 });
+
+beforeEach(async () => {
+  jest.resetModules();
+  const datos = new Map<string, string>();
+  Object.defineProperty(globalThis, 'window', { configurable: true, value: {
+    localStorage: { getItem: (k: string) => datos.get(k) ?? null, setItem: (k: string, v: string) => datos.set(k, v) },
+    setTimeout: jest.fn(() => 1),
+  } });
+  Object.defineProperty(globalThis, 'navigator', { configurable: true, value: { onLine: true } });
+  cola = await import('./guard-outbox');
+  fetchApi = jest.spyOn(globalThis, 'fetch');
+});
+
+afterEach(() => {
+  fetchApi.mockRestore();
+  if (windowOriginal) Object.defineProperty(globalThis, 'window', windowOriginal);
+  else Reflect.deleteProperty(globalThis, 'window');
+  if (navigatorOriginal) Object.defineProperty(globalThis, 'navigator', navigatorOriginal);
+  else Reflect.deleteProperty(globalThis, 'navigator');
+});
+
+it('espera la misma sincronización antes de entregar la jornada', async () => {
+  encolarEscaneos(1);
+  let responder!: (response: Response) => void;
+  fetchApi.mockImplementation(() => new Promise(resolve => { responder = resolve; }));
+  const automatico = cola.sincronizar('/api');
+  const cierre = cola.sincronizar('/api');
+  expect(cierre).toBe(automatico);
+  await new Promise(resolve => setImmediate(resolve));
+  expect(cola.estadoCola().pendientes).toBe(1);
+  responder(aceptados([id(0)]));
+  await cierre;
+  expect(cola.estadoCola().pendientes).toBe(0);
+});
+
+it('sincroniza más de mil operaciones en lotes y conserva el avance si falla el siguiente', async () => {
+  encolarEscaneos(1001);
+  const tamanos: number[] = [];
+  fetchApi.mockImplementation(async (_url, init) => {
+    const ids = idsEnviados(init);
+    tamanos.push(ids.length);
+    return tamanos.length === 2 ? new Response(null, { status: 503 }) : aceptados(ids);
+  });
+  await cola.sincronizar('/api');
+  expect(tamanos).toEqual([200, 200]);
+  expect(cola.estadoCola().pendientes).toBe(801);
+  await cola.sincronizar('/api');
+  expect(cola.estadoCola().pendientes).toBe(0);
+  expect(tamanos).toEqual([200, 200, 200, 200, 200, 200, 1]);
+});
+
+it('aísla un 400 identificado por posición y sincroniza el resto', async () => {
+  encolarEscaneos(3);
+  const veredictos = jest.fn();
+  cola.suscribirVeredictos(veredictos);
+  fetchApi.mockResolvedValueOnce(new Response(JSON.stringify({
+    message: ['operations.1.queuedAt must be a valid ISO 8601 date string'],
+  }), { status: 400 }));
+  fetchApi.mockImplementation(async (_url, init) => aceptados(idsEnviados(init)));
+  await cola.sincronizar('/api');
+  expect(cola.estadoCola()).toMatchObject({ pendientes: 0, rechazadas: [{ clientId: id(1) }] });
+  expect(veredictos).toHaveBeenNthCalledWith(1, [expect.objectContaining({ clientId: id(1), status: 'rechazado' })]);
+  expect(idsEnviados(fetchApi.mock.calls[1]?.[1])).toEqual([id(0), id(2)]);
+});
+
+it('conserva una novedad ante un 401 para que su foto no se descarte', async () => {
+  fetchApi.mockResolvedValue(new Response(null, { status: 401 }));
+  await expect(cola.enviarNovedad('/api', {
+    criticality: 'media', clientEventId: id(14), patrolId: id(7000),
+  })).resolves.toEqual({ clase: 'encolado' });
+  expect(cola.estadoCola().pendientes).toBe(1);
+});
+
+it('si no hay ronda para verificar al guardia, conserva la foto del libro sin enviarla como otra cuenta', async () => {
+  fetchApi.mockResolvedValue(new Response(null, { status: 401 }));
+  await expect(cola.enviarNovedad('/api', {
+    criticality: 'media', clientEventId: id(14),
+  })).resolves.toMatchObject({ clase: 'rechazado', conservarEvidencia: true });
+  expect(cola.estadoCola().pendientes).toBe(0);
+});

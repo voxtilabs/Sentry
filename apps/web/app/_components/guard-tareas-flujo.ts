@@ -8,6 +8,7 @@ import {
   enviarPendientes,
   fotosDeTareaAdoptables,
   cargarEstadoTareas,
+  cargarPlantillaTareas,
   modificarEstadoTareas,
   rehidratarTareasDurables,
   type EstadoTareas,
@@ -42,6 +43,7 @@ export async function subirFotoDeTareaGuardada(
   apiUrl: string,
   clientPhotoId: string,
   scanId: string,
+  checkpointId?: string,
 ): Promise<{ ok: boolean; photoId?: string }> {
   const subida = await conSubidaExclusiva(clientPhotoId, async () => {
     const guardada = await leerFoto(clientPhotoId);
@@ -51,14 +53,18 @@ export async function subirFotoDeTareaGuardada(
       idsDeFotoDeTarea.set(clientPhotoId, guardada.photoId);
       return true;
     }
-    if (guardada.serverId && guardada.serverId !== scanId) return false;
+    const punto = guardada.checkpointId ?? checkpointId;
+    if (guardada.checkpointId && checkpointId && guardada.checkpointId !== checkpointId) return false;
+    const escaneoGuardado = guardada.serverId && guardada.serverId !== scanId ? guardada.serverId : undefined;
+    if (escaneoGuardado && !punto) return false;
     // La hora de CAPTURA que quedó con la foto, no la de ahora: esta subida
     // puede ocurrir horas después, al recuperar señal.
     const resultado = await subirFotoDeTarea(
       apiUrl,
-      scanId,
+      escaneoGuardado ?? scanId,
       guardada.blob as File,
       guardada.takenAtDevice,
+      ...(punto ? [punto] as const : []),
     );
     if (!resultado.ok) return false;
     if (resultado.photoId) idsDeFotoDeTarea.set(clientPhotoId, resultado.photoId);
@@ -98,8 +104,19 @@ export async function adoptarFotosDeTareas(
   registros: Readonly<Record<string, { clientScanId: string; scanId?: string }>>,
 ): Promise<EstadoTareas> {
   let siguiente = estado;
+  const puntosPorFoto = new Map<string, string>();
+  for (const respuesta of estado.cola) {
+    if (!respuesta.checkpointId) continue;
+    for (const foto of respuesta.fotos ?? []) puntosPorFoto.set(foto.clientPhotoId, respuesta.checkpointId);
+    if (respuesta.clientPhotoId) puntosPorFoto.set(respuesta.clientPhotoId, respuesta.checkpointId);
+  }
+  const plantilla = cargarPlantillaTareas(estado.patrolId);
+  for (const item of plantilla?.hasChecklist ? plantilla.template.items : []) {
+    if (!item.checkpointId) continue;
+    for (const foto of estado.borradores?.[item.id]?.fotos ?? []) puntosPorFoto.set(foto.clientPhotoId, item.checkpointId);
+  }
   const recibos = await conSubidasAcotadas(fotosDeTareaAdoptables(estado, registros), async ({ clientPhotoId, scanId }) => ({
-    clientPhotoId, subida: await subirFotoDeTareaGuardada(apiUrl, clientPhotoId, scanId),
+    clientPhotoId, subida: await subirFotoDeTareaGuardada(apiUrl, clientPhotoId, scanId, puntosPorFoto.get(clientPhotoId)),
   }));
   for (const { clientPhotoId, subida } of recibos) {
     if (subida.ok && subida.photoId) {

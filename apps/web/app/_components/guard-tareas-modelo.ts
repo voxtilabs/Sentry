@@ -2,7 +2,7 @@
 
 import { borrarClave, escribirJson, leerJson } from './guard-storage';
 import { DEFAULT_PATROL_RULES } from '@sentrycore/shared';
-import { leerTareasDurables, persistirTareasDurables, borrarTareasDurables } from './guard-photo-store';
+import { leerTareasDurables, persistirTareasDurables, borrarTareasDurables, type VinculoFoto } from './guard-photo-store';
 
 /**
  * Las tareas del turno, vistas desde el teléfono (#265).
@@ -414,7 +414,7 @@ export function fotosDeTareaAdoptables(
 /** Recupera el vínculo y el recibo de las capturas antes de reintentar el envío. */
 export function recuperarCapturasTareas(estado: EstadoTareas, items: readonly ItemTarea[],
   scans: readonly { clientScanId: string; scanId: string; checkpointId: string }[],
-  fotos: readonly { clientEventId: string; serverId: string | null; destino: string; photoId?: string }[]): EstadoTareas {
+  fotos: readonly (VinculoFoto & { clientEventId: string; serverId: string | null; destino: string; photoId?: string })[]): EstadoTareas {
   let siguiente = estado;
   const fotosDeTarea = new Map(fotos.filter(f => f.destino === 'tarea').map(f => [f.clientEventId, f]));
   const puntoDeTarea = new Map(items.map(item => [item.id, item.checkpointId]));
@@ -423,9 +423,12 @@ export function recuperarCapturasTareas(estado: EstadoTareas, items: readonly It
   for (const foto of fotos) {
     // Un recibo huérfano puede pertenecer a una tarea ya enviada.
     if (foto.destino !== 'tarea' || foto.photoId || usadas.has(foto.clientEventId)) continue;
-    const scan = scans.find((s) => s.scanId === foto.serverId);
+    const scan = foto.serverId ? scans.find(s => s.scanId === foto.serverId) :
+      scans.find(s => s.clientScanId === foto.clientScanId);
     if (!scan) continue;
+    if (foto.checkpointId && foto.checkpointId !== scan.checkpointId) continue;
     const candidatas = items.filter((i) => i.checkpointId === scan.checkpointId &&
+      (!foto.itemId || foto.itemId === i.id) &&
       !estado.enviadas.includes(i.id) && (i.responseType === 'foto' || i.requiresPhoto || i.requiresPhotoOnFail));
     if (candidatas.length !== 1) continue;
     const item = candidatas[0]!;
@@ -448,9 +451,10 @@ export function recuperarCapturasTareas(estado: EstadoTareas, items: readonly It
       return guardado ? [guardado] : [];
     }));
     if (vinculados.size > 0) {
-      if (vinculados.size !== 1) return '';
-      return scans.find(scan => scan.checkpointId === checkpointId && vinculados.has(scan.scanId))
-        ?.clientScanId ?? '';
+      const verificados = scans.filter(scan => scan.checkpointId === checkpointId && vinculados.has(scan.scanId));
+      if (verificados.length !== vinculados.size) return '';
+      return verificados.find(scan => scan.clientScanId === clientScanId)?.clientScanId ??
+        verificados[0]?.clientScanId ?? '';
     }
     const confirmado = scans.find(scan => scan.clientScanId === clientScanId);
     if (confirmado && confirmado.checkpointId !== checkpointId) return '';

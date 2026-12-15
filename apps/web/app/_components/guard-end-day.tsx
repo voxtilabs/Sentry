@@ -73,7 +73,9 @@ export function GuardEndDay() {
         // Los pendientes de rondas cerradas conservan sus archivos en este teléfono.
         // La recuperación por guardia los reintenta al volver a ingresar.
       }
-      const response = await pedirApi(api, '/auth/guard-day/end', { method: 'POST' });
+      const response = await pedirApi(api, '/auth/guard-day/end', {
+        method: 'POST', signal: AbortSignal.timeout(15_000),
+      });
       if (!response.ok) {
         const body = await response.json().catch(() => null) as { message?: string } | null;
         throw new Error(typeof body?.message === 'string' ? body.message : 'No pudimos terminar tu jornada.');

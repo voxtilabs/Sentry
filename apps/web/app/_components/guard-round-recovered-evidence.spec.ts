@@ -37,7 +37,7 @@ it('retoma un punto reconstruido del servidor, sube la foto y confirma su respue
   ] })));
   await enviarTareasAlTerminar('/api', 'ronda');
   expect(pedirApi).toHaveBeenCalledWith('/api', '/checklists/patrols/ronda/template?includeScanIds=true');
-  expect(subirFotoDeTarea).toHaveBeenCalledWith('/api', 'scan-servidor', expect.any(Blob), 'captura');
+  expect(subirFotoDeTarea).toHaveBeenCalledWith('/api', 'scan-servidor', expect.any(Blob), 'captura', 'punto');
   expect(enviarRespuestasDeTareas).toHaveBeenCalled();
   expect(cargarEstadoTareas('ronda').enviadas).toEqual(['tarea']);
   expect(await listarPendientes()).toHaveLength(0);

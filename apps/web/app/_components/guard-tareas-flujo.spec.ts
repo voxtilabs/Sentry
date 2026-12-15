@@ -119,7 +119,7 @@ describe('fotos y cola de tareas al finalizar sin pérdida de evidencia', () => 
     await sincronizarTareasGuardadas('/api', 'ronda', registros);
 
     expect(subir).toHaveBeenCalledTimes(1);
-    expect(subir).toHaveBeenCalledWith('/api', 'servidor-scan', expect.any(Blob), 'foto-2');
+    expect(subir).toHaveBeenCalledWith('/api', 'servidor-scan', expect.any(Blob), 'foto-2', 'punto');
     expect(enviar).toHaveBeenCalledWith('/api', 'ronda', [{ itemId: 'tarea', value: 'no', photoIds: ['recibo-previo', 'foto-2'] }]);
     expect(await listarFotosDeTarea('ronda')).toEqual([]);
   });
@@ -143,6 +143,34 @@ describe('fotos y cola de tareas al finalizar sin pérdida de evidencia', () => 
     const scans = [{ ...registros.punto, checkpointId: 'punto' }];
     const recibos = [{ clientEventId: 'captura-confirmada', serverId: 'servidor-scan', destino: 'tarea', photoId: 'recibo' }];
     expect(recuperarCapturasTareas(estado, [tarea, { ...tarea, id: 'anterior' }], scans, recibos)).toEqual(estado);
+  });
+  it('recupera la captura interrumpida usando su tarea y escaneo del punto', () => {
+    const scans = [{ ...registros.punto, checkpointId: 'punto' }];
+    const foto = { clientEventId: 'captura', serverId: null, destino: 'tarea',
+      checkpointId: 'punto', itemId: tarea.id, clientScanId: 'cliente-scan' };
+    const base = estadoTareasInicial('ronda');
+    const recuperada = recuperarCapturasTareas(base, [tarea, { ...tarea, id: 'otra' }], scans, [foto]);
+    expect(recuperada.borradores?.tarea?.fotos).toEqual([{ clientPhotoId: 'captura' }]);
+    expect(recuperada.cola).toEqual([]);
+    expect(recuperarCapturasTareas(base, [tarea], scans, [{ ...foto, checkpointId: 'otro' }])).toEqual(base);
+  });
+  it('sigue enviando las fotos de una tarea tras repetir el mismo punto', async () => {
+    const scans = [
+      { ...registros.punto, checkpointId: 'punto' },
+      { clientScanId: 'repetido', scanId: 'scan-repetido', checkpointId: 'punto' },
+    ];
+    await guardarFoto('foto-1', new Blob(['primera']), 'foto-1', 'servidor-scan', 'tarea', 'ronda');
+    await guardarFoto('foto-2', new Blob(['segunda']), 'foto-2', 'scan-repetido', 'tarea', 'ronda');
+    const estado = responderTarea(estadoTareasInicial('ronda'), { item: tarea, value: 'si', respondidaAt: 'ahora',
+      clientScanId: 'repetido', fotos: [{ clientPhotoId: 'foto-1' }, { clientPhotoId: 'foto-2' }] });
+    await guardarEstadoTareas(recuperarCapturasTareas({ ...estado, envioSolicitado: true },
+      [tarea], scans, await listarFotosDeTarea('ronda')));
+
+    await sincronizarTareasGuardadas('/api', 'ronda', { punto: scans[1]! });
+
+    expect(subir).toHaveBeenCalledWith('/api', 'servidor-scan', expect.any(Blob), 'foto-1', 'punto');
+    expect(subir).toHaveBeenCalledWith('/api', 'scan-repetido', expect.any(Blob), 'foto-2', 'punto');
+    expect(cargarEstadoTareas('ronda').enviadas).toEqual(['tarea']);
   });
   it('sube cada foto antes de responder y espera la pregunta para completar la tarea', async () => {
     await guardarDosFotos();

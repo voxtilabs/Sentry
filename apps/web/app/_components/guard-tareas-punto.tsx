@@ -75,7 +75,8 @@ export function GuardTareasPunto({ nombrePunto, checkpointId, clientScanId, scan
       const imagen = await procesarFoto(archivo, { sitio: foto.sitio, ruta: foto.ruta,
         ...(foto.zonaHoraria ? { zonaHoraria: foto.zonaHoraria } : {}),
         ...(foto.objetivoBytes ? { objetivoBytes: foto.objetivoBytes } : {}) });
-      await guardarFoto(clientPhotoId, imagen, tomadaAt, scanId ?? idDelEscaneo() ?? null, 'tarea', estado.patrolId);
+      await guardarFoto(clientPhotoId, imagen, tomadaAt, scanId ?? idDelEscaneo() ?? null, 'tarea', estado.patrolId,
+        { itemId: tarea.id, checkpointId, clientScanId });
       const siguiente = await anotar(tarea, { fotos: [...previas, { clientPhotoId }] });
       const value = siguiente.borradores?.[tarea.id]?.value ?? '';
       if ((tarea.responseType === 'ok_falla' || tarea.responseType === 'si_no') && value) {

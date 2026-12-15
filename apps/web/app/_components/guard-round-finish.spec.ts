@@ -13,7 +13,8 @@ describe('término de ronda después de trabajar sin conexión',()=>{
     const pedir=jest.fn(async()=>{order.push('confirmado');return new Response('{}',{status:200})});
     await confirmarTerminoDeRonda('/api','ronda',navegar,pedir);
     expect(pedir).toHaveBeenCalledTimes(1);
-    expect(pedir).toHaveBeenCalledWith('/api','/guard/patrols/ronda/confirm-flow',{method:'POST'});
+    expect(pedir).toHaveBeenCalledWith('/api','/guard/patrols/ronda/confirm-flow',
+      expect.objectContaining({ method:'POST', signal: expect.any(AbortSignal) }));
     expect(modificarEstadoTareas).toHaveBeenCalled();
     expect(sincronizar).toHaveBeenCalledWith('/api');
     expect(sincronizarTareasGuardadas).toHaveBeenCalled();

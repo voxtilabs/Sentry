@@ -516,6 +516,12 @@ function Ronda({
   useEffect(
     () =>
       suscribirVeredictos((veredictos) => {
+        const locales = new Map(Object.entries(cargarEstadoRonda(patrol.id).puntos)
+          .map(([checkpointId, registro]) => [registro.clientScanId, checkpointId]));
+        const coincideElPunto = (veredicto: typeof veredictos[number]) => {
+          const local = locales.get(veredicto.clientId);
+          return !local || !veredicto.checkpointId || local === veredicto.checkpointId;
+        };
         actualizar((actual) => aplicarVeredictos(actual, veredictos));
 
         // La foto esperaba el id que solo aparece cuando la operación llega al
@@ -527,7 +533,7 @@ function Ronda({
         // operación, y `subirFotoPersistida` elige el endpoint por el destino
         // que la foto lleva guardado.
         for (const veredicto of veredictos) {
-          if (veredicto.status === 'rechazado' || !veredicto.serverId) continue;
+          if (veredicto.status === 'rechazado' || !veredicto.serverId || !coincideElPunto(veredicto)) continue;
           const { clientId, serverId } = veredicto;
           // Lo PRIMERO, y sin pasar por el estado de React: puede haber una foto
           // procesándose en este mismo instante que lo va a releer al terminar.
@@ -568,7 +574,7 @@ function Ronda({
         // no corrió cuando esta línea se ejecuta.
         const escaneosConId: Record<string, { clientScanId: string; scanId: string }> = {};
         for (const veredicto of veredictos) {
-          if (veredicto.status === 'rechazado' || !veredicto.serverId) continue;
+          if (veredicto.status === 'rechazado' || !veredicto.serverId || !coincideElPunto(veredicto)) continue;
           escaneosConId[veredicto.clientId] = {
             clientScanId: veredicto.clientId,
             scanId: veredicto.serverId,
@@ -916,7 +922,7 @@ function Ronda({
           ...(presupuestoFoto ? { objetivoBytes: presupuestoFoto.targetBytes } : {}),
         }),
       guardar: (clientScanId, foto, cuando, scanId) =>
-        guardarFoto(clientScanId, foto, cuando, scanId, 'escaneo', patrol.id),
+        guardarFoto(clientScanId, foto, cuando, scanId, 'escaneo', patrol.id, { checkpointId: pendiente.checkpointId }),
       diferirHastaCierre: true,
       fijarId: fijarServerId,
       subir: (clientScanId, scanId) => subirFotoPersistida(apiUrl, clientScanId, scanId),

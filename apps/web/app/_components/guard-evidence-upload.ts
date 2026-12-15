@@ -21,8 +21,10 @@ export function subirFotoPersistida(
     //
     // El destino decide el endpoint: la foto de un punto cuelga del escaneo y la
     // de una novedad, del evento. El almacén guarda las dos y por eso lo dice.
-    const subir = guardada.destino === 'escaneo' ? subirFotoPunto : subirFotoNovedad;
-    const subida = await subir(apiUrl, serverId, guardada.blob as File, guardada.takenAtDevice);
+    const subida = guardada.destino === 'escaneo'
+      ? await subirFotoPunto(apiUrl, serverId, guardada.blob as File, guardada.takenAtDevice,
+        ...(guardada.checkpointId ? [guardada.checkpointId] as const : []))
+      : await subirFotoNovedad(apiUrl, serverId, guardada.blob as File, guardada.takenAtDevice);
     if (subida) await borrarFoto(clientEventId);
     return subida;
   });

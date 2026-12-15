@@ -1,5 +1,7 @@
 'use client';
 
+import { DEFAULT_PATROL_RULES } from '@sentrycore/shared';
+
 import { escribirJson, leerJson } from './guard-storage';
 import { ensureFreshSession } from './use-session-refresh';
 import { reflejarEnColaNativa } from './guard-native-outbox';
@@ -18,8 +20,8 @@ import { fijarServerId } from './guard-photo-store';
  *   navigator.onLine === false   -> se encola sin intentar (el intento colgaría
  *                                   el botón 30 segundos por nada).
  *   la red falla (TypeError)     -> se encola: reintentar sirve.
- *   el servidor responde 4xx     -> NO se encola: reintentar da el mismo error y
- *                                   el guardia tiene que enterarse ahora.
+ *   el servidor responde 401     -> se conserva para la próxima sesión válida.
+ *   otro 4xx                     -> rechazo con el motivo de la API.
  *
  * La cola se envía por `POST /sync/push`, que aplica cada operación aislada y
  * devuelve un veredicto por operación: un escaneo inválido no bota a los otros
@@ -51,6 +53,7 @@ export interface VeredictoSync {
   reason?: string;
   serverId?: string;
   patrolClosed?: boolean;
+  checkpointId?: string;
 }
 
 export interface EstadoCola {
@@ -129,12 +132,13 @@ export interface RespuestaNovedad {
 export type Envio<T> =
   | { clase: 'confirmado'; respuesta: T }
   | { clase: 'encolado' }
-  | { clase: 'rechazado'; mensaje: string };
+  | { clase: 'rechazado'; mensaje: string; conservarEvidencia?: boolean };
 
 // --------------------------------------------------------------- estado local
 
 let cola: OperacionEnCola[] | null = null;
 let sincronizando = false;
+let sincronizacionActiva: Promise<void> | undefined;
 let ultimoEnvioAt: string | undefined;
 let ultimoFallo: string | undefined;
 let fallos = 0;
@@ -254,26 +258,27 @@ export function iniciarAutoSync(apiUrl: string): () => void {
   };
 }
 
-export async function sincronizar(apiUrl: string): Promise<void> {
-  if (sincronizando) return;
+export function sincronizar(apiUrl: string): Promise<void> {
+  sincronizacionActiva ??= Promise.resolve().then(() => ejecutarSincronizacion(apiUrl)).finally(() => {
+    sincronizacionActiva = undefined;
+  });
+  return sincronizacionActiva;
+}
+
+async function ejecutarSincronizacion(apiUrl: string): Promise<void> {
   const pendientes = cargar().filter((operacion) => operacion.estado === 'pendiente');
-  if (!pendientes.length) return;
-  if (typeof navigator !== 'undefined' && !navigator.onLine) return;
+  if (!pendientes.length || sinRed()) return;
 
   sincronizando = true;
   ultimoFallo = undefined;
   notificar();
   try {
-    const veredictos = await empujar(apiUrl, pendientes);
-    const eventos = new Set(pendientes.filter(operacion => operacion.type === 'event').map(operacion => operacion.clientId));
-    // Persiste el enlace de las fotos de novedades antes de retirar el evento de la cola.
-    await Promise.all(veredictos.map(async ({ clientId, serverId, status }) => {
-      if (status !== 'rechazado' && serverId && eventos.has(clientId)) await fijarServerId(clientId, serverId);
-    }));
-    aplicarVeredictos(veredictos);
+    const limite = DEFAULT_PATROL_RULES.syncMaxBatchSize;
+    for (let offset = 0; offset < pendientes.length; offset += limite) {
+      await empujar(apiUrl, pendientes.slice(offset, offset + limite));
+    }
     fallos = 0;
-    ultimoEnvioAt = new Date().toISOString();
-    for (const oyente of oyentesVeredicto) oyente(veredictos);
+    if (cargar().some(operacion => operacion.estado === 'pendiente')) programar(ESPERA_BASE_MS);
   } catch (causa) {
     fallos += 1;
     ultimoFallo = causa instanceof Error ? causa.message : 'fallo_desconocido';
@@ -287,9 +292,10 @@ export async function sincronizar(apiUrl: string): Promise<void> {
 async function empujar(
   apiUrl: string,
   operaciones: readonly OperacionEnCola[],
-): Promise<VeredictoSync[]> {
+): Promise<void> {
   const respuesta = await pedirApi(apiUrl, '/sync/push', {
     method: 'POST',
+    signal: AbortSignal.timeout(30_000),
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({
       operations: operaciones.map((operacion) => ({
@@ -307,14 +313,39 @@ async function empujar(
   // entre, y así sirve para cualquier valor que configure el admin.
   if (respuesta.status === 413 && operaciones.length > 1) {
     const mitad = Math.ceil(operaciones.length / 2);
-    const primera = await empujar(apiUrl, operaciones.slice(0, mitad));
-    const segunda = await empujar(apiUrl, operaciones.slice(mitad));
-    return [...primera, ...segunda];
+    await empujar(apiUrl, operaciones.slice(0, mitad));
+    await empujar(apiUrl, operaciones.slice(mitad));
+    return;
+  }
+  if (respuesta.status === 400) {
+    const error = (await respuesta.json().catch(() => null)) as { message?: unknown } | null;
+    // Nest identifica la posición cuando falla la validación de una operación.
+    // Los demás 400 se conservan como un fallo del lote.
+    if (Array.isArray(error?.message) && error.message.length > 0) {
+      const indices = error.message.map(mensaje => typeof mensaje === 'string'
+        ? /^operations\.(\d+)\./.exec(mensaje)?.[1] : undefined);
+      if (indices.every(indice => indice !== undefined && Number(indice) < operaciones.length)) {
+        const invalidas = new Set(indices.map(Number));
+        aplicarVeredictos(operaciones.filter((_, i) => invalidas.has(i)).map(({ clientId }) => ({
+          clientId, status: 'rechazado', reason: 'El registro guardado tiene datos inválidos.',
+        })));
+        const validas = operaciones.filter((_, i) => !invalidas.has(i));
+        if (validas.length) await empujar(apiUrl, validas);
+        return;
+      }
+    }
   }
   if (!respuesta.ok) throw new Error(`sync_${respuesta.status}`);
 
   const cuerpo = (await respuesta.json()) as { results?: VeredictoSync[] };
-  return cuerpo.results ?? [];
+  const veredictos = cuerpo.results ?? [];
+  const eventos = new Set(operaciones.filter(operacion => operacion.type === 'event').map(operacion => operacion.clientId));
+  // Persiste el enlace de las fotos de novedades antes de retirar el evento de la cola.
+  await Promise.all(veredictos.map(async ({ clientId, serverId, status }) => {
+    if (status !== 'rechazado' && serverId && eventos.has(clientId)) await fijarServerId(clientId, serverId);
+  }));
+  ultimoEnvioAt = new Date().toISOString();
+  aplicarVeredictos(veredictos);
 }
 
 function aplicarVeredictos(veredictos: readonly VeredictoSync[]): void {
@@ -339,6 +370,7 @@ function aplicarVeredictos(veredictos: readonly VeredictoSync[]): void {
     }
   }
   guardar(siguiente);
+  for (const oyente of oyentesVeredicto) oyente(veredictos);
 }
 
 // -------------------------------------------------------------- envío directo
@@ -393,7 +425,7 @@ export async function enviarEscaneo(
     catch { return encolarEste(); }
   }
   // 5xx es del servidor y puede pasar solo: se encola igual que un corte de red.
-  if (respuesta.status >= 500) return encolarEste();
+  if (respuesta.status === 401 || respuesta.status >= 500) return encolarEste();
   return {
     clase: 'rechazado',
     mensaje: await mensajeDeError(respuesta, 'No pudimos registrar el punto.'),
@@ -419,6 +451,7 @@ export async function enviarNovedad(
   try {
     respuesta = await pedirApi(apiUrl, '/guard/events', {
       method: 'POST',
+      ...(payload.patrolId ? { signal: AbortSignal.timeout(15_000) } : {}),
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(payload),
     });
@@ -427,7 +460,15 @@ export async function enviarNovedad(
   }
 
   if (respuesta.ok) {
-    return { clase: 'confirmado', respuesta: (await respuesta.json()) as RespuestaNovedad };
+    try { return { clase: 'confirmado', respuesta: (await respuesta.json()) as RespuestaNovedad }; }
+    catch (error) {
+      if (payload.patrolId) return encolarEsta();
+      throw error;
+    }
+  }
+  if (respuesta.status === 401) {
+    if (payload.patrolId) return encolarEsta();
+    return { clase: 'rechazado', mensaje: await mensajeDeError(respuesta, 'Vuelve a iniciar sesión.'), conservarEvidencia: true };
   }
   if (respuesta.status >= 500) return encolarEsta();
   return {
@@ -468,8 +509,9 @@ export async function subirFotoPunto(
   scanId: string,
   foto: File,
   takenAtDevice: string,
+  checkpointId?: string,
 ): Promise<boolean> {
-  return (await subirFoto(apiUrl, `/evidence/scans/${scanId}/photos`, foto, takenAtDevice)).ok;
+  return (await subirFoto(apiUrl, `/evidence/scans/${scanId}/photos`, foto, takenAtDevice, checkpointId)).ok;
 }
 
 /**
@@ -486,8 +528,9 @@ export async function subirFotoDeTarea(
   scanId: string,
   foto: File,
   takenAtDevice: string,
+  checkpointId?: string,
 ): Promise<SubidaDeFoto> {
-  return subirFoto(apiUrl, `/evidence/scans/${scanId}/photos`, foto, takenAtDevice);
+  return subirFoto(apiUrl, `/evidence/scans/${scanId}/photos`, foto, takenAtDevice, checkpointId);
 }
 
 /** `photoId` solo cuando el servidor lo devolvió: sin él la tarea no puede citarla. */
@@ -501,6 +544,7 @@ async function subirFoto(
   ruta: string,
   foto: File,
   takenAtDevice: string,
+  checkpointId?: string,
 ): Promise<SubidaDeFoto> {
   if (sinRed()) return { ok: false };
   const cuerpo = new FormData();
@@ -509,6 +553,7 @@ async function subirFoto(
   // registraba la hora en que hubo señal: una ronda de las 03:00 sincronizada a
   // las 07:00 quedaba con las 07:00, y eso invalida la evidencia.
   cuerpo.append('takenAtDevice', takenAtDevice);
+  if (checkpointId) cuerpo.append('checkpointId', checkpointId);
   try {
     const respuesta = await pedirApi(apiUrl, ruta, { method: 'POST', body: cuerpo, signal: AbortSignal.timeout(25_000) });
     if (!respuesta.ok) return { ok: false };
@@ -543,6 +588,7 @@ export async function enviarRespuestasDeTareas(
   try {
     respuesta = await pedirApi(apiUrl, `/checklists/patrols/${patrolId}/responses`, {
       method: 'POST',
+      signal: AbortSignal.timeout(15_000),
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ responses }),
     });

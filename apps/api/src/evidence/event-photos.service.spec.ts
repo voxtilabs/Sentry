@@ -9,10 +9,11 @@ import type { FotoSubida } from './photo-validation';
 jest.mock('node:fs/promises', () => ({
   mkdir: jest.fn().mockResolvedValue(undefined),
   writeFile: jest.fn().mockResolvedValue(undefined),
+  rename: jest.fn().mockResolvedValue(undefined),
   rm: jest.fn().mockResolvedValue(undefined),
 }));
 
-import { rm, writeFile } from 'node:fs/promises';
+import { rename, rm, writeFile } from 'node:fs/promises';
 
 const reglas = (overrides: Partial<PatrolRules> = {}) =>
   ({
@@ -88,17 +89,34 @@ describe('EventPhotosService.store', () => {
     );
   });
 
-  it('si otra subida identica gana la carrera, borra el archivo y no deja huerfano', async () => {
-    // El pre-chequeo pasa pero el INSERT no devuelve fila: gano el ON CONFLICT.
+  it('borra solo el archivo perdedor cuando la imagen pertenece a otra novedad', async () => {
     const query = jest
       .fn()
       .mockResolvedValueOnce([EVENTO])
       .mockResolvedValueOnce([])
-      .mockResolvedValueOnce([]);
+      .mockResolvedValueOnce([])
+      .mockResolvedValueOnce([{ id: 'f1', event_id: 'otra-novedad', storage_path: 'otra/ruta.png' }]);
     await expect(servicio({ query }).store(EVENTO.id, GUARDIA, fotoPng())).rejects.toThrow(
       /foto reusada/,
     );
     expect(rm).toHaveBeenCalled();
+  });
+
+  it.each([false, true])('devuelve el recibo original de una captura y conserva el archivo en carrera=%s', async (carrera) => {
+    const hora = '2026-03-01T10:00:00.000Z';
+    const query = jest.fn().mockResolvedValueOnce([EVENTO]);
+    const previa = () => ({
+      id: 'f1', event_id: EVENTO.id, storage_path: query.mock.calls[2]?.[1][1] ?? 't1/novedades/e1/original.png',
+      taken_at_device: new Date(hora), created_at: new Date(hora), size_bytes: 25,
+    });
+    if (carrera) query.mockResolvedValueOnce([]).mockResolvedValueOnce([]);
+    query.mockImplementationOnce(async () => [previa()]);
+
+    await expect(servicio({ query }).store(EVENTO.id, GUARDIA, fotoPng(), hora))
+      .resolves.toMatchObject({ id: 'f1', eventId: EVENTO.id, takenAtDevice: hora });
+    expect(rm).not.toHaveBeenCalled();
+    expect(writeFile).toHaveBeenCalledTimes(1);
+    expect(rename).toHaveBeenCalledTimes(1);
   });
 
   it('aplica el tamaño maximo del TENANT, no un numero fijo', async () => {

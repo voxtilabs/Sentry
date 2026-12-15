@@ -43,7 +43,13 @@ const ALMACEN_TAREAS = 'tareas';
  */
 export type DestinoFoto = 'evento' | 'escaneo' | 'tarea';
 
-export interface FotoPendiente {
+export interface VinculoFoto {
+  checkpointId?: string;
+  clientScanId?: string;
+  itemId?: string;
+}
+
+export interface FotoPendiente extends VinculoFoto {
   /**
    * Id de cliente de la operación a la que cuelga la foto: `clientEventId` en
    * una novedad y `clientScanId` en un escaneo. El nombre quedó del primer caso
@@ -146,10 +152,14 @@ function metadatos({
   takenAtDevice,
   destino,
   patrolId,
+  checkpointId,
+  clientScanId,
+  itemId,
 }: RegistroFoto): FotoPendiente {
   // `destino` puede faltar en un registro escrito por la versión anterior:
   // entonces era siempre la foto de una novedad.
-  return { clientEventId, serverId, takenAtDevice, destino: destino ?? 'evento', ...(patrolId ? { patrolId } : {}) };
+  return { clientEventId, serverId, takenAtDevice, destino: destino ?? 'evento', ...(patrolId ? { patrolId } : {}),
+    ...(checkpointId ? { checkpointId } : {}), ...(clientScanId ? { clientScanId } : {}), ...(itemId ? { itemId } : {}) };
 }
 
 // ------------------------------------------------------------- API pública
@@ -162,8 +172,9 @@ export function guardarFoto(
   serverId: string | null = null,
   destino: DestinoFoto = 'evento',
   patrolId?: string,
+  vinculo?: VinculoFoto,
 ): Promise<void> {
-  const registro: RegistroFoto = { clientEventId, blob, serverId, takenAtDevice, destino, ...(patrolId ? { patrolId } : {}) };
+  const registro: RegistroFoto = { clientEventId, blob, serverId, takenAtDevice, destino, ...(patrolId ? { patrolId } : {}), ...vinculo };
   return conRespaldo(
     async () => {
       await conAlmacen('readwrite', (almacen) => almacen.put(registro));
@@ -199,7 +210,7 @@ export async function fijarServerId(clientEventId: string, serverId: string): Pr
  */
 export function leerFoto(
   clientEventId: string,
-): Promise<{ blob: Blob; takenAtDevice: string; destino: DestinoFoto; patrolId?: string; photoId?: string; serverId?: string } | undefined> {
+): Promise<{ blob: Blob; takenAtDevice: string; destino: DestinoFoto; patrolId?: string; photoId?: string; serverId?: string; checkpointId?: string } | undefined> {
   const leida = (registro: RegistroFoto | undefined) =>
     registro
       ? {
@@ -209,6 +220,7 @@ export function leerFoto(
           ...(registro.patrolId ? { patrolId: registro.patrolId } : {}),
           ...(registro.photoId ? { photoId: registro.photoId } : {}),
           ...(registro.serverId ? { serverId: registro.serverId } : {}),
+          ...(registro.checkpointId ? { checkpointId: registro.checkpointId } : {}),
         }
       : undefined;
   return conRespaldo(
