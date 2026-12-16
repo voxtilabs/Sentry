@@ -43,7 +43,7 @@ const time=(value:string)=>new Date(value).toLocaleString('es-CL',{dateStyle:'sh
 /** La portería no depende de aceptar geolocalización para una ronda. */
 export function GuardHomeEntrance({children,context,initialSiteId,apiUrl}:{children:ReactNode;context:VisitsContext|null;initialSiteId?:string;apiUrl:string}) {
   const [open,setOpen]=useState(false);
-  if(open)return <StandaloneVisits context={context} initialSiteId={initialSiteId} apiUrl={apiUrl} onClose={()=>setOpen(false)}/>;
+  if(open && context)return <StandaloneVisits context={context} initialSiteId={initialSiteId} apiUrl={apiUrl} onClose={()=>setOpen(false)}/>;
   return <>{context?.sites.length?<button type="button" className="secondary-button guard-visits-button" onClick={()=>setOpen(true)}>REGISTRAR VISITAS</button>:null}{children}</>;
 }
 function StandaloneVisits(props:{context:VisitsContext|null;initialSiteId?:string;apiUrl:string;onClose:()=>void}) {

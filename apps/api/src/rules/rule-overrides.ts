@@ -1,14 +1,14 @@
 import type { Logger } from '@nestjs/common';
 import {
   isRuleAllowedAtScope,
-  patrolRulesSchema,
   type PatrolRules,
   type RuleScope,
 } from '@sentrycore/shared';
 import type { z } from 'zod';
+import { reglasParciales } from './partial-settings';
 
 /** Validadores campo a campo: un override invalido no arrastra al resto. */
-const PARTIAL_RULES_SHAPE: Record<string, z.ZodTypeAny> = patrolRulesSchema.partial().shape;
+const PARTIAL_RULES_SHAPE: Record<string, z.ZodTypeAny> = reglasParciales.shape;
 
 /**
  * El jsonb crudo como objeto. Lo que no sea objeto (un array, un numero suelto,

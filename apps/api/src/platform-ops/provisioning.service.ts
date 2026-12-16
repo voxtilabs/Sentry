@@ -7,7 +7,6 @@ import {
   NotFoundException,
   ServiceUnavailableException,
 } from '@nestjs/common';
-import { patrolRulesSchema } from '@sentrycore/shared';
 import { argon2id, hash } from 'argon2';
 import { randomBytes, randomUUID } from 'node:crypto';
 import { DataSource, QueryFailedError } from 'typeorm';
@@ -16,6 +15,7 @@ import { createAuthActionToken } from '../auth/auth-action-token';
 import { MailService } from '../auth/mail.service';
 import type { ProvisionTenantDto } from './dto/provision-tenant.dto';
 import type { ReponerAdminDto } from './dto/reponer-admin.dto';
+import { reglasParciales } from '../rules/partial-settings';
 
 /** Igual que la invitacion de AdminService: el enlace del correo lo dice. */
 const INVITATION_TTL_MS = 24 * 60 * 60 * 1000;
@@ -237,7 +237,7 @@ export class ProvisioningService {
    */
   private validarReglas(raw: Record<string, unknown> | undefined) {
     if (!raw) return {};
-    const parsed = patrolRulesSchema.partial().strict().safeParse(raw);
+    const parsed = reglasParciales.safeParse(raw);
     if (!parsed.success) {
       throw new BadRequestException(
         parsed.error.issues.map(

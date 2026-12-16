@@ -162,10 +162,21 @@ export default async function RoleDashboard({
               No se montan las dos juntas a proposito: cada una llama a
               useGuardBridge, que abre su propio cliente del puente nativo, y dos
               handshakes compiten por los mismos mensajes de escaneo. */}
-          {activeRound ? (
-            <ConsentimientoTrabajador apiUrl={publicApiUrl()}><GuardShift data={data} apiUrl={publicApiUrl()} initialBook={guardView === 'novedades'} /></ConsentimientoTrabajador>
-          ) : guardView === 'novedades' ? <GuardBook apiUrl={publicApiUrl()} /> : (
-            <GuardHomeEntrance apiUrl={publicApiUrl()} context={visitorContext} initialSiteId={data.selectedSiteId ?? undefined}><ConsentimientoTrabajador apiUrl={publicApiUrl()}><GuardHome data={data} apiUrl={publicApiUrl()} /></ConsentimientoTrabajador></GuardHomeEntrance>
+          {!activeRound && guardView === 'novedades' ? <GuardBook apiUrl={publicApiUrl()} /> : (
+            // Cambiar de pantalla no debe desmontar la decisión «Responder más tarde».
+            // El contexto de visitas queda fuera de la ronda y aislado por guardia.
+            <GuardHomeEntrance
+              key={data.recoveryScope}
+              apiUrl={publicApiUrl()}
+              context={activeRound ? null : visitorContext}
+              initialSiteId={data.selectedSiteId ?? undefined}
+            >
+              <ConsentimientoTrabajador apiUrl={publicApiUrl()}>
+                {activeRound
+                  ? <GuardShift data={data} apiUrl={publicApiUrl()} initialBook={guardView === 'novedades'} />
+                  : <GuardHome data={data} apiUrl={publicApiUrl()} />}
+              </ConsentimientoTrabajador>
+            </GuardHomeEntrance>
           )}
           </>
         ) : guardView === 'puntos' ? (

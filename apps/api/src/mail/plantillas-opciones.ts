@@ -69,7 +69,13 @@ export function opcionesDesdeReglas(reglas: unknown): OpcionesCorreo {
     // entiendo" es un dato malo y se arregla en el dato. Un solo mensaje para
     // las dos manda a quien depura al archivo equivocado.
     const ausentes = parsed.error.issues.filter(
-      (issue) => issue.code === 'invalid_type' && issue.received === 'undefined',
+      (issue) => {
+        if (issue.code !== 'invalid_type') return false;
+        const clave = issue.path[0];
+        if (clave === undefined) return reglas === undefined;
+        return typeof reglas === 'object' && reglas !== null &&
+          (reglas as Record<PropertyKey, unknown>)[clave] === undefined;
+      },
     );
     if (ausentes.length > 0) {
       throw new Error(

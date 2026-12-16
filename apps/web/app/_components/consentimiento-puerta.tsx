@@ -29,23 +29,48 @@
  *    suponerlo. La respuesta puede ser distinta de lo que la interfaz espera
  *    (por ejemplo, retirar sin tener nada vigente no cambia nada).
  */
-import { useState, type ReactNode } from 'react';
+import { useEffect, useState, type ReactNode } from 'react';
 
 import { ConsentimientoAviso, type AvisoConsentimiento } from './consentimiento-aviso';
 import { bajadaDePuerta, debeMostrarPuerta, tituloDePuerta } from './consentimiento-estado';
 
+const RECORDATORIO = 'sentrycore.guard.consent.deferred';
+
 export function ConsentimientoPuerta({
+  clave,
   avisoInicial,
   apiUrl,
   children,
 }: {
   /** `null` = no se pudo leer el aviso. Se avisa, no se finge que no existe. */
   avisoInicial: AvisoConsentimiento | null;
+  clave?: string | null;
   apiUrl: string;
   children?: ReactNode;
 }) {
   const [aviso, setAviso] = useState(avisoInicial);
   const [yaRespondio, setYaRespondio] = useState(false);
+
+  // Pausa y reanudación recargan el documento. Recordar solo el aplazamiento
+  // de esta pestaña y sesión no acepta la política ni activa el seguimiento.
+  useEffect(() => {
+    if (!clave) return;
+    try {
+      if (sessionStorage.getItem(RECORDATORIO) === clave) setYaRespondio(true);
+    } catch {
+      // Si el WebView no ofrece almacenamiento, vale solo en esta pantalla.
+    }
+  }, [clave]);
+
+  function posponer() {
+    setYaRespondio(true);
+    if (!clave) return;
+    try {
+      sessionStorage.setItem(RECORDATORIO, clave);
+    } catch {
+      // No bloquear la operación si la pestaña está sin espacio.
+    }
+  }
 
   /**
    * La persona respondio (acepto o se nego). Se cierra la puerta y se relee el
@@ -105,7 +130,7 @@ export function ConsentimientoPuerta({
             <button
               type="button"
               className="secondary-button"
-              onClick={() => setYaRespondio(true)}
+              onClick={posponer}
             >
               Responder más tarde
             </button>

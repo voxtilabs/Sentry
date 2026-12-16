@@ -1,9 +1,9 @@
-import { Body, Controller, Get, Put } from '@nestjs/common';
-import { tenantBrandingSchema } from '@sentrycore/shared';
+import { BadRequestException, Body, Controller, Get, Put } from '@nestjs/common';
 
 import { Permissions } from '../auth/decorators/permissions.decorator';
 import { TenantScope } from '../auth/decorators/tenant-scope.decorator';
 import { BrandingService } from './branding.service';
+import { marcaParcial } from '../rules/partial-settings';
 
 @Controller('branding')
 export class BrandingController {
@@ -25,7 +25,11 @@ export class BrandingController {
   replace(@Body() input: unknown) {
     // Validado contra el schema compartido, igual que las reglas: el DTO ES el
     // contrato, y un campo desconocido es un 400 y no un dato que se pierde.
-    const parsed = tenantBrandingSchema.partial().strict().parse(input ?? {});
-    return this.branding.replace(parsed);
+    const parsed = marcaParcial.safeParse(input ?? {});
+    if (!parsed.success) {
+      throw new BadRequestException(parsed.error.issues.map(issue =>
+        (issue.path.join('.') || 'marca') + ': ' + issue.message));
+    }
+    return this.branding.replace(parsed.data);
   }
 }
