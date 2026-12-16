@@ -77,6 +77,7 @@ import {
 import { subirFotoPersistida } from './guard-evidence-upload';
 import { GuardShiftSummary } from './guard-shift-summary';
 import { cerrarRondaManualmente } from './guard-round-finish';
+import { contarFotosDeRonda, fotosDeRonda } from './guard-round-photos';
 import { procesarFoto } from './guard-photo';
 import {
   borrarFoto,
@@ -84,6 +85,7 @@ import {
   fijarServerId,
   guardarFoto,
   listarPendientes,
+  type FotoPendiente,
 } from './guard-photo-store';
 import { escribirJson, leerJson, nuevoUuid } from './guard-storage';
 import {
@@ -330,7 +332,7 @@ function Ronda({
   const [errorEscaneo, setErrorEscaneo] = useState<string>();
   const [enviandoNovedad, setEnviandoNovedad] = useState(false);
   const [mensajeNovedad, setMensajeNovedad] = useState<string>();
-  const [fotosPorSubir, setFotosPorSubir] = useState(0);
+  const [fotosLocales, setFotosLocales] = useState<FotoPendiente[]>([]);
   const [fotoDePunto, setFotoDePunto] = useState<FotoDePunto>();
   const [guardandoFotoPunto, setGuardandoFotoPunto] = useState(false);
   const [avisoFotoPunto, setAvisoFotoPunto] = useState<string>();
@@ -349,6 +351,7 @@ function Ronda({
   const [errorPlantilla, setErrorPlantilla] = useState(false);
   const [reintentoPlantilla, setReintentoPlantilla] = useState(0);
   const [tareas, setTareas] = useState<EstadoTareas>(() => estadoTareasInicial(patrol.id));
+  const fotosPorSubir = contarFotosDeRonda(fotosLocales, tareas);
   const [fotosDePuntoLocales, setFotosDePuntoLocales] = useState<string[]>([]);
   const fotosGuardadas = new Set(fotosDePuntoLocales);
   for (const captura of [...tareas.cola, ...Object.values(tareas.borradores ?? {})]) {
@@ -362,10 +365,10 @@ function Ronda({
   }>();
 
   const refrescarFotosPendientes = useCallback(async () => {
-    const pendientes = await listarPendientes();
-    setFotosPorSubir(pendientes.length);
+    const pendientes = fotosDeRonda(await listarPendientes(), cargarEstadoRonda(patrol.id));
+    setFotosLocales(pendientes);
     setFotosDePuntoLocales(pendientes.filter((f) => f.destino === 'escaneo').map((f) => f.clientEventId));
-  }, []);
+  }, [patrol.id]);
 
   const puntos = useMemo(
     () => [...patrol.checkpoints].sort((a, b) => a.position - b.position),
@@ -486,7 +489,7 @@ function Ronda({
     let vivo = true;
     void (async () => {
       const pendientes = await listarPendientes();
-      if (vivo) setFotosPorSubir(pendientes.length);
+      if (vivo) setFotosLocales(fotosDeRonda(pendientes, cargarEstadoRonda(patrol.id)));
       for (const foto of clasificarPendientes(pendientes).listas) {
         if (!foto.serverId) continue;
         const subida = await subirFotoPersistida(apiUrl, foto.clientEventId, foto.serverId);
@@ -1083,7 +1086,7 @@ function Ronda({
 
   return (
     <>
-      <SyncEstado apiUrl={apiUrl} conexion={puente.conexion} />
+      <SyncEstado apiUrl={apiUrl} conexion={puente.conexion} fotosGuardadas={fotosPorSubir > 0} />
 
       {puente.avisoUbicacion ? (
         <p className="guardia-anuncio guardia-anuncio-alerta" role="alert">

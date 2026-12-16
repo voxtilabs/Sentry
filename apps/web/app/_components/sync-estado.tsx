@@ -73,6 +73,7 @@ function plural(cantidad: number, singular: string, varios: string): string {
  * error convertiria la condicion normal de trabajo en una alarma permanente.
  */
 export function resumirSync(entrada: {
+  fotosGuardadas?: boolean;
   pendientes: number;
   rechazadas: number;
   sincronizando: boolean;
@@ -89,11 +90,19 @@ export function resumirSync(entrada: {
     };
   }
 
+  if (entrada.pendientes === 0 && entrada.fotosGuardadas) {
+    return {
+      estado: 'pendientes',
+      titulo: 'Fotos guardadas',
+      detalle: 'Las fotos de la ronda se enviarán al terminar.',
+    };
+  }
+
   if (entrada.pendientes === 0) {
     return {
       estado: 'sincronizado',
       titulo: 'Todo subido',
-      detalle: 'No te queda nada por subir desde este teléfono.',
+      detalle: 'No quedan registros pendientes en la cola de esta sesión.',
     };
   }
 
@@ -275,6 +284,7 @@ export interface SyncEstadoProps {
   siteId?: string;
   /** Reglas ya resueltas por el padre. Si no vienen, las pide este componente. */
   reglas?: ReglasSync;
+  fotosGuardadas?: boolean;
   /** Avisa al navegador antes de cerrar la pestaña con trabajo sin subir. */
   avisarAlSalir?: boolean;
 }
@@ -285,6 +295,7 @@ export function SyncEstado({
   zonaHoraria,
   siteId,
   reglas,
+  fotosGuardadas = false,
   avisarAlSalir = true,
 }: SyncEstadoProps) {
   const [cola, setCola] = useState<EstadoCola>(COLA_VACIA);
@@ -421,6 +432,7 @@ export function SyncEstado({
   const formato = useMemo(() => crearFormatoHora(zonaHoraria), [zonaHoraria]);
 
   const resumen = resumirSync({
+    fotosGuardadas,
     pendientes: cola.pendientes,
     rechazadas: cola.rechazadas.length,
     sincronizando: cola.sincronizando,
