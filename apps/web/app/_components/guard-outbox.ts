@@ -6,6 +6,7 @@ import { escribirJson, leerJson } from './guard-storage';
 import { ensureFreshSession } from './use-session-refresh';
 import { reflejarEnColaNativa } from './guard-native-outbox';
 import { fijarServerId } from './guard-photo-store';
+import { aplicarVeredictos as conciliarRonda, cargarEstadoRonda, guardarEstadoRonda } from './guard-shift-state';
 
 /**
  * La única puerta a la API desde la pantalla del guardia (#91, #92, #94).
@@ -265,6 +266,26 @@ export function sincronizar(apiUrl: string): Promise<void> {
   return sincronizacionActiva;
 }
 
+/** Un cierre puede dejar fotos pendientes, pero su porcentaje depende de los escaneos. */
+export async function esperarEscaneosDeRonda(apiUrl: string, patrolId: string): Promise<void> {
+  const pendientes = () => cargar().some(operacion =>
+    operacion.patrolId === patrolId && operacion.type === 'scan' && operacion.estado === 'pendiente');
+  if (!pendientes()) return;
+
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    await Promise.race([
+      sincronizar(apiUrl),
+      new Promise<void>(resolve => { timer = setTimeout(resolve, 6_000); }),
+    ]);
+  } finally {
+    if (timer !== undefined) clearTimeout(timer);
+  }
+  if (pendientes()) {
+    throw new Error('Tus puntos siguen guardados. Espera a que se sincronicen y vuelve a terminar la ronda.');
+  }
+}
+
 async function ejecutarSincronizacion(apiUrl: string): Promise<void> {
   const pendientes = cargar().filter((operacion) => operacion.estado === 'pendiente');
   if (!pendientes.length || sinRed()) return;
@@ -298,6 +319,7 @@ async function empujar(
     signal: AbortSignal.timeout(30_000),
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({
+      deviceTime: new Date().toISOString(),
       operations: operaciones.map((operacion) => ({
         type: operacion.type,
         clientId: operacion.clientId,
@@ -351,12 +373,18 @@ async function empujar(
 function aplicarVeredictos(veredictos: readonly VeredictoSync[]): void {
   const porId = new Map(veredictos.map((veredicto) => [veredicto.clientId, veredicto]));
   const siguiente: OperacionEnCola[] = [];
+  const porRonda = new Map<string, VeredictoSync[]>();
 
   for (const operacion of cargar()) {
     const veredicto = porId.get(operacion.clientId);
     if (!veredicto) {
       siguiente.push(operacion);
       continue;
+    }
+    if (operacion.patrolId) {
+      const veredictosRonda = porRonda.get(operacion.patrolId) ?? [];
+      veredictosRonda.push(veredicto);
+      porRonda.set(operacion.patrolId, veredictosRonda);
     }
     // 'aplicado' y 'duplicado' son el mismo desenlace para el teléfono: el
     // trabajo está en el servidor y la operación sale de la cola.
@@ -368,6 +396,11 @@ function aplicarVeredictos(veredictos: readonly VeredictoSync[]): void {
         ...(veredicto.reason ? { motivo: veredicto.reason } : {}),
       });
     }
+  }
+  // Los acuses pueden llegar mientras se muestra otra pantalla. Se persisten
+  // antes de retirar las operaciones para que la ronda pueda recuperarlos.
+  for (const [patrolId, veredictosRonda] of porRonda) {
+    guardarEstadoRonda(conciliarRonda(cargarEstadoRonda(patrolId), veredictosRonda));
   }
   guardar(siguiente);
   for (const oyente of oyentesVeredicto) oyente(veredictos);

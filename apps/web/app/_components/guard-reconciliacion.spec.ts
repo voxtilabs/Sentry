@@ -1,4 +1,5 @@
 import {
+  aplicarVeredictos,
   reconciliarConServidor,
   type EstadoRonda,
   type PuntoRuta,
@@ -73,8 +74,8 @@ describe('reconciliarConServidor', () => {
     expect(resultado.puntos['cp-1']?.metodo).toBeUndefined();
   });
 
-  it('cuando los dos saben del punto, se conserva lo local (método, foto) y se confirma', () => {
-    const local = registro({ confirmado: false, fotoRequerida: true, fotoSubida: false });
+  it('conserva el método y la foto si la marca local ya tiene acuse', () => {
+    const local = registro({ fotoRequerida: true, fotoSubida: false });
     const resultado = reconciliarConServidor(
       estadoCon({ 'cp-1': local }),
       [punto('cp-1', '2026-08-08T15:49:31.438Z')],
@@ -85,6 +86,21 @@ describe('reconciliarConServidor', () => {
       fotoRequerida: true,
       fotoSubida: false,
     });
+  });
+
+  it('al recargar no toma una marca provisoria por la marca confirmada del mismo punto', () => {
+    const provisionalA = registro({ clientScanId: 'a', confirmado: false });
+    const provisionalB = registro({ clientScanId: 'b', confirmado: false, fotoSubida: true });
+    const recuperado = reconciliarConServidor(estadoCon({ a: provisionalA, b: provisionalB }),
+      [punto('a'), punto('b', provisionalA.scannedAt)]);
+    expect(recuperado.puntos.b?.clientScanId).toBe('desde-servidor:b');
+    expect(recuperado.puntosDesplazados?.b?.registro).toEqual(provisionalB);
+    const aplicado = aplicarVeredictos(recuperado, [
+      { clientId: 'a', status: 'aplicado', serverId: 'scan-a', checkpointId: 'b' },
+      { clientId: 'b', status: 'rechazado' },
+    ]);
+    expect(aplicado.puntos.b).toMatchObject({ scanId: 'scan-a', confirmado: true });
+    expect(aplicado.puntos.b?.fotoSubida).toBeUndefined();
   });
 
   it('un cierre local "confirmado" con la ronda abierta en el servidor es de otra sesión: se descarta', () => {

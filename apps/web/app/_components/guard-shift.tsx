@@ -1,6 +1,7 @@
 'use client';
 
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useRouter } from 'next/navigation';
 
 import { DivulgacionUbicacion } from './divulgacion-ubicacion';
 import { GuardCheckpointList, type FaseEscaneo } from './guard-checkpoint-list';
@@ -222,6 +223,8 @@ function Ronda({
   politicaFoto?: PoliticaFoto;
 }) {
   const puente = useGuardBridge(apiUrl);
+  const router = useRouter();
+  const cierreServidorSolicitado = useRef(false);
   const [estado, setEstado] = useState<EstadoRonda>(() => estadoInicial(patrol.id));
   const [vista, setVista] = useState<Vista>(initialBook ? 'novedad' : 'ronda');
   const [bookRevision, setBookRevision] = useState(0);
@@ -305,7 +308,7 @@ function Ronda({
    * curso, asi que "activa" es simplemente "sin cierre" — y el cierre, el
    * desmontaje o un shell viejo apagan el grifo sin tocar nada mas.
    */
-  useTrazaEnVivo({ puente, apiUrl, patrolId: patrol.id, activa: estado.cierre === undefined });
+  useTrazaEnVivo({ puente, apiUrl, patrolId: patrol.id, activa: patrol.status === 'en_curso' && estado.cierre === undefined });
   /*
    * Los puntos que el guardia dejo para despues (reporte de terreno del
    * 21-09-2026). Se guardan aparte del estado de la ronda —no son un hecho de
@@ -379,13 +382,16 @@ function Ronda({
   // por el servidor gana; lo pendiente en cola gana el teléfono.
   // Se lee después de montar para no romper la hidratación.
   useEffect(() => {
-    const reconciliado = offlineSnapshot ? cargarEstadoRonda(patrol.id) : restaurarCierreServidor(reconciliarConServidor(cargarEstadoRonda(patrol.id), puntos),puntos,{status:patrol.status,closedAt:patrol.closedAt,compliancePct:patrol.compliancePct});
+    const reconciliado = offlineSnapshot ? cargarEstadoRonda(patrol.id) : restaurarCierreServidor(
+      reconciliarConServidor(cargarEstadoRonda(patrol.id), puntos, politicaFoto),
+      puntos, { status: patrol.status, closedAt: patrol.closedAt, compliancePct: patrol.compliancePct },
+    );
     // Se persiste de inmediato: si el estado viejo tenía un fantasma, dejarlo
     // en el disco es dejarlo listo para reaparecer en la próxima recarga.
     guardarEstadoRonda(reconciliado);
     setEstado(reconciliado);
     if (reconciliado.cierre) setVista(current => current === 'novedad' ? current : 'resumen');
-  }, [patrol.id, patrol.status, patrol.closedAt, patrol.compliancePct, puntos, offlineSnapshot]);
+  }, [patrol.id, patrol.status, patrol.closedAt, patrol.compliancePct, politicaFoto, puntos, offlineSnapshot]);
 
   useEffect(() => iniciarAutoSync(apiUrl), [apiUrl]);
 
@@ -516,13 +522,28 @@ function Ronda({
   useEffect(
     () =>
       suscribirVeredictos((veredictos) => {
-        const locales = new Map(Object.entries(cargarEstadoRonda(patrol.id).puntos)
+        const rondaLocal = cargarEstadoRonda(patrol.id);
+        const locales = new Map(Object.entries(rondaLocal.puntos)
           .map(([checkpointId, registro]) => [registro.clientScanId, checkpointId]));
+        for (const [id, { checkpointId }] of Object.entries(rondaLocal.puntosDesplazados ?? {})) {
+          locales.set(id, checkpointId);
+        }
+        for (const [id, checkpointId] of Object.entries(rondaLocal.origenesCorregidos ?? {})) {
+          locales.set(id, checkpointId);
+        }
         const coincideElPunto = (veredicto: typeof veredictos[number]) => {
           const local = locales.get(veredicto.clientId);
           return !local || !veredicto.checkpointId || local === veredicto.checkpointId;
         };
-        actualizar((actual) => aplicarVeredictos(actual, veredictos));
+        actualizar((actual) => aplicarVeredictos(actual, veredictos, checkpointId => {
+          const punto = puntos.find(candidato => candidato.id === checkpointId);
+          return punto && puntoExigeFoto(punto, politicaFoto);
+        }));
+        if (patrol.status === 'en_curso' && !cierreServidorSolicitado.current && veredictos.some(veredicto =>
+          veredicto.patrolClosed && veredicto.status !== 'rechazado' && locales.has(veredicto.clientId))) {
+          cierreServidorSolicitado.current = true;
+          router.refresh();
+        }
 
         // La foto esperaba el id que solo aparece cuando la operación llega al
         // servidor. Este es el momento en que existe: se fija en el almacén
@@ -584,7 +605,7 @@ function Ronda({
           await sincronizarTareasGuardadas(apiUrl, patrol.id, escaneosConId);
         })();
       }),
-    [actualizar, actualizarTareas, apiUrl, idsDeEscaneo, patrol.id, refrescarFotosPendientes],
+    [actualizar, actualizarTareas, apiUrl, idsDeEscaneo, patrol.id, patrol.status, politicaFoto, puntos, refrescarFotosPendientes, router],
   );
 
   const siguiente = siguientePunto(puntos, estado.puntos, saltados);
@@ -665,7 +686,7 @@ function Ronda({
    * fotografía y se reusa— y el supervisor tiene derecho a distinguirlos (#227).
    */
   async function marcarPunto(metodo: MetodoEscaneo) {
-    if (!plantillaLista) return;
+    if (!plantillaLista || fase !== 'inactivo' || confirmandoCierre || pausando) return;
     const destino = siguiente;
     if (destino === undefined) return;
     const esQr = metodo === 'qr';
@@ -1234,7 +1255,7 @@ function Ronda({
             <div className="pausar-ronda">
               <button
                 className="pausar-ronda-boton"
-                disabled={pausando}
+                disabled={pausando || fase !== 'inactivo'}
                 onClick={() => void cambiarPausa('pause')}
                 type="button"
               >
@@ -1277,7 +1298,7 @@ function Ronda({
                 </button>
                 <button
                   className="terminar-ronda-confirmar"
-                  disabled={cerrandoLibre}
+                disabled={cerrandoLibre || fase !== 'inactivo' || pausando}
                   onClick={() =>
                     void (patrol.isFreeRoam ? terminarRecorridoLibre() : terminarSinCompletar())
                   }
@@ -1294,6 +1315,7 @@ function Ronda({
             ) : (
               <button
                 className="terminar-ronda-boton"
+                disabled={fase !== 'inactivo' || pausando}
                 onClick={() => setConfirmandoCierre(true)}
                 type="button"
               >

@@ -55,6 +55,36 @@ it('espera la misma sincronización antes de entregar la jornada', async () => {
   expect(cola.estadoCola().pendientes).toBe(0);
 });
 
+it('el cierre solo espera las marcas pendientes de su ronda', async () => {
+  encolarEscaneos(1);
+  fetchApi.mockResolvedValueOnce(new Response(null, { status: 503 }));
+  await cola.esperarEscaneosDeRonda('/api', id(7001));
+  expect(fetchApi).not.toHaveBeenCalled();
+  await expect(cola.esperarEscaneosDeRonda('/api', id(7000))).rejects.toThrow('Tus puntos siguen guardados');
+  expect(cola.estadoCola().pendientes).toBe(1);
+  fetchApi.mockResolvedValueOnce(aceptados([id(0)]));
+  await expect(cola.esperarEscaneosDeRonda('/api', id(7000))).resolves.toBeUndefined();
+});
+
+it('guarda el acuse de la marca incluso si la pantalla de la ronda está desmontada', async () => {
+  const { estadoInicial, registrarEscaneo, guardarEstadoRonda, cargarEstadoRonda } = await import('./guard-shift-state');
+  const patrolId = id(7000);
+  guardarEstadoRonda(registrarEscaneo(estadoInicial(patrolId), {
+    checkpointId: id(4000), clientScanId: id(0), anomalias: [], confirmado: false,
+    scannedAt: '2026-12-15T20:00:00Z', metodo: 'nfc',
+  }));
+  encolarEscaneos(1);
+  fetchApi.mockResolvedValueOnce(Response.json({
+    results: [{ clientId: id(0), status: 'aplicado', checkpointId: id(4001), serverId: id(6000) }],
+  }));
+  await cola.sincronizar('/api');
+  expect(cola.estadoCola().pendientes).toBe(0);
+  expect(cargarEstadoRonda(patrolId)).toMatchObject({
+    puntos: { [id(4001)]: { confirmado: true, metodo: 'nfc', scanId: id(6000) } },
+    origenesCorregidos: { [id(0)]: id(4000) },
+  });
+});
+
 it('sincroniza más de mil operaciones en lotes y conserva el avance si falla el siguiente', async () => {
   encolarEscaneos(1001);
   const tamanos: number[] = [];
