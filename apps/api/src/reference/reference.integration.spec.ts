@@ -26,6 +26,10 @@ describeDb('ronda patrón y relevo con PostgreSQL/RLS reales',()=>{
   let tenant:string,otherTenant:string,site:string,route:string,user:AuthenticatedUser,guard:string,walk:string;
   let points:string[],uids:string[];
   const policy=jest.fn(),rules={effective:jest.fn(async()=>DEFAULT_PATROL_RULES)} as unknown as RulesService;
+  beforeAll(() => {
+    // Entorno de Jest aislado por archivo. No depende de una clave de la plataforma.
+    process.env.LOGIN_CODE_PEPPER ??= randomUUID();
+  });
   beforeAll(async()=>{db=await new DataSource({type:'postgres',url:process.env.DATABASE_TEST_URL,entities:[]}).initialize()});
   afterAll(async()=>{await db.destroy()});
   beforeEach(async()=>{

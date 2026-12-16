@@ -1,6 +1,7 @@
 import type { Logger } from '@nestjs/common';
-import { DEFAULT_FEATURE_FLAGS, featureFlagsSchema, type FeatureFlags } from '@sentrycore/shared';
+import { DEFAULT_FEATURE_FLAGS, type FeatureFlags } from '@sentrycore/shared';
 import type { z } from 'zod';
+import { modulosParciales } from './partial-settings';
 
 /**
  * Catalogo y resolucion de los modulos que se venden por plan (#82).
@@ -111,7 +112,7 @@ export function isFeatureFlagKey(key: string): key is FeatureFlagKey {
  * ------------------------------------------------------------------ */
 
 /** Validadores campo a campo: un flag invalido no arrastra al resto. */
-const FLAG_SHAPE: Record<string, z.ZodTypeAny> = featureFlagsSchema.partial().shape;
+const FLAG_SHAPE: Record<string, z.ZodTypeAny> = modulosParciales.shape;
 
 /** Como se llama cada capa en la base, para que los logs digan de donde salio. */
 export type FeatureSourceTable = 'plan' | 'empresa' | 'admin';

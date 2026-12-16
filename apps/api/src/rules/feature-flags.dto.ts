@@ -1,13 +1,14 @@
 import { BadRequestException, type PipeTransform } from '@nestjs/common';
-import { featureFlagsSchema, type FeatureFlags } from '@sentrycore/shared';
+import { type FeatureFlags } from '@sentrycore/shared';
 import { IsUUID, Matches } from 'class-validator';
+import { modulosParciales } from './partial-settings';
 
 export type UpdateFeatureFlagsDto = Partial<FeatureFlags>;
 
 // strict(): un modulo desconocido en el PUT es 400 y no un descarte silencioso.
 // Quien escribio mal el nombre de un modulo merece enterarse en vez de creer que
 // lo activo.
-const updateFeatureFlagsSchema = featureFlagsSchema.partial().strict();
+const updateFeatureFlagsSchema = modulosParciales;
 
 /**
  * Pipe zod manual en vez de class-validator, por el mismo motivo que

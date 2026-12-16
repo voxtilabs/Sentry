@@ -16,7 +16,11 @@ database('staff portfolio and assignment permissions on PostgreSQL/RLS + Redis',
  let db:DataSource,q:QueryRunner,redis:Redis,auth:AuthService;
  const a=randomUUID(),b=randomUUID(),c=randomUUID(),owner=randomUUID(),sup=randomUUID(),guard=randomUUID(),platform=randomUUID(),foreignOwner=randomUUID(),siteA=randomUUID(),siteA2=randomUUID(),siteB=randomUUID(),siteC=randomUUID();
  const user=(id:string,role:AuthenticatedUser['role'],tenant:string|null=a):AuthenticatedUser=>({sub:id,role,tenant_id:tenant,sid:randomUUID()});
- beforeAll(async()=>{db=await new DataSource({type:'postgres',url:process.env.DATABASE_TEST_URL}).initialize();redis=new Redis(process.env.REDIS_TEST_URL!);});
+ beforeAll(() => {
+    // Entorno de Jest aislado por archivo. No depende de una clave de la plataforma.
+    process.env.LOGIN_CODE_PEPPER ??= randomUUID();
+  });
+  beforeAll(async()=>{db=await new DataSource({type:'postgres',url:process.env.DATABASE_TEST_URL}).initialize();redis=new Redis(process.env.REDIS_TEST_URL!);});
  afterAll(async()=>{await db.destroy();await redis.quit();});
  beforeEach(async()=>{
   q=db.createQueryRunner();await q.connect();await q.startTransaction();

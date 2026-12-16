@@ -30,6 +30,7 @@ import {
   type RegistroConsentimiento,
 } from './consentimiento-cumplimiento';
 import { ConsentimientoPolitica, type VersionAviso } from './consentimiento-politica';
+import { claveDeAviso } from './consentimiento-sesion';
 import { ConsentimientoPuerta } from './consentimiento-puerta';
 
 /**
@@ -49,8 +50,10 @@ export async function ConsentimientoTrabajador({
   const publica = apiUrl ?? process.env.NEXT_PUBLIC_API_URL ?? '/api';
   const aviso = await pedir<AvisoConsentimiento | null>('/consent/policy', null);
 
+  const clave = claveDeAviso((await cookies()).get('sentrycore_access')?.value, aviso?.policy?.version);
+
   return (
-    <ConsentimientoPuerta avisoInicial={aviso} apiUrl={publica}>
+    <ConsentimientoPuerta key={clave ?? aviso?.policy?.version} clave={clave} avisoInicial={aviso} apiUrl={publica}>
       {children}
     </ConsentimientoPuerta>
   );

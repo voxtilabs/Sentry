@@ -213,16 +213,9 @@ describe('resolucion de la cascada', () => {
  */
 describe('el catalogo y el schema declaran los mismos limites', () => {
   const limitesDelSchema = (clave: keyof PatrolRules) => {
-    // `.default()` envuelve el numero en un ZodDefault: los checks viven un
-    // nivel adentro. Sin desenvolver, todo comparaba contra undefined y el test
-    // pasaba por la razon equivocada.
-    const forma = patrolRulesSchema.shape[clave] as z.ZodTypeAny;
-    const interno = ((forma._def as { innerType?: z.ZodTypeAny }).innerType ?? forma) as z.ZodTypeAny;
-    const checks = (interno._def as { checks?: Array<{ kind: string; value: number }> }).checks ?? [];
-    return {
-      min: checks.find((c) => c.kind === 'min')?.value,
-      max: checks.find((c) => c.kind === 'max')?.value,
-    };
+    const numero = patrolRulesSchema.shape[clave].removeDefault();
+    if (numero.type !== 'number') throw new Error('Regla no numérica ' + clave);
+    return { min: numero.minValue ?? undefined, max: numero.maxValue ?? undefined };
   };
 
   const numericos: readonly AnyRuleParameter[] = PATROL_RULE_LIST.filter(

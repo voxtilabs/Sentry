@@ -1,17 +1,17 @@
 import { BadRequestException, type PipeTransform } from '@nestjs/common';
 import {
   isRuleAllowedAtScope,
-  patrolRulesSchema,
   PATROL_RULE_CATALOG,
   type PatrolRules,
   type RuleScope,
 } from '@sentrycore/shared';
+import { reglasParciales } from '../partial-settings';
 
 export type UpdateRulesDto = Partial<PatrolRules>;
 
 // strict(): un campo desconocido en el PUT es 400, no un descarte silencioso.
 // El admin que escribio mal el nombre de una regla merece enterarse.
-const updateRulesSchema = patrolRulesSchema.partial().strict();
+const updateRulesSchema = reglasParciales;
 
 /**
  * Pipe zod manual en vez de class-validator: el DTO de reglas ES el schema
