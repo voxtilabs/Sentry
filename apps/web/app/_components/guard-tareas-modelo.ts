@@ -586,6 +586,10 @@ export function rehidratarTareasDurables(): Promise<EstadoTareas[]> {
     }
     if (estados.length) notificarTareas();
     return estados;
+  }).catch(error => {
+    // Una transacción abortada no debe bloquear todas las escrituras hasta recargar.
+    rehidratacion = undefined;
+    throw error;
   });
   return rehidratacion.then(() => [...estadosActuales.values()]);
 }

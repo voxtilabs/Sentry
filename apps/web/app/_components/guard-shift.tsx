@@ -4,6 +4,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useRouter } from 'next/navigation';
 
 import { DivulgacionUbicacion } from './divulgacion-ubicacion';
+import { puntoDeEtiqueta } from './guard-etiquetas';
 import { GuardCheckpointList, type FaseEscaneo } from './guard-checkpoint-list';
 import {
   motivoQrInvalido,
@@ -245,9 +246,9 @@ function Ronda({
     setPausando(true);
     setErrorLibre(undefined);
     try {
-      const respuesta = await fetch(`${apiUrl}/guard/patrols/${patrol.id}/${accion}`, {
+      const respuesta = await pedirApi(apiUrl, `/guard/patrols/${patrol.id}/${accion}`, {
         method: 'POST',
-        credentials: 'include',
+        signal: AbortSignal.timeout(15_000),
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({}),
       });
@@ -257,7 +258,12 @@ function Ronda({
       }
       window.location.assign('/app/guardia');
     } catch (e) {
-      setErrorLibre(e instanceof Error ? e.message : 'No pudimos cambiar la ronda');
+      if (e instanceof Error && e.name === 'TimeoutError') {
+        router.refresh();
+        setErrorLibre('No pudimos confirmar el cambio. Revisa tu conexión.');
+      } else {
+        setErrorLibre(e instanceof Error ? e.message : 'No pudimos cambiar la ronda');
+      }
       setPausando(false);
     }
   }
@@ -539,9 +545,13 @@ function Ronda({
           const punto = puntos.find(candidato => candidato.id === checkpointId);
           return punto && puntoExigeFoto(punto, politicaFoto);
         }));
+        const actualizarDesdeServidor = veredictos.some(v => v.status !== 'rechazado' && v.checkpointId &&
+          !locales.has(v.clientId) && !rondaLocal.puntos[v.checkpointId] && puntos.some(p => p.id === v.checkpointId));
         if (patrol.status === 'en_curso' && !cierreServidorSolicitado.current && veredictos.some(veredicto =>
           veredicto.patrolClosed && veredicto.status !== 'rechazado' && locales.has(veredicto.clientId))) {
           cierreServidorSolicitado.current = true;
+          router.refresh();
+        } else if (actualizarDesdeServidor && !offlineSnapshot) {
           router.refresh();
         }
 
@@ -605,7 +615,7 @@ function Ronda({
           await sincronizarTareasGuardadas(apiUrl, patrol.id, escaneosConId);
         })();
       }),
-    [actualizar, actualizarTareas, apiUrl, idsDeEscaneo, patrol.id, patrol.status, politicaFoto, puntos, refrescarFotosPendientes, router],
+    [actualizar, actualizarTareas, apiUrl, idsDeEscaneo, offlineSnapshot, patrol.id, patrol.status, politicaFoto, puntos, refrescarFotosPendientes, router],
   );
 
   const siguiente = siguientePunto(puntos, estado.puntos, saltados);
@@ -687,8 +697,8 @@ function Ronda({
    */
   async function marcarPunto(metodo: MetodoEscaneo) {
     if (!plantillaLista || fase !== 'inactivo' || confirmandoCierre || pausando) return;
-    const destino = siguiente;
-    if (destino === undefined) return;
+    const esperado = siguiente;
+    if (esperado === undefined) return;
     const esQr = metodo === 'qr';
 
     setErrorEscaneo(undefined);
@@ -702,8 +712,8 @@ function Ronda({
     let lectura: ResultadoEscaneoPayload | ResultadoEscaneoQrPayload;
     try {
       lectura = esQr
-        ? await puente.escanearQr(`Punto ${destino.name}`)
-        : await puente.escanear(`Punto ${destino.name}`);
+        ? await puente.escanearQr(`Punto ${esperado.name}`)
+        : await puente.escanear(`Punto ${esperado.name}`);
     } catch (causa) {
       setFase('inactivo');
       const detalle = describirFalloDeEscaneo(causa);
@@ -727,6 +737,8 @@ function Ronda({
     setAnuncio('Registrando el punto…');
 
     const clientScanId = lectura.clientScanId ?? nuevoUuid();
+    // Resolver antes de encolar evita una carrera si la señal regresa inmediatamente.
+    const destino = await puntoDeEtiqueta(patrol.id, puntos, lectura.uid).catch(() => undefined);
     const envio = await enviarEscaneo(apiUrl, patrol.id, {
       uid: lectura.uid,
       method: metodo,
@@ -747,13 +759,14 @@ function Ronda({
     }
 
     if (envio.clase === 'encolado') {
-      // Atribución PROVISIONAL al punto que tocaba: sin señal, el teléfono no
-      // sabe a qué punto pertenece la etiqueta —eso lo resuelve el servidor—, y
-      // dejar el escaneo sin mostrar sería peor. Queda marcado "sin subir" y el
-      // veredicto de la sincronización lo confirma o lo devuelve a pendiente.
-      //
-      // Sin señal la foto la decide el teléfono con la política del recinto que
-      // llegó en `GET /guard/home`: es de eso que se trata mandarla.
+      if (!destino) {
+        setAnuncio('Lectura guardada. Se verificará al recuperar la señal.');
+        return;
+      }
+      if (estado.puntos[destino.id]) {
+        setAnuncio(`El punto ${destino.name} ya estaba marcado.`);
+        return;
+      }
       const exigeFoto = puntoExigeFoto(destino, politicaFoto);
       const cierraSinConexion = puntosFaltantes(puntos, estado.puntos).every(punto => punto.id === destino.id)
         && puntos.some(punto => punto.isClosingPoint && (punto.id === destino.id || estado.puntos[punto.id]));
@@ -802,13 +815,22 @@ function Ronda({
     // instante; si no lo pudo resolver, decide el teléfono con su política. Una
     // ronda de ocho horas cruza el cierre del recinto y la instantánea de
     // `GET /guard/home` queda vieja justo en los puntos del final.
-    const puntoEscaneado = puntos.find((punto) => punto.id === respuesta.checkpoint.id) ?? destino;
-    const exigeFoto =
+    const puntoEscaneado = puntos.find((punto) => punto.id === respuesta.checkpoint.id) ?? esperado;
+    const anterior = estado.puntos[respuesta.checkpoint.id];
+    const original = respuesta.alreadyScanned && anterior?.confirmado && anterior.scanId ? anterior : undefined;
+    const evidencia = {
+      checkpointId: respuesta.checkpoint.id,
+      nombre: respuesta.checkpoint.name,
+      clientScanId: original?.clientScanId ?? clientScanId,
+      scanId: original?.scanId ?? respuesta.scanId ?? undefined,
+    };
+    const exigeFoto = original?.fotoRequerida ??
       respuesta.checkpoint.photoRequired ?? puntoExigeFoto(puntoEscaneado, politicaFoto);
     actualizar((actual) => {
       const conPunto = registrarEscaneo(actual, {
         checkpointId: respuesta.checkpoint.id,
         clientScanId,
+        yaMarcado: respuesta.alreadyScanned,
         anomalias: respuesta.anomalies,
         confirmado: true,
         scannedAt: lectura.scannedAt,
@@ -829,12 +851,7 @@ function Ronda({
       });
     });
 
-    ofrecerTareasDelPunto({
-      checkpointId: respuesta.checkpoint.id,
-      nombre: respuesta.checkpoint.name,
-      clientScanId,
-      ...(respuesta.scanId ? { scanId: respuesta.scanId } : {}),
-    });
+    ofrecerTareasDelPunto(evidencia);
 
     const conObservacion = respuesta.anomalies.length ? ' con observación' : '';
     // "por QR" se dice en voz alta: el guardia camina y no mira la pantalla, y
@@ -851,18 +868,14 @@ function Ronda({
         : `Punto ${respuesta.checkpoint.name} registrado${esQr ? ' por QR' : ''}${conObservacion}. ` +
           `${respuesta.progress.scanned} de ${respuesta.progress.expected}.`,
     );
-    if (exigeFoto && !tareaCubreFotoDelPunto(itemsTareas, respuesta.checkpoint.id)) {
+    const tieneFoto = original?.fotoSubida || fotosGuardadas.has(evidencia.clientScanId);
+    if (exigeFoto && !tieneFoto && !tareaCubreFotoDelPunto(itemsTareas, respuesta.checkpoint.id)) {
       // El anuncio propio repite "por QR" y la observación a propósito: pisa al
       // de arriba —los dos setAnuncio caen en la misma tanda de React— y sin
       // esto el respaldo por QR dejaba de decirse en voz alta justo en los
       // puntos que exigen foto, que son los que más importan.
       pedirFotoDelPunto(
-        {
-          checkpointId: respuesta.checkpoint.id,
-          nombre: respuesta.checkpoint.name,
-          clientScanId,
-          ...(respuesta.scanId ? { scanId: respuesta.scanId } : {}),
-        },
+        evidencia,
         `Punto ${respuesta.checkpoint.name} registrado${esQr ? ' por QR' : ''}${conObservacion}. ` +
           'Ahora fotografía el acceso.',
       );

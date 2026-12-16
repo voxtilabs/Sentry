@@ -3,6 +3,7 @@
 import { forgetOfflineRound, RONDA_CERRADA_CONFIRMADA } from './guard-offline-session';
 import { listarPendientes } from './guard-photo-store';
 import { cargarEstadoRonda } from './guard-shift-state';
+import { conSubidasAcotadas } from './guard-upload-pool';
 import { subirFotoPersistida } from './guard-evidence-upload';
 import { useState } from 'react';
 import { crearClientePuente } from '../_lib/bridge/web-client';
@@ -32,7 +33,8 @@ export function GuardEndDay() {
       const own: typeof states = new Map();
       for (const [id, e] of states) {
         if (!ownIds.has(id)) continue;
-        const check = await pedirApi(api, `/checklists/patrols/${id}/template?includeScanIds=true`);
+        const check = await pedirApi(api, `/checklists/patrols/${id}/template?includeScanIds=true`,
+          { signal: AbortSignal.timeout(12_000) });
         if (check.status === 403 || check.status === 404) continue;
         if (!check.ok) throw new Error('No pudimos verificar la evidencia pendiente. Intenta de nuevo.');
         const body = await check.json() as { patrolStatus?: string; syncScans?: Array<{ scanId: string; clientScanId: string }> };
@@ -46,12 +48,12 @@ export function GuardEndDay() {
       }
       const rondaDeFoto = (foto: Awaited<ReturnType<typeof listarPendientes>>[number]) =>
         foto.patrolId ?? rondaPorFoto.get(foto.clientEventId) ?? rondaPorEscaneo.get(foto.serverId ?? '');
-      for (const foto of await listarPendientes()) {
+      await conSubidasAcotadas(await listarPendientes(), async foto => {
         const ronda = rondaDeFoto(foto);
         if (ronda && own.has(ronda) && foto.destino !== 'tarea' && foto.serverId) {
           await subirFotoPersistida(api, foto.clientEventId, foto.serverId);
         }
-      }
+      });
       const sinEnviar = await recuperarTareasGuardadas(api, [...own.values()]);
       for (const foto of await listarPendientes()) {
         const ronda = rondaDeFoto(foto);
@@ -64,7 +66,7 @@ export function GuardEndDay() {
         if ([...sinEnviar].some(id => !cerradas.has(id))) {
           throw new Error('Hay evidencia pendiente de una ronda abierta. Termina la ronda antes de cambiar de guardia.');
         }
-        const home = await pedirApi(api, '/guard/home');
+        const home = await pedirApi(api, '/guard/home', { signal: AbortSignal.timeout(12_000) });
         if (!home.ok) throw new Error('No pudimos verificar el estado de tu jornada. Intenta de nuevo.');
         const { patrol } = await home.json() as Pick<GuardHomeData, 'patrol'>;
         if (patrol?.status === 'en_curso' || patrol?.status === 'pausada') {

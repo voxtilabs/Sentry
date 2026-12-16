@@ -54,6 +54,7 @@ export function describirAnomalia(codigo: string): string {
 }
 
 export interface PuntoRuta {
+  tagHashes?: readonly string[];
   id: string;
   name: string;
   position: number;
@@ -300,8 +301,11 @@ export function registrarEscaneo(
     fotoRequerida?: boolean;
     /** Id del escaneo en el servidor, cuando el escaneo se pudo mandar. */
     scanId?: string;
+    yaMarcado?: boolean;
   },
 ): EstadoRonda {
+  const anterior = estado.puntos[entrada.checkpointId];
+  if (entrada.yaMarcado && anterior?.confirmado && anterior.scanId) return estado;
   return {
     ...estado,
     puntos: {

@@ -1,3 +1,4 @@
+import * as almacen from './guard-photo-store';
 import { guardarFoto, leerFoto, _reiniciarMemoria, anotarReciboFotoTarea, listarFotosDeTarea, listarPendientes } from './guard-photo-store';
 import { adoptarFotosDeTareas, sincronizarTareasGuardadas } from './guard-tareas-flujo';
 import { subirFotoDeTarea, enviarRespuestasDeTareas } from './guard-outbox';
@@ -225,4 +226,19 @@ describe('fotos y cola de tareas al finalizar sin pérdida de evidencia', () => 
     await enviando;
     expect(cargarEstadoTareas('ronda').borradores?.otra?.fotos).toEqual([{ clientPhotoId: 'foto-nueva' }]);
   });
+});
+
+it('recupera las fotos tras un fallo transitorio de IndexedDB sin reiniciar la pantalla', async () => {
+  await guardarDosFotos();
+  _reiniciarTareasDurables();
+  mapa.clear();
+  const lectura = jest.spyOn(almacen, 'leerTareasDurables').mockRejectedValueOnce(new Error('AbortError'));
+  try {
+    await expect(rehidratarTareasDurables()).rejects.toThrow('AbortError');
+    const [estado] = await rehidratarTareasDurables();
+    expect(estado?.borradores?.tarea?.fotos).toHaveLength(2);
+    expect(lectura).toHaveBeenCalledTimes(2);
+  } finally {
+    lectura.mockRestore();
+  }
 });

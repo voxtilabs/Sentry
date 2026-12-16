@@ -1440,7 +1440,7 @@ a.stats-boton { display: inline-flex; align-items: center; }
 .company-code-value { display: block; font: 600 1.6rem/1.5 ui-monospace, monospace; letter-spacing: .1em; user-select: all; overflow-wrap: anywhere; }
 
 /* Operational controls keep the same administrative design on small screens. */
-.operations-filters,.operations-summary,.operations-inline{display:flex;gap:1rem;align-items:end;flex-wrap:wrap;margin-block:1rem;}
+.operations-filters,.operations-summary,.operations-inline{display:flex;gap:1rem;align-items:flex-end;flex-wrap:wrap;margin-block:1rem;}
 .operations-filters label,.operations-summary label,.operations-inline label{display:grid;gap:.4rem;flex:1 1 170px;}
 .operations-filters select,.operations-filters input,.operations-summary select,.operations-inline input{width:100%;min-height:44px;}
 .operations-summary{border-top:1px solid var(--border,#ddd);padding-top:1rem;}.operations-summary .form-note{flex-basis:100%;}

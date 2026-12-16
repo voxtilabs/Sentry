@@ -315,3 +315,12 @@ describe('recuperación del último punto tras recargar Android',()=>{
     expect(restaurarCierreServidor(estado,[],{status:'en_curso'}).cierre).toBeUndefined();
   });
 });
+
+it('repetir un punto confirmado conserva la primera hora y el vínculo de su foto', () => {
+  const datos = { checkpointId: 'p', confirmado: true, anomalias: [], metodo: 'nfc' as const,
+    clientScanId: 'uno', scanId: 'original', fotoRequerida: true, scannedAt: '2026-12-15T23:01:00Z' };
+  const primero = marcarFotoPuntoSubida(registrarEscaneo(estadoInicial('r'), datos), 'uno', true);
+  const repetido = registrarEscaneo(primero, { ...datos, scannedAt: '2026-12-15T23:03:00Z',
+    clientScanId: 'dos', scanId: 'segundo', yaMarcado: true });
+  expect(repetido.puntos.p).toEqual(primero.puntos.p);
+});
