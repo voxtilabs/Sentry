@@ -26,6 +26,7 @@ interface FilaCola {
 interface Veredicto {
   clientId: string;
   status: 'aplicado' | 'duplicado' | 'rechazado';
+  serverId?: string;
   reason?: string;
 }
 
@@ -54,9 +55,10 @@ async function enviar(
   apiUrl: string,
   portalOrigin: string,
   operaciones: readonly OperacionSyncNativa[],
+  signal: AbortSignal,
 ): Promise<Response> {
   const pedido = () => fetch(`${apiUrl}/sync/push`, {
-    method: 'POST',
+    method: 'POST', signal,
     credentials: 'include',
     headers: {
       'Content-Type': 'application/json',
@@ -69,7 +71,7 @@ async function enviar(
   let respuesta = await pedido();
   if (respuesta.status !== 401) return respuesta;
   const refresco = await fetch(`${apiUrl}/auth/refresh`, {
-    method: 'POST',
+    method: 'POST', signal,
     credentials: 'include',
     headers: { 'X-SentryCore-Client': 'mobile', Origin: portalOrigin },
   });
@@ -82,17 +84,24 @@ async function empujar(
   portalOrigin: string,
   operaciones: readonly OperacionSyncNativa[],
 ): Promise<Veredicto[]> {
-  const respuesta = await enviar(apiUrl, portalOrigin, operaciones);
-  if (respuesta.status === 413 && operaciones.length > 1) {
-    const mitad = Math.ceil(operaciones.length / 2);
-    return [
-      ...await empujar(apiUrl, portalOrigin, operaciones.slice(0, mitad)),
-      ...await empujar(apiUrl, portalOrigin, operaciones.slice(mitad)),
-    ];
+  const controller = new AbortController();
+  const limite = setTimeout(() => controller.abort(), 30_000);
+  try {
+    const respuesta = await enviar(apiUrl, portalOrigin, operaciones, controller.signal);
+    if (respuesta.status === 413 && operaciones.length > 1) {
+      const mitad = Math.ceil(operaciones.length / 2);
+      return [
+        ...await empujar(apiUrl, portalOrigin, operaciones.slice(0, mitad)),
+        ...await empujar(apiUrl, portalOrigin, operaciones.slice(mitad)),
+      ];
+    }
+    if (!respuesta.ok) throw new Error(`sync_${respuesta.status}`);
+    const cuerpo = (await respuesta.json()) as { results?: Veredicto[] };
+    const ids = new Set(operaciones.map(op => op.clientId));
+    return (cuerpo.results ?? []).filter(item => item && ids.has(item.clientId));
+  } finally {
+    clearTimeout(limite);
   }
-  if (!respuesta.ok) throw new Error(`sync_${respuesta.status}`);
-  const cuerpo = (await respuesta.json()) as { results?: Veredicto[] };
-  return cuerpo.results ?? [];
 }
 
 function proximoIntento(intentos: number): string {
@@ -163,12 +172,17 @@ async function ejecutarSincronizacion(): Promise<{ procesadas: number; pendiente
   );
   try {
     const veredictos = await empujar(apiUrl ?? '', portalOrigin ?? '', operacionesValidas);
-    const resultados = new Map(veredictos.map((item) => [item.clientId, item]));
+    const resultados = new Map<string, Veredicto | null>();
+    for (const item of veredictos) {
+      if (!item || typeof item.clientId !== 'string') continue;
+      resultados.set(item.clientId, resultados.has(item.clientId) ? null : item);
+    }
     const confirmadas: number[] = [];
     let procesadas = 0;
     for (const fila of validas) {
       const acuse = resultados.get(fila.client_id);
-      if (acuse?.status === 'aplicado' || acuse?.status === 'duplicado') {
+      if ((acuse?.status === 'aplicado' || acuse?.status === 'duplicado')
+          && typeof acuse.serverId === 'string' && acuse.serverId.trim()) {
         confirmadas.push(fila.sequence);
       } else if (acuse?.status === 'rechazado') {
         await rechazar(fila.sequence, acuse.reason ?? 'rechazada-sin-motivo');

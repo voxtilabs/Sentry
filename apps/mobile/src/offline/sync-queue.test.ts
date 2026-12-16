@@ -37,7 +37,7 @@ function fixture(server: (ids: string[]) => Response) {
 
 test('no vuelve a transmitir marcas aplicadas o duplicadas tras reconectar', async t => {
   const f = fixture(ids => Response.json({ results: ids.map((clientId, i) => ({
-    clientId, status: i % 2 ? 'aplicado' : 'duplicado',
+    clientId, serverId: 'server-' + clientId, status: i % 2 ? 'aplicado' : 'duplicado',
   })) }));
   t.after(() => f.sqlite.close());
   for (let i = 0; i < 16; i++) await f.encolar(String(i));
@@ -48,7 +48,7 @@ test('no vuelve a transmitir marcas aplicadas o duplicadas tras reconectar', asy
 
 test('conserva respuestas incompletas o desconocidas y guarda rechazos sin reenviarlos', async t => {
   const f = fixture(() => Response.json({ results: [
-    { clientId: 'a', status: 'aplicado' }, { clientId: 'b', status: 'rechazado', reason: 'prueba' },
+    { clientId: 'a', status: 'aplicado', serverId: 'server-a' }, { clientId: 'b', status: 'rechazado', reason: 'prueba' },
     { clientId: 'c', status: 'pendiente' }, { clientId: 'otro', status: 'duplicado' },
   ] }));
   t.after(() => f.sqlite.close());
@@ -70,4 +70,16 @@ test('un 503 programa el reintento sin perder la marca ni repetir de inmediato',
   assert.equal(f.sqlite.prepare('SELECT attempts FROM sync_queue').get()?.attempts, 1);
   await f.sync();
   assert.equal(f.pedidos.length, 1);
+});
+
+test('no borra una marca por acuse contradictorio o sin identificador del servidor', async t => {
+  const f = fixture(() => Response.json({ results: [
+    { clientId: 'a', status: 'aplicado', serverId: 'server-a' },
+    { clientId: 'a', status: 'rechazado' },
+    { clientId: 'b', status: 'duplicado' },
+  ] }));
+  t.after(() => f.sqlite.close());
+  await f.encolar('a');
+  await f.encolar('b');
+  assert.deepEqual(await f.sync(), { procesadas: 0, pendientes: 2 });
 });

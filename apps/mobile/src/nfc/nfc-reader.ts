@@ -41,7 +41,7 @@ export interface PuertoNfc {
 export interface LectorNfc {
   readonly capacidades: () => Promise<{ tieneNfc: boolean; nfcActivado: boolean }>;
   readonly escanear: (timeoutMs: number) => Promise<ResultadoEscaneoPayload>;
-  readonly cancelar: () => void;
+  readonly cancelar: (motivo?: 'background') => void;
 }
 
 function normalizarUid(id: string | undefined): string | undefined {
@@ -68,7 +68,7 @@ function errorClasificado(fallo: FalloNfcNativo): ErrorEscaneo {
 
 export function crearLectorNfc(puerto: PuertoNfc): LectorNfc {
   let inicio: Promise<void> | undefined;
-  let detenerActivo: (() => void) | undefined;
+  let detenerActivo: LectorNfc['cancelar'] | undefined;
 
   const iniciar = () => (inicio ??= puerto.iniciar());
 
@@ -124,7 +124,23 @@ export function crearLectorNfc(puerto: PuertoNfc): LectorNfc {
     const interrupcion = new Promise<never>((_, reject) => {
       interrumpir = () => reject(errorClasificado('cancelado'));
     });
-    detenerActivo = () => { cancelado = true; interrumpir(); };
+    let lecturaConfirmada = false;
+    detenerActivo = motivo => {
+      if (cancelado) return;
+      if (motivo === 'background') {
+        puerto.diagnostico?.(lecturaConfirmada ? 'pausa-con-lectura' : 'pausa-sin-lectura');
+        if (lecturaConfirmada) return;
+      }
+      cancelado = true;
+      interrumpir();
+    };
+
+    // La antena ya no hace falta al recibir el UID. Liberarla mientras se
+    // obtiene el GPS permite terminar incluso si el teléfono se bloquea.
+    let limpieza: Promise<boolean> | undefined;
+    const liberarAntena = () => limpieza ??= conTope(
+      Promise.resolve().then(() => puerto.cancelar()).then(() => true, () => false), false,
+    );
     let temporizador: ReturnType<typeof setTimeout> | undefined;
 
     try {
@@ -148,7 +164,10 @@ export function crearLectorNfc(puerto: PuertoNfc): LectorNfc {
 
       // La confirmación ocurre inmediatamente después de validar el UID. Android
       // conserva además su sonido de descubrimiento NFC (no usamos NO_PLATFORM_SOUNDS).
-      puerto.confirmar();
+      lecturaConfirmada = true;
+      clearTimeout(temporizador);
+      void liberarAntena();
+      try { puerto.confirmar(); } catch { puerto.diagnostico?.('vibracion-fallida'); }
       const scannedAt = (puerto.ahora?.() ?? new Date()).toISOString();
       const posicion = await Promise.race([puerto.posicion().catch(() => undefined), interrupcion]);
       const scan = {
@@ -187,15 +206,11 @@ export function crearLectorNfc(puerto: PuertoNfc): LectorNfc {
       throw error;
     } finally {
       if (temporizador) clearTimeout(temporizador);
-      const liberado = await conTope(puerto.cancelar().then(() => true, () => false), false);
-      if (!liberado) puerto.diagnostico?.('cancelacion-sin-respuesta');
+      const liberado = await liberarAntena();
       detenerActivo = undefined;
+      if (!liberado) puerto.diagnostico?.('cancelacion-sin-respuesta');
     }
   }
 
-  function cancelar() {
-    detenerActivo?.();
-  }
-
-  return { capacidades, escanear, cancelar };
+  return { capacidades, escanear, cancelar: motivo => detenerActivo?.(motivo) };
 }

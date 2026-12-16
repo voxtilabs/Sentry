@@ -63,7 +63,8 @@ export interface ManejadoresNativos {
   readonly capacidades: () => Promise<CapacidadesDispositivo>;
   /** Rechaza con `ErrorEscaneo`. El timeout lo aplica quien implementa. */
   readonly escanearNfc: (peticion: EscaneoNfcPayload) => Promise<ResultadoEscaneoPayload>;
-  readonly cancelarEscaneo: () => void;
+  // Una pausa de Android no debe anular una lectura que ya vibró.
+  readonly cancelarEscaneo: (motivo?: 'background') => void;
   /**
    * Respaldo por camara (#226). Va aparte de `escanearNfc` y no como un
    * parametro suyo porque son dos recursos distintos del telefono, con dos
@@ -114,6 +115,8 @@ export interface PuenteNativo {
   readonly alRecibirMensaje: (evento: WebViewMessageEvent) => void;
   /** Empuja un cambio de conectividad sin que el portal lo pida. */
   readonly notificarConexion: (estado: EstadoConexionPayload) => void;
+  /** El documento que pidió la lectura ya no puede recibir la respuesta. */
+  readonly cerrarLecturaDocumento: () => void;
   /** Corta temporizadores. Llamar al desmontar. */
   readonly detener: () => void;
 }
@@ -146,6 +149,7 @@ function construirGuionPrevio(appVersion: string): string {
     minor: meta.minor,
     soportados: meta.soportados,
     appVersion: meta.app,
+    cancelacionNfcPorId: true,
     enviar: function (json) {
       if (window.ReactNativeWebView) { window.ReactNativeWebView.postMessage(json); }
     },
@@ -170,6 +174,14 @@ export function crearPuenteNativo(opciones: OpcionesPuente): PuenteNativo {
   const registrar = opciones.alRegistrar ?? (() => undefined);
   let listo = false;
   let bloqueado = false;
+  let lecturaActiva: { id: string; inicio: number } | undefined;
+
+  function cerrarLecturaDocumento() {
+    if (!lecturaActiva) return;
+    lecturaActiva = undefined;
+    manejadores.cancelarEscaneo();
+  }
+
   /*
    * El ultimo estado de red que se intento avisar. Los avisos llegan cuando
    * Android quiere, y el WebView todavia puede no estar listo para recibirlos:
@@ -278,17 +290,29 @@ export function crearPuenteNativo(opciones: OpcionesPuente): PuenteNativo {
     }
   }
 
-  async function atenderEscaneo(id: string, payload: EscaneoNfcPayload): Promise<void> {
+  async function atenderEscaneo(id: string, payload: EscaneoNfcPayload, inicio: number): Promise<void> {
+    if (lecturaActiva) {
+      if (lecturaActiva.id !== id) {
+        responderError('nfc.scan.error', id, 'error-desconocido', 'El lector NFC está ocupado. Espera un momento.', true);
+      }
+      return;
+    }
+    const lectura = { id, inicio };
+    lecturaActiva = lectura;
     try {
       const resultado = await manejadores.escanearNfc(payload);
+      if (lecturaActiva !== lectura) return;
       enviar(armarSobre('nfc.scan.result', resultado, { replyTo: id, prefijo: 'scn' }));
     } catch (error) {
+      if (lecturaActiva !== lectura) return;
       if (error instanceof ErrorEscaneo) {
         responderError('nfc.scan.error', id, error.codigo, error.message, error.reintentable);
         return;
       }
       registrar('puente.escaneo.error-no-tipado');
       responderError('nfc.scan.error', id, 'error-desconocido', 'No se pudo leer la etiqueta.', true);
+    } finally {
+      if (lecturaActiva === lectura) lecturaActiva = undefined;
     }
   }
 
@@ -400,9 +424,14 @@ export function crearPuenteNativo(opciones: OpcionesPuente): PuenteNativo {
         void atenderHola(mensaje.id, mensaje.payload);
         return;
       case 'nfc.scan.start':
-        void atenderEscaneo(mensaje.id, mensaje.payload);
+        void atenderEscaneo(mensaje.id, mensaje.payload, Date.parse(mensaje.ts));
         return;
       case 'nfc.scan.cancel':
+        if (!lecturaActiva) return;
+        // Los portales anteriores solo enviaban la hora del mismo teléfono.
+        if (mensaje.replyTo !== undefined
+          ? mensaje.replyTo !== lecturaActiva.id
+          : Date.parse(mensaje.ts) < lecturaActiva.inicio) return;
         manejadores.cancelarEscaneo();
         return;
       case 'qr.scan.start':
@@ -530,6 +559,7 @@ export function crearPuenteNativo(opciones: OpcionesPuente): PuenteNativo {
     // El WebView se remonta al reintentar, y con el se va el portal que pidio
     // la traza: el watcher NO puede sobrevivirlo — quedaria muestreando sin
     // nadie que suba los puntos, y ademas fuera del control de la ronda.
-    detener: () => { void manejadores.referencia?.({action:'stop'}).catch(() => undefined); manejadores.detenerTraza(); manejadores.cancelarOcr?.(); manejadores.cancelarConsultaPublica?.(); },
+    cerrarLecturaDocumento,
+    detener: () => { cerrarLecturaDocumento(); void manejadores.referencia?.({action:'stop'}).catch(() => undefined); manejadores.detenerTraza(); manejadores.cancelarOcr?.(); manejadores.cancelarConsultaPublica?.(); },
   };
 }

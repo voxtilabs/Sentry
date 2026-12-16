@@ -1,6 +1,6 @@
 import { detenerEscuchaNfcLogin } from './login-nfc-listener';
 import { reservarLector } from './reserva-lector';
-import { Vibration } from 'react-native';
+import { AppState, Vibration } from 'react-native';
 import NfcManager, { NfcAdapter, NfcError, NfcTech } from 'react-native-nfc-manager';
 
 import type { FalloNfcNativo, PuertoNfc } from './nfc-reader';
@@ -89,6 +89,12 @@ export const puertoNfcAndroid: PuertoNfc = {
       isReaderModeEnabled: true, readerModeFlags: FAMILIAS_QUE_ESCUCHA,
     }));
     comprobarVigencia();
+    // Un postMessage puede llegar después de que AppState ya notificó la
+    // pausa. No dejes una solicitud a la espera de un desbloqueo futuro.
+    if (AppState.currentState !== 'active') {
+      diagnostico('solicitud-en-pausa');
+      throw new NfcError.UserCancel();
+    }
     await NfcManager.requestTechnology(
       [NfcTech.NfcA, NfcTech.NfcB, NfcTech.NfcF, NfcTech.NfcV, NfcTech.MifareUltralight],
       { isReaderModeEnabled: true, readerModeFlags: FAMILIAS_QUE_ESCUCHA },

@@ -331,7 +331,7 @@ function AppShell({ portal }: { portal: URL }) {
     preguntarDeNuevo();
     const alCambiarDeEstado = AppState.addEventListener('change', (estadoApp) => {
       if (estadoApp === 'active') preguntarDeNuevo();
-      if (estadoApp === 'background') manejadores.cancelarEscaneo();
+      if (estadoApp === 'background') manejadores.cancelarEscaneo('background');
     });
 
     return () => {
@@ -412,6 +412,7 @@ function AppShell({ portal }: { portal: URL }) {
         injectedJavaScript={puente.guionPrevio}
         onMessage={puente.alRecibirMensaje}
         onRenderProcessGone={({ nativeEvent }) => {
+          puente.cerrarLecturaDocumento();
           void reportarCaida(new Error(nativeEvent.didCrash
             ? 'WebViewRendererCrash' : 'WebViewRendererKilled'),
           { fatal: false, apiUrl: portal.origin }).catch(() => undefined);
@@ -434,6 +435,7 @@ function AppShell({ portal }: { portal: URL }) {
           try { if (!new URL(navState.url).pathname.startsWith('/app/supervisor')) stopReference(); } catch { stopReference(); }
         }}
         onLoadStart={() => {
+          puente.cerrarLecturaDocumento();
           if (!cargadoInicialmente.current) {
             setLoading(true);
             setFailed(false);
