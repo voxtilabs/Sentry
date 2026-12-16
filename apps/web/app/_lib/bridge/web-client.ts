@@ -283,7 +283,9 @@ export function crearClientePuente(): ClientePuente {
         opciones?.titulo === undefined ? { timeoutMs } : { timeoutMs, titulo: opciones.titulo };
       // Se espera un poco mas que el shell para que gane siempre el error
       // tipado del shell y no un timeout generico sin codigo.
-      const respuesta = await pedir('nfc.scan.start', payload, timeoutMs + 5_000);
+      // El plazo nativo cuenta desde que se activa el lector. La consulta del
+      // adaptador, el GPS, la firma y liberar el lector también consumen tiempo.
+      const respuesta = await pedir('nfc.scan.start', payload, timeoutMs + 20_000);
       if (respuesta.type === 'nfc.scan.result') {
         return respuesta.payload;
       }

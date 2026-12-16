@@ -1,7 +1,7 @@
-import { pedirApi, sincronizar } from './guard-outbox';
+import { esperarEscaneosDeRonda, pedirApi, sincronizar } from './guard-outbox';
 import { sincronizarTareasGuardadas } from './guard-tareas-flujo';
 import { cargarEstadoTareas, modificarEstadoTareas } from './guard-tareas-modelo';
-jest.mock('./guard-outbox', () => ({ pedirApi: jest.fn(), sincronizar: jest.fn() }));
+jest.mock('./guard-outbox', () => ({ esperarEscaneosDeRonda: jest.fn(), pedirApi: jest.fn(), sincronizar: jest.fn() }));
 jest.mock('./guard-tareas-flujo', () => ({ sincronizarTareasGuardadas: jest.fn() }));
 jest.mock('./guard-tareas-modelo', () => ({ cargarEstadoTareas: jest.fn(), modificarEstadoTareas: jest.fn() }));
 beforeEach(() => { jest.clearAllMocks(); jest.mocked(pedirApi).mockResolvedValue(new Response('{}', { status: 503 })); jest.mocked(cargarEstadoTareas).mockReturnValue({ patrolId: 'ronda', cola: [], enviadas: [] }); });
@@ -40,11 +40,20 @@ describe('cierre manual con evidencia incompleta',()=>{
   it('conserva la intención y cierra sin esperar fotos ni respuestas pendientes',async()=>{
     const orden:string[]=[],navegar=jest.fn(()=>orden.push('inicio'));
     jest.mocked(modificarEstadoTareas).mockImplementation(async()=>{orden.push('guardado');return {patrolId:'ronda',cola:[],enviadas:[]}});
+    jest.mocked(esperarEscaneosDeRonda).mockImplementationOnce(async () => { orden.push('marcas'); });
     const pedir=jest.fn(async()=>{orden.push('cierre');return new Response('{}',{status:200})});
     await cerrarRondaManualmente('/api','ronda',navegar,{},pedir);
-    expect(orden).toEqual(['guardado','cierre','inicio']);
+    expect(orden).toEqual(['guardado','marcas','cierre','inicio']);
     expect(pedir).toHaveBeenCalledWith('/api','/guard/patrols/ronda/finish-early',expect.objectContaining({method:'POST'}));
     expect(sincronizarTareasGuardadas).not.toHaveBeenCalled();
+  });
+  it('mantiene abierta la ronda si el servidor aún no tiene las marcas que se capturaron', async () => {
+    jest.mocked(esperarEscaneosDeRonda).mockRejectedValueOnce(new Error('Tus puntos siguen guardados.'));
+    const navegar = jest.fn();
+    const pedir = jest.fn();
+    await expect(cerrarRondaManualmente('/api', 'ronda', navegar, {}, pedir)).rejects.toThrow('puntos siguen guardados');
+    expect(pedir).not.toHaveBeenCalled();
+    expect(navegar).not.toHaveBeenCalled();
   });
   it('si no hay red conserva el trabajo y permite reintentar sin salir',async()=>{
     const navegar=jest.fn();

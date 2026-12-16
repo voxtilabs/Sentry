@@ -80,7 +80,7 @@ describe('el cableado: que esta vez SI emita alguien', () => {
     expect(fuente).toContain('useTrazaEnVivo(');
     // Atada al CIERRE de la ronda: el grifo se corta al cerrar, no al desmontar
     // por casualidad. "No se rastrea fuera del turno" es demostrable o no es.
-    expect(fuente).toMatch(/useTrazaEnVivo\(\{[^}]*activa: estado\.cierre === undefined/);
+    expect(fuente).toMatch(/useTrazaEnVivo\(\{[^}]*activa: patrol\.status === 'en_curso' && estado\.cierre === undefined/);
   });
 
   it('el emisor pide el plan al SERVIDOR y sube al endpoint real', () => {

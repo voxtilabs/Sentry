@@ -1,5 +1,5 @@
 import { forgetOfflineRound, RONDA_CERRADA_CONFIRMADA } from './guard-offline-session';
-import { pedirApi, sincronizar } from './guard-outbox';
+import { esperarEscaneosDeRonda, pedirApi, sincronizar } from './guard-outbox';
 import { listarPendientes, fijarServerId, borrarFoto } from './guard-photo-store';
 import { subirFotoPersistida } from './guard-evidence-upload';
 import { cargarEstadoRonda } from './guard-shift-state';
@@ -65,11 +65,12 @@ function volverAlInicio(navegar: (path: string) => void) {
   navegar('/app/guardia');
 }
 
-/** Cierre explícito: no exige inventar evidencia ni espera su subida para volver al inicio. */
+/** Confirma las marcas capturadas. Fotos y respuestas pendientes siguen su envío aparte. */
 export async function cerrarRondaManualmente(apiUrl: string, patrolId: string,
   navegar: (path: string) => void, opciones: { reason?: string; freeRoam?: boolean } = {},
   pedir: typeof pedirApi = pedirApi): Promise<void> {
   await modificarEstadoTareas(patrolId, estado => ({...estado,envioSolicitado:true}));
+  if (!opciones.freeRoam) await esperarEscaneosDeRonda(apiUrl, patrolId);
   const reason=opciones.reason?.trim();
   const signal = AbortSignal.timeout(15_000);
   const response=await pedir(apiUrl,`/guard/patrols/${patrolId}/${opciones.freeRoam?'free-roam/finish':'finish-early'}`,{

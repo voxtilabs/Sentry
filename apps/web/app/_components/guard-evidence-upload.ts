@@ -1,6 +1,7 @@
 'use client';
 import { conSubidaExclusiva, leerFoto, borrarFoto } from './guard-photo-store';
 import { cargarEstadoTareas } from './guard-tareas-modelo';
+import { cargarEstadoRonda } from './guard-shift-state';
 import { subirFotoPunto, subirFotoNovedad } from './guard-outbox';
 
 export function subirFotoPersistida(
@@ -16,6 +17,14 @@ export function subirFotoPersistida(
     if (!guardada || guardada.destino === 'tarea') return undefined;
     if (guardada.destino === 'escaneo' && guardada.patrolId &&
       !cargarEstadoTareas(guardada.patrolId).envioSolicitado) return false;
+    // Algunas fotos anteriores no incluyen el punto de captura. Si se corrigió
+    // la etiqueta, el origen que conservó la reconciliación evita atribuirlas a
+    // otro punto aunque ya haya terminado la ronda.
+    const checkpointId = guardada.checkpointId ?? (
+      guardada.destino === 'escaneo' && guardada.patrolId
+        ? cargarEstadoRonda(guardada.patrolId).origenesCorregidos?.[clientEventId]
+        : undefined
+    );
     // Se manda la hora de CAPTURA que quedo guardada con la foto, no la de ahora:
     // esta subida puede ocurrir horas despues, al recuperar señal.
     //
@@ -23,7 +32,7 @@ export function subirFotoPersistida(
     // de una novedad, del evento. El almacén guarda las dos y por eso lo dice.
     const subida = guardada.destino === 'escaneo'
       ? await subirFotoPunto(apiUrl, serverId, guardada.blob as File, guardada.takenAtDevice,
-        ...(guardada.checkpointId ? [guardada.checkpointId] as const : []))
+        ...(checkpointId ? [checkpointId] as const : []))
       : await subirFotoNovedad(apiUrl, serverId, guardada.blob as File, guardada.takenAtDevice);
     if (subida) await borrarFoto(clientEventId);
     return subida;
