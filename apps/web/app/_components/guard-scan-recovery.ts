@@ -23,7 +23,8 @@ export async function recuperarIdsParaEvidencia(apiUrl: string, patrolId: string
   const locales = Object.fromEntries(Object.entries(registros)
     .map(([checkpointId, r]) => [r.clientScanId, { checkpointId, ...r }]));
   if (necesarios.every((id) => locales[id]?.scanId)) return locales;
-  const response = await pedirApi(apiUrl, `/checklists/patrols/${encodeURIComponent(patrolId)}/template?includeScanIds=true`);
+  const response = await pedirApi(apiUrl, `/checklists/patrols/${encodeURIComponent(patrolId)}/template?includeScanIds=true`,
+    { signal: AbortSignal.timeout(12_000) });
   if (!response.ok) throw new Error('Tus fotos y respuestas siguen guardadas. No pudimos recuperar los puntos de esta ronda; vuelve a intentarlo con tu sesión y conexión activas.');
   const body = await response.json() as { syncScans?: EscaneoRecuperado[] };
   const recuperados = mapaEscaneosRecuperados(body.syncScans ?? []);

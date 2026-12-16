@@ -119,14 +119,14 @@ export function GuardCheckpointList({
       ) : (
         <>
           <p className="guardia-progreso">
-            Punto {Math.min(hechos + 1, total)} de {total}
+            Punto {siguiente?.position ?? total} de {total}
           </p>
           <h2 className="guardia-destino" id="guardia-destino">
             {siguiente ? siguiente.name : esperandoFoto || esperandoTareas ? 'Completa la evidencia del último punto' : 'Ronda completa'}
           </h2>
         </>
       )}
-      {siguiente?.isClosingPoint ? (
+      {siguiente?.isClosingPoint && hechos === total - 1 ? (
         <p className="guardia-nota">Este es el último punto. Después de escanearlo, completa sus fotos y respuestas.</p>
       ) : null}
       {/* Se avisa ANTES de llegar: el guardia tiene que saber que además de

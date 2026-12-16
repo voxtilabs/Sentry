@@ -7,11 +7,17 @@ import { cargarEstadoTareas, modificarEstadoTareas, recuperarCapturasTareas, reh
   type ItemTarea, type EstadoTareas } from './guard-tareas-modelo';
 import { listarFotosDeTarea, listarPendientes } from './guard-photo-store';
 import { mapaEscaneosRecuperados } from './guard-scan-recovery';
-import { EvidenciaRondaPendiente, enviarTareasAlTerminar } from './guard-round-finish';
+import { enviarTareasAlTerminar } from './guard-round-finish';
 import { escribirJson, leerJson } from './guard-storage';
 
 const NO_DISPONIBLE_MS = 30 * 60_000;
 const MAX_NO_DISPONIBLES = 128;
+
+function plazoLectura(signal?: AbortSignal) {
+  const plazo = AbortSignal.timeout(12_000);
+  if (!signal) return plazo;
+  return typeof AbortSignal.any === 'function' ? AbortSignal.any([signal, plazo]) : plazo;
+}
 
 interface OpcionesRecuperacion {
   descartadas?: Set<string>;
@@ -25,7 +31,7 @@ export async function filtrarRondasParaRecuperar(apiUrl: string, patrolIds: read
   for (let start = 0; start < valid.length; start += 100) {
     const response = await pedirApi(apiUrl, '/checklists/patrols/recovery-scope', {
       method: 'POST',
-      signal,
+      signal: plazoLectura(signal),
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ patrolIds: valid.slice(start, start + 100) }),
     });
@@ -76,37 +82,39 @@ export async function recuperarTareasGuardadas(apiUrl: string, estados: readonly
       }
       // El servidor valida guardia y empresa. Guardamos solo el rechazo temporal:
       // la cola queda disponible cuando entre el guardia al que le pertenece.
-      const ruta = `/checklists/patrols/${encodeURIComponent(id)}/template?includeScanIds=true`;
-      const r = signal ? await pedirApi(apiUrl, ruta, { signal }) : await pedirApi(apiUrl, ruta);
-      if (signal?.aborted || r.status === 401) break;
-      if (r.status === 403 || r.status === 404) {
-        if (clave) {
-          expiraciones.set(id, Date.now() + NO_DISPONIBLE_MS);
-          cambio = true;
-        } else {
-          descartadas?.add(id);
+      try {
+        const ruta = `/checklists/patrols/${encodeURIComponent(id)}/template?includeScanIds=true`;
+        const r = await pedirApi(apiUrl, ruta, { signal: plazoLectura(signal) });
+        if (signal?.aborted || r.status === 401) break;
+        if (r.status === 403 || r.status === 404) {
+          if (clave) {
+            expiraciones.set(id, Date.now() + NO_DISPONIBLE_MS);
+            cambio = true;
+          } else {
+            descartadas?.add(id);
+          }
+          continue;
         }
-        continue;
-      }
-      if (!r.ok) continue;
-      const body = await r.json() as { patrolStatus?: string; template?: { items: ItemTarea[] };
-        syncScans?: Array<{ clientScanId: string; scanId: string; checkpointId: string }> };
-      if (signal?.aborted) break;
-      if (body.template?.items) {
-        const fotos = await listarFotosDeTarea(id);
-        await modificarEstadoTareas(id, (actual) =>
-          recuperarCapturasTareas(actual, body.template!.items, body.syncScans ?? [], fotos));
-      }
-      if (signal?.aborted) break;
-      if (body.patrolStatus && ['completada', 'incompleta', 'vencida'].includes(body.patrolStatus)) {
-        try {
+        if (!r.ok) { sinEnviar.add(id); continue; }
+        const body = await r.json() as { patrolStatus?: string; template?: { items: ItemTarea[] };
+          syncScans?: Array<{ clientScanId: string; scanId: string; checkpointId: string }> };
+        if (signal?.aborted) break;
+        if (body.template?.items) {
+          const fotos = await listarFotosDeTarea(id);
+          await modificarEstadoTareas(id, (actual) =>
+            recuperarCapturasTareas(actual, body.template!.items, body.syncScans ?? [], fotos));
+        }
+        if (signal?.aborted) break;
+        if (body.patrolStatus && ['completada', 'incompleta', 'vencida'].includes(body.patrolStatus)) {
           await enviarTareasAlTerminar(apiUrl, id, { permitirIncompletas: true });
-        } catch (error) {
-          if (!(error instanceof EvidenciaRondaPendiente)) throw error;
-          sinEnviar.add(id);
+        } else {
+          await sincronizarTareasGuardadas(apiUrl, id, mapaEscaneosRecuperados(body.syncScans ?? []));
         }
-      } else {
-        await sincronizarTareasGuardadas(apiUrl, id, mapaEscaneosRecuperados(body.syncScans ?? []));
+      } catch {
+        if (signal?.aborted) break;
+        // El lote se reintenta por ronda. Una respuesta truncada o una lectura
+        // fallida no puede impedir que las demás entreguen su evidencia.
+        sinEnviar.add(id);
       }
     }
   } finally {

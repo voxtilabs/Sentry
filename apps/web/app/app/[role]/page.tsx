@@ -28,6 +28,7 @@ import { MarcaConfiguracion } from '../../_components/marca-configuracion';
 import { marcaDelTenant } from '../../_lib/marca-del-tenant';
 import { GuardHomeEntrance, type VisitsContext } from '../../_components/visits';
 import { VisitsManagement } from '../../_components/visits-management';
+import { huellaEtiqueta } from '../../_components/guard-etiquetas';
 import { GuardHome, type GuardHomeData } from '../../_components/guard-home';
 import { GuardBook } from '../../_components/guard-book';
 import { GuardBottomNav } from '../../_components/guard-bottom-nav';
@@ -530,7 +531,14 @@ async function loadGuardHome(siteId?: string): Promise<GuardHomeData> {
       cache: 'no-store',
     });
     if (!response.ok) return noAssignment();
-    return (await response.json()) as GuardHomeData;
+    const data = (await response.json()) as GuardHomeData;
+    const patrol = data.patrol;
+    if (patrol && (patrol.status === 'en_curso' || patrol.status === 'pausada')) {
+      await Promise.all(patrol.checkpoints.map(async punto => {
+        punto.tagHashes = await Promise.all((punto.tagUids ?? []).map(uid => huellaEtiqueta(patrol.id, uid)));
+      }));
+    }
+    return data;
   } catch {
     return {
       ...noAssignment(),

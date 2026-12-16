@@ -1,5 +1,7 @@
 'use client';
 
+import { puntoParaPuente } from './guard-etiquetas';
+import { pedirApi } from './guard-outbox';
 import { useRouter } from 'next/navigation';
 
 import { forgetOfflineRound, prepareOfflineScreen } from './guard-offline-session';
@@ -94,6 +96,7 @@ export interface GuardHomeData {
       latitude?: number | null;
       longitude?: number | null;
       tagUids: string[];
+      tagHashes?: string[];
     }>;
   };
   synchronization: { pendingItems: number };
@@ -135,9 +138,9 @@ export function GuardHome({ data, apiUrl }: { data: GuardHomeData; apiUrl: strin
     setIniciandoVoluntaria(true);
     setErrorVoluntaria(undefined);
     try {
-      const respuesta = await fetch(`${apiUrl}/guard/routes/${routeId}/voluntary-patrol`, {
+      const respuesta = await pedirApi(apiUrl, `/guard/routes/${routeId}/voluntary-patrol`, {
         method: 'POST',
-        credentials: 'include',
+        signal: AbortSignal.timeout(15_000),
       });
       if (!respuesta.ok) {
         const cuerpo = (await respuesta.json().catch(() => null)) as { message?: string } | null;
@@ -145,6 +148,11 @@ export function GuardHome({ data, apiUrl }: { data: GuardHomeData; apiUrl: strin
       }
       router.refresh();
     } catch (e) {
+      if (e instanceof Error && e.name === 'TimeoutError') {
+        router.refresh();
+        setErrorVoluntaria('No pudimos confirmar el inicio. Revisa tu conexión.');
+        return;
+      }
       setErrorVoluntaria(e instanceof Error ? e.message : 'No pudimos iniciar la ronda voluntaria');
     } finally {
       setIniciandoVoluntaria(false);
@@ -182,7 +190,7 @@ export function GuardHome({ data, apiUrl }: { data: GuardHomeData; apiUrl: strin
       scheduledStartAt: data.shift.scheduledStartAt,
       scheduledEndAt: data.shift.scheduledEndAt,
       estimatedDurationMin: data.patrol.estimatedDurationMin,
-      checkpoints: data.patrol.checkpoints,
+      checkpoints: data.patrol.checkpoints.map(puntoParaPuente),
     }).catch(() => undefined);
   }, [data, guardarRutaOffline]);
 
@@ -287,9 +295,9 @@ export function GuardHome({ data, apiUrl }: { data: GuardHomeData; apiUrl: strin
           .catch(() => undefined);
         if (resultadoSegundoPlano) {
           const estadoApi = traducirEstadoPermiso(resultadoSegundoPlano.estado);
-          await fetch(`${apiUrl}/geo/permission`, {
+          await pedirApi(apiUrl, `/geo/permission`, {
             method: 'POST',
-            credentials: 'include',
+            signal: AbortSignal.timeout(15_000),
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({
               status: estadoApi,
@@ -303,9 +311,9 @@ export function GuardHome({ data, apiUrl }: { data: GuardHomeData; apiUrl: strin
         await puente.refrescarPermisoUbicacion().catch(() => undefined);
       }
 
-      const response = await fetch(`${apiUrl}/guard/patrols/${patrol.id}/start`, {
+      const response = await pedirApi(apiUrl, `/guard/patrols/${patrol.id}/start`, {
         method: 'POST',
-        credentials: 'include',
+        signal: AbortSignal.timeout(15_000),
         headers: { 'X-SentryCore-Request': 'web' },
       });
       if (!response.ok) {
@@ -314,6 +322,11 @@ export function GuardHome({ data, apiUrl }: { data: GuardHomeData; apiUrl: strin
       }
       router.refresh();
     } catch (cause) {
+      if (cause instanceof Error && cause.name === 'TimeoutError') {
+        router.refresh();
+        setError('No pudimos confirmar el inicio. Revisa tu conexión.');
+        return;
+      }
       setError(cause instanceof Error ? cause.message : 'No pudimos iniciar la ronda');
     } finally {
       setStarting(false);

@@ -18,8 +18,8 @@ export function rememberOfflineRound(data: GuardShiftData) {
     hasAssignment:true, shift:data.shift, photoBudget:data.photoBudget, qrFallbackEnabled:data.qrFallbackEnabled,
     photoPolicy:data.photoPolicy, synchronization:{pendingItems:0},
     patrol:{id,status,siteName,timezone,routeName,isFreeRoam,estimatedDurationMin,completedCheckpointCount,
-      checkpoints:checkpoints.map(({id,name,position,isClosingPoint,kind,requiresPhoto,latitude,longitude,scannedAt}) =>
-        ({id,name,position,isClosingPoint,kind,requiresPhoto,latitude,longitude,scannedAt}))},
+      checkpoints:checkpoints.map(({id,name,position,isClosingPoint,kind,requiresPhoto,latitude,longitude,scannedAt,tagHashes}) =>
+        ({id,name,position,isClosingPoint,kind,requiresPhoto,latitude,longitude,scannedAt,tagHashes}))},
   });
 }
 

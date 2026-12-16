@@ -56,7 +56,8 @@ describe('recuperación tras cerrar una ronda y volver a la portada sin asignaci
       clientScanId: 'scan-cliente', scanId: 'scan-servidor',
     }] }) } as Response);
     await recuperarTareasGuardadas('/api', [pendiente(propia)]);
-    expect(pedir).toHaveBeenCalledWith('/api', `/checklists/patrols/${propia}/template?includeScanIds=true`);
+    expect(pedir).toHaveBeenCalledWith('/api', `/checklists/patrols/${propia}/template?includeScanIds=true`,
+      { signal: expect.any(AbortSignal) });
     expect(sincronizar).toHaveBeenCalledWith('/api', propia, {
       'scan-cliente': { clientScanId: 'scan-cliente', scanId: 'scan-servidor' },
     });
@@ -79,7 +80,8 @@ describe('recuperación tras cerrar una ronda y volver a la portada sin asignaci
     await recuperarTareasGuardadas('/api', estados, undefined, { recoveryScope: 'empresa:guardia-A' });
     expect(pedir).toHaveBeenNthCalledWith(1, '/api', '/checklists/patrols/recovery-scope',
       expect.objectContaining({ method: 'POST', body: JSON.stringify({ patrolIds: [propia, ajena] }) }));
-    expect(pedir).toHaveBeenNthCalledWith(2, '/api', `/checklists/patrols/${propia}/template?includeScanIds=true`);
+    expect(pedir).toHaveBeenNthCalledWith(2, '/api', `/checklists/patrols/${propia}/template?includeScanIds=true`,
+      { signal: expect.any(AbortSignal) });
     expect(pedir).toHaveBeenCalledTimes(2);
     expect(enviarTareasAlTerminar).toHaveBeenCalledWith('/api', propia, { permitirIncompletas: true });
     expect(JSON.stringify(estados)).toBe(antes);
@@ -101,7 +103,8 @@ describe('recuperación tras cerrar una ronda y volver a la portada sin asignaci
       expect(pedir).toHaveBeenNthCalledWith(1, '/api', '/checklists/patrols/recovery-scope',
         expect.objectContaining({ method: 'POST', body: JSON.stringify({ patrolIds: [ajena] }) }));
       await recuperarTareasGuardadas('/api', estados, undefined, { recoveryScope: 'empresa:guardia-B' });
-      expect(pedir).toHaveBeenNthCalledWith(3, '/api', `/checklists/patrols/${ajena}/template?includeScanIds=true`);
+      expect(pedir).toHaveBeenNthCalledWith(3, '/api', `/checklists/patrols/${ajena}/template?includeScanIds=true`,
+      { signal: expect.any(AbortSignal) });
       expect(enviarTareasAlTerminar).toHaveBeenCalledTimes(1);
       ahora.mockReturnValue(1_000 + 30 * 60_000);
       await recuperarTareasGuardadas('/api', estados, undefined, { recoveryScope: 'empresa:guardia-A' });
@@ -137,4 +140,14 @@ describe('recuperación tras cerrar una ronda y volver a la portada sin asignaci
     expect(pedir).not.toHaveBeenCalled();
     expect(sincronizar).not.toHaveBeenCalled();
   });
+});
+
+it.each(['red', 'json', 'servidor'])('una ronda con fallo de %s no deja a la siguiente sin enviar', async fallo => {
+  pedir.mockImplementationOnce(async () => {
+    if (fallo === 'red') throw new TypeError('NetworkError');
+    return new Response('{', { status: fallo === 'json' ? 200 : 503 });
+  }).mockResolvedValueOnce(new Response(JSON.stringify({ patrolStatus: 'incompleta' })));
+  const sinEnviar = await recuperarTareasGuardadas('/api', [pendiente(propia), pendiente(ajena)]);
+  expect(sinEnviar).toEqual(new Set([propia]));
+  expect(enviarTareasAlTerminar).toHaveBeenCalledWith('/api', ajena, { permitirIncompletas: true });
 });
