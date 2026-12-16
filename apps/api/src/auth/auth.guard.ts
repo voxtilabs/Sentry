@@ -5,6 +5,7 @@ import {
   Inject,
   Injectable,
   Logger,
+  ServiceUnavailableException,
   UnauthorizedException,
 } from '@nestjs/common';
 import { JwtService } from '@nestjs/jwt';
@@ -174,15 +175,14 @@ export class AuthGuard implements CanActivate {
 
     let billingOnly = false;
     if (payload.tenant_id) {
-      const rows = await this.dataSource.query<Array<{ active: boolean }>>(
+      const active = await this.activeTenantSession(
         `SELECT is_active_tenant_session($1, $2, $3) AS active`,
         [payload.sub, payload.tenant_id, payload.role],
       );
-      if (!rows[0]?.active) {
+      if (!active) {
         if (payload.role === 'ADMIN' && this.reflector.getAllAndOverride<boolean>(ALLOW_BILLING_ONLY, targets)) {
-          const [billing] = await this.dataSource.query<Array<{ active: boolean }>>(
+          billingOnly = await this.activeTenantSession(
             'SELECT billing_admin_only($1,$2) AS active', [payload.sub,payload.tenant_id]);
-          billingOnly = billing?.active === true;
         }
         if (!billingOnly) {
           this.auditDenied(context, 'inactive_tenant_session', payload);
@@ -194,6 +194,18 @@ export class AuthGuard implements CanActivate {
     request.user = billingOnly ? { ...payload, billingOnly } : payload;
     requestLogContext.setTenant(payload.tenant_id);
     return true;
+  }
+
+  private async activeTenantSession(sql: string, parameters: string[]): Promise<boolean> {
+    try {
+      const [row] = await this.dataSource.query<Array<{ active: boolean }>>(sql, parameters);
+      return row?.active === true;
+    } catch (error) {
+      if (error instanceof Error && /^(timeout exceeded when trying to connect|Connection terminated due to connection timeout)$/.test(error.message)) {
+        throw new ServiceUnavailableException('No pudimos comprobar tu sesión en este momento. Vuelve a intentarlo.');
+      }
+      throw error;
+    }
   }
 
   private extractToken(request: AuthenticatedRequest): string | undefined {

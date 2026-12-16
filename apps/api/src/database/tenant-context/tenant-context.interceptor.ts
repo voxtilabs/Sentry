@@ -5,12 +5,18 @@ import {
   ForbiddenException,
   Injectable,
   NestInterceptor,
+  RequestTimeoutException,
+  ServiceUnavailableException,
+  SetMetadata,
   UnauthorizedException,
+  UseInterceptors,
+  applyDecorators,
 } from '@nestjs/common';
 import { Reflector } from '@nestjs/core';
+import { FileInterceptor } from '@nestjs/platform-express';
 import { isUUID } from 'class-validator';
 import type { Request } from 'express';
-import { from, lastValueFrom, type Observable } from 'rxjs';
+import { defer, finalize, from, lastValueFrom, type Observable } from 'rxjs';
 import { DataSource } from 'typeorm';
 import { DEFAULT_GUARD_SITE } from '../../auth/guard-site';
 import { requestLogContext } from '../../observability/request-context';
@@ -30,6 +36,14 @@ interface AuthenticatedRequest extends Request {
   };
 }
 
+const TENANT_AFTER_UPLOAD = Symbol('tenantAfterUpload');
+
+function assertOpenRequest(request: Request) {
+  if (request.aborted || (request.destroyed && !request.complete)) {
+    throw new RequestTimeoutException('La carga se interrumpió. Vuelve a intentarlo.');
+  }
+}
+
 @Injectable()
 export class TenantContextInterceptor implements NestInterceptor {
   constructor(
@@ -43,6 +57,17 @@ export class TenantContextInterceptor implements NestInterceptor {
     executionContext: ExecutionContext,
     next: CallHandler,
   ): Promise<Observable<unknown>> {
+    if (this.reflector.get<boolean>(TENANT_AFTER_UPLOAD, executionContext.getHandler())) {
+      assertOpenRequest(executionContext.switchToHttp().getRequest<Request>());
+      return next.handle();
+    }
+    return this.withTenant(executionContext, next);
+  }
+
+  async withTenant(
+    executionContext: ExecutionContext,
+    next: CallHandler,
+  ): Promise<Observable<unknown>> {
     const skip = this.reflector.getAllAndOverride<boolean>(SKIP_TENANT_CONTEXT, [
       executionContext.getHandler(),
       executionContext.getClass(),
@@ -53,6 +78,7 @@ export class TenantContextInterceptor implements NestInterceptor {
     }
 
     const request = executionContext.switchToHttp().getRequest<AuthenticatedRequest>();
+    assertOpenRequest(request);
     const userId = request.user?.sub;
     const tenantId = request.user?.tenant_id;
 
@@ -77,7 +103,7 @@ export class TenantContextInterceptor implements NestInterceptor {
         throw new ForbiddenException('El acceso de soporte no existe, ya vencio o fue cerrado');
       }
       return from(
-        this.executeInTenantTransaction(userId, soporteTenant, next, supportAccessId),
+        this.executeInTenantTransaction(request, userId, soporteTenant, next, supportAccessId),
       );
     }
 
@@ -86,10 +112,11 @@ export class TenantContextInterceptor implements NestInterceptor {
     }
 
     const site = request.user?.role==='GUARDIA' ? request.user.site_id??null : undefined;
-    return from(this.executeInTenantTransaction(userId, tenantId, next, undefined, site));
+    return from(this.executeInTenantTransaction(request, userId, tenantId, next, undefined, site));
   }
 
   private async executeInTenantTransaction(
+    request: Request,
     userId: string,
     tenantId: string,
     next: CallHandler,
@@ -99,12 +126,18 @@ export class TenantContextInterceptor implements NestInterceptor {
     const queryRunner = this.dataSource.createQueryRunner();
     const log = requestLogContext.current();
     const waitingSince = performance.now();
-    await queryRunner.connect();
+    try {
+      await queryRunner.connect();
+    } catch {
+      log.tenantConnectionWaitMs = Math.round(performance.now() - waitingSince);
+      throw new ServiceUnavailableException('No pudimos conectar con la base de datos. Vuelve a intentarlo.');
+    }
     const acquiredAt = performance.now();
     log.tenantConnectionWaitMs = Math.round(acquiredAt - waitingSince);
     let result: unknown;
 
     try {
+      assertOpenRequest(request);
       await queryRunner.startTransaction();
       // El tercer valor es lo que activa app_has_audited_support_access() en las
       // politicas RLS. Sin acceso de soporte va vacio y la funcion devuelve
@@ -121,7 +154,10 @@ export class TenantContextInterceptor implements NestInterceptor {
       // existe un tenant separado suministrado por RulesService o por el cliente.
       // Soporte auditado conserva el camino fail-safe: opera bajo RLS, pero no
       // comparte cache con una sesion tenant ordinaria.
-      const operation = () => lastValueFrom(next.handle());
+      const operation = () => {
+        assertOpenRequest(request);
+        return lastValueFrom(next.handle());
+      };
       if(guardSiteId===null) {
         const [site]=await queryRunner.manager.query<Array<{id:string}>>(DEFAULT_GUARD_SITE,[userId]);
         guardSiteId=site?.id;
@@ -136,7 +172,6 @@ export class TenantContextInterceptor implements NestInterceptor {
         throw error;
       });
       await queryRunner.commitTransaction();
-      await this.context.transactionCommitted(queryRunner);
     } catch (error) {
       try {
         if (queryRunner.isTransactionActive) await queryRunner.rollbackTransaction();
@@ -149,7 +184,47 @@ export class TenantContextInterceptor implements NestInterceptor {
       await queryRunner.release();
     }
 
+    // Algunos callbacks necesitan su propia transacción. La conexión del
+    // request debe volver al pool antes de esperar esos callbacks.
+    await this.context.transactionCommitted(queryRunner);
+
     if (result instanceof CommittedConflictException) throw result;
     return result;
   }
+}
+
+@Injectable()
+export class TenantAfterUploadInterceptor implements NestInterceptor {
+  constructor(private readonly tenant: TenantContextInterceptor) {}
+
+  intercept(context: ExecutionContext, next: CallHandler) {
+    return this.tenant.withTenant(context, next);
+  }
+}
+
+@Injectable()
+export class TenantUploadSlotsInterceptor implements NestInterceptor {
+  // Limita los archivos en memoria con independencia del pool PostgreSQL.
+  private active = 0;
+  private readonly maxUploads = 6;
+
+  intercept(context: ExecutionContext, next: CallHandler) {
+    return defer(() => {
+      assertOpenRequest(context.switchToHttp().getRequest<Request>());
+      if (this.active >= this.maxUploads) {
+        throw new ServiceUnavailableException('Hay varias fotos enviándose. Vuelve a intentarlo en unos segundos.');
+      }
+      this.active += 1;
+      return defer(() => next.handle()).pipe(finalize(() => { this.active -= 1; }));
+    });
+  }
+}
+
+/** Recibe el archivo antes de reservar una conexión PostgreSQL. Los guards
+ * se ejecutan primero y el handler conserva su contexto RLS habitual. */
+export function TenantUpload(field: string, options: Parameters<typeof FileInterceptor>[1]) {
+  return applyDecorators(
+    SetMetadata(TENANT_AFTER_UPLOAD, true),
+    UseInterceptors(TenantUploadSlotsInterceptor, FileInterceptor(field, options), TenantAfterUploadInterceptor),
+  );
 }
