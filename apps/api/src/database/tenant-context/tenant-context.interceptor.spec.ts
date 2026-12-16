@@ -1,9 +1,9 @@
-import { UnauthorizedException, type CallHandler, type ExecutionContext } from '@nestjs/common';
-import type { Reflector } from '@nestjs/core';
+import { RequestTimeoutException, UnauthorizedException, type CallHandler, type ExecutionContext } from '@nestjs/common';
+import { Reflector } from '@nestjs/core';
 import { defer, lastValueFrom, of } from 'rxjs';
 import type { DataSource, QueryRunner } from 'typeorm';
 
-import { TenantContextInterceptor } from './tenant-context.interceptor';
+import { TenantAfterUploadInterceptor, TenantContextInterceptor, TenantUpload } from './tenant-context.interceptor';
 import { SupportAccessService } from '../../platform-data/support-access.service';
 import { TenantContextService } from './tenant-context.service';
 
@@ -44,11 +44,63 @@ const sinSoporte = () =>
   ({ resolve: jest.fn().mockResolvedValue(null) }) as unknown as SupportAccessService;
 
 describe('TenantContextInterceptor', () => {
+  it('reserva la conexión después de que el interceptor del archivo termina de leer', async () => {
+    class UploadController {
+      @TenantUpload('foto', { limits: { fileSize: 1024 } })
+      subir() {}
+    }
+    const request = { user: { sub: USER_ID, tenant_id: TENANT_A }, complete: false, destroyed: false };
+    const ctx = { ...executionContext(TENANT_A), getHandler: () => UploadController.prototype.subir,
+      switchToHttp: () => ({ getRequest: () => request }) } as unknown as ExecutionContext;
+    const release = jest.fn();
+    const createQueryRunner = jest.fn(() => ({
+      connect: jest.fn(), startTransaction: jest.fn(), query: jest.fn(), commitTransaction: jest.fn(), release,
+    }));
+    const tenant = new TenantContextService();
+    const interceptor = new TenantContextInterceptor(
+      { createQueryRunner } as unknown as DataSource, tenant, new Reflector(), sinSoporte(),
+    );
+    const afterUpload = new TenantAfterUploadInterceptor(interceptor);
+
+    await lastValueFrom(await interceptor.intercept(ctx, { handle: () => of('leyendo archivo') }));
+    expect(createQueryRunner).not.toHaveBeenCalled();
+
+    request.complete = true;
+    const releasesAtCallback: number[] = [];
+    await lastValueFrom(await afterUpload.intercept(ctx, { handle: () => {
+      expect(tenant.tenantId).toBe(TENANT_A);
+      tenant.afterCommit(() => { releasesAtCallback.push(release.mock.calls.length); });
+      return of('procesado');
+    } }));
+    expect(releasesAtCallback).toEqual([1]);
+    expect(createQueryRunner).toHaveBeenCalledTimes(1);
+    expect(release).toHaveBeenCalledTimes(1);
+  });
+
+  it('devuelve la conexión si el cliente se desconecta durante la preparación del contexto', async () => {
+    const request = { user: { sub: USER_ID, tenant_id: TENANT_A }, complete: false, destroyed: false };
+    const ctx = { ...executionContext(TENANT_A), switchToHttp: () => ({ getRequest: () => request }) } as unknown as ExecutionContext;
+    const queryRunner = {
+      connect: jest.fn(), startTransaction: jest.fn(), commitTransaction: jest.fn(),
+      rollbackTransaction: jest.fn(), release: jest.fn(), isTransactionActive: true,
+      query: jest.fn(async () => { request.destroyed = true; }),
+    };
+    const next = { handle: jest.fn(() => of(null)) };
+    const interceptor = new TenantContextInterceptor(
+      { createQueryRunner: () => queryRunner } as unknown as DataSource,
+      new TenantContextService(), new Reflector(), sinSoporte(),
+    );
+    await expect(lastValueFrom(await interceptor.intercept(ctx, next))).rejects.toThrow(RequestTimeoutException);
+    expect(next.handle).not.toHaveBeenCalled();
+    expect(queryRunner.rollbackTransaction).toHaveBeenCalledTimes(1);
+    expect(queryRunner.release).toHaveBeenCalledTimes(1);
+  });
+
   it('deniega un request sin tenant autenticado', async () => {
     const interceptor = new TenantContextInterceptor(
       {} as DataSource,
       new TenantContextService(),
-      { getAllAndOverride: () => false } as unknown as Reflector,
+      new Reflector(),
       sinSoporte(),
     );
 
@@ -93,7 +145,7 @@ describe('TenantContextInterceptor', () => {
     const interceptor = new TenantContextInterceptor(
       dataSource,
       context,
-      { getAllAndOverride: () => false } as unknown as Reflector,
+      new Reflector(),
       sinSoporte(),
     );
     const tenantIds = Array.from(
@@ -149,7 +201,7 @@ describe('TenantContextInterceptor', () => {
     const interceptor = new TenantContextInterceptor(
       { createQueryRunner: () => runner } as unknown as DataSource,
       context,
-      { getAllAndOverride: () => false } as unknown as Reflector,
+      new Reflector(),
       sinSoporte(),
     );
     const next: CallHandler = {
@@ -165,7 +217,7 @@ describe('TenantContextInterceptor', () => {
 
     await lastValueFrom(await interceptor.intercept(executionContext(TENANT_A), next));
 
-    expect(order).toEqual(['handler', 'commit', 'after-commit', 'release']);
+    expect(order).toEqual(['handler', 'commit', 'release', 'after-commit']);
   });
 
   it('libera la conexión si falla el inicio de la transacción', async () => {
@@ -180,7 +232,7 @@ describe('TenantContextInterceptor', () => {
     const interceptor = new TenantContextInterceptor(
       { createQueryRunner: () => runner } as unknown as DataSource,
       new TenantContextService(),
-      { getAllAndOverride: () => false } as unknown as Reflector,
+      new Reflector(),
       sinSoporte(),
     );
     const handle = jest.fn(() => of(null));
@@ -209,7 +261,7 @@ describe('TenantContextInterceptor', () => {
     const interceptor = new TenantContextInterceptor(
       { createQueryRunner: () => runner } as unknown as DataSource,
       context,
-      { getAllAndOverride: () => false } as unknown as Reflector,
+      new Reflector(),
       support,
     );
 

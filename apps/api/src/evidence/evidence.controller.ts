@@ -7,15 +7,14 @@ import {
   Post,
   Req,
   UploadedFile,
-  UseInterceptors,
 } from '@nestjs/common';
-import { FileInterceptor } from '@nestjs/platform-express';
 import { IsUUID } from 'class-validator';
 import type { Request } from 'express';
 
 import type { AuthenticatedUser } from '../auth/auth.guard';
 import { Permissions } from '../auth/decorators/permissions.decorator';
 import { TenantScope } from '../auth/decorators/tenant-scope.decorator';
+import { TenantUpload } from '../database/tenant-context/tenant-context.interceptor';
 import { PhotoServingService } from './photo-serving.service';
 import { UploadPhotoDto } from './dto/upload-photo.dto';
 import { EventPhotosService } from './event-photos.service';
@@ -50,6 +49,7 @@ type Autenticado = Request & { user: AuthenticatedUser };
  * el servicio; este valor coincide con el tope del schema (50 MB).
  */
 const TECHO_FOTO_BYTES = 50 * 1024 * 1024;
+const FOTO_LIMITES = { limits: { fileSize: TECHO_FOTO_BYTES, files: 1, fields: 8, fieldSize: 4_096 } };
 
 @Controller('evidence')
 @TenantScope()
@@ -62,7 +62,7 @@ export class EvidenceController {
 
   @Post('scans/:scanId/photos')
   @Permissions('patrols:execute')
-  @UseInterceptors(FileInterceptor('foto', { limits: { fileSize: TECHO_FOTO_BYTES } }))
+  @TenantUpload('foto', FOTO_LIMITES)
   uploadPhoto(
     @Param() params: ScanParam,
     @UploadedFile() foto: FotoSubida | undefined,
@@ -87,7 +87,7 @@ export class EvidenceController {
    */
   @Post('events/:eventId/photos')
   @Permissions('patrols:execute')
-  @UseInterceptors(FileInterceptor('foto', { limits: { fileSize: TECHO_FOTO_BYTES } }))
+  @TenantUpload('foto', FOTO_LIMITES)
   uploadEventPhoto(
     @Param() params: EventParam,
     @UploadedFile() foto: FotoSubida | undefined,

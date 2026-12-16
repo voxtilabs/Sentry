@@ -5,7 +5,9 @@ import { TypeOrmModule } from '@nestjs/typeorm';
 
 import { SupportAccessService } from '../platform-data/support-access.service';
 import { DATABASE_ENTITIES } from './data-source';
-import { TenantContextInterceptor } from './tenant-context/tenant-context.interceptor';
+import {
+  TenantAfterUploadInterceptor, TenantContextInterceptor, TenantUploadSlotsInterceptor,
+} from './tenant-context/tenant-context.interceptor';
 import { TenantContextService } from './tenant-context/tenant-context.service';
 import { RuntimeDatabaseSecurity } from './runtime-security';
 
@@ -20,6 +22,7 @@ import { RuntimeDatabaseSecurity } from './runtime-security';
         synchronize: false,
         migrationsRun: false,
         logging: false,
+        extra: { connectionTimeoutMillis: 4_000 },
         invalidWhereValuesBehavior: {
           null: 'throw' as const,
           undefined: 'throw' as const,
@@ -32,11 +35,14 @@ import { RuntimeDatabaseSecurity } from './runtime-security';
     TenantContextService,
     SupportAccessService,
     Reflector,
+    TenantContextInterceptor,
+    TenantAfterUploadInterceptor,
+    TenantUploadSlotsInterceptor,
     {
       provide: APP_INTERCEPTOR,
-      useClass: TenantContextInterceptor,
+      useExisting: TenantContextInterceptor,
     },
   ],
-  exports: [TenantContextService, SupportAccessService],
+  exports: [TenantContextService, TenantAfterUploadInterceptor, TenantUploadSlotsInterceptor, SupportAccessService],
 })
 export class DatabaseModule {}
