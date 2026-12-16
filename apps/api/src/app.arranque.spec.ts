@@ -37,6 +37,7 @@ describe('el grafo de dependencias de la aplicación', () => {
       .overrideProvider(DataSource)
       .useValue({
         isInitialized: true,
+        destroy: async () => undefined,
         query: async () => [],
         manager: { query: async () => [] },
         createQueryRunner: () => ({

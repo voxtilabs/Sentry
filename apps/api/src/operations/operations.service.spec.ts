@@ -23,7 +23,7 @@ describe('operations scope and minimization',()=>{
  });
  it('pagina el historial sin tomar informes de recintos no asignados',async()=>{
   const query=jest.fn().mockResolvedValue([{id:'3'},{id:'2'},{id:'1'}]);const service=new OperationsService({manager:{query}} as unknown as TenantContextService,{} as RulesService);
-  const result=await service.recent({limit:2,offset:0},actor);expect(result).toEqual({patrols:[{id:'3'},{id:'2'}],hasMore:true,nextOffset:2});expect(query).toHaveBeenCalledWith(expect.stringContaining('ss.supervisor_id=$2'),[false,'supervisor-id',null,null,null,3,0]);
+  const result=await service.recent({limit:2,offset:0},actor);expect(result).toEqual({patrols:[{id:'3'},{id:'2'}],hasMore:true,nextOffset:2});expect(query).toHaveBeenCalledWith(expect.stringContaining('ss.supervisor_id=$2'),[false,'supervisor-id',null,null,null,3,0,null,false]);
  });
  it('no consulta ni devuelve RUT en el listado general de guardias',async()=>{
   const query=jest.fn().mockResolvedValue([]);await new OperationsService({manager:{query}} as unknown as TenantContextService,{} as RulesService).guards(actor);
