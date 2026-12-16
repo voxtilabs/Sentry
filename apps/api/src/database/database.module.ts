@@ -43,6 +43,9 @@ import { RuntimeDatabaseSecurity } from './runtime-security';
       useExisting: TenantContextInterceptor,
     },
   ],
-  exports: [TenantContextService, TenantAfterUploadInterceptor, TenantUploadSlotsInterceptor, SupportAccessService],
+  exports: [
+    TenantContextService, TenantContextInterceptor, TenantAfterUploadInterceptor,
+    TenantUploadSlotsInterceptor, SupportAccessService,
+  ],
 })
 export class DatabaseModule {}
