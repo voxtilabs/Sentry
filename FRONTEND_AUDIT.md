@@ -25,3 +25,7 @@ La consulta de diagnóstico devolvió dos HTTP 404 en la cuenta sin módulo, uno
 ## Prueba de campo aún necesaria
 
 Probar la lectura de cada etiqueta en ambos sentidos del recorrido, comparar el orden y la hora y registrar la precisión GPS en los puntos físicos. Para el estacionamiento, documentar conexión, tamaño de las imágenes, número de reintentos, hora de cierre y recepción del último archivo. No hay medición de cobertura del recinto en esta revisión.
+
+## Verificación adicional en el Motorola
+
+Al volver al inicio, el final de «Iniciar ronda» quedaba debajo de la navegación fija en el dispositivo de QA. Se redujo el espacio vertical solo en la tarjeta previa al inicio en móviles. Se conservaron el tamaño de la letra, los botones y el orden. En la ventana probada de 432 × 869 píxeles CSS el borde inferior del botón pasó de 857 a 734, con el inicio de la navegación en 750. Se comprobó el destino táctil cuatro píxeles por encima del borde inferior. Fuentes más grandes, textos más largos y pantallas más bajas todavía pueden requerir desplazamiento.

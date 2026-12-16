@@ -1487,3 +1487,16 @@ a.stats-boton { display: inline-flex; align-items: center; }
 .staff-site-check input[type='checkbox'] { width: 1.15rem; height: 1.15rem; }
 
 .site-guard-code code { margin-inline-start: .3rem; font-weight: 700; letter-spacing: .04em; color: var(--ink); }
+
+/* Antes de iniciar, reservar sitio para la barra fija sin reducir la letra
+   ni el área táctil. No cambia los controles de una ronda en curso. */
+@media (max-width: 600px) and (max-height: 960px) {
+  .guard-visits-button:has(+ .empty-assignment) { margin-block: .35rem .65rem; }
+  .empty-assignment:has(.ronda-voluntaria) { padding-block: .75rem; }
+  .empty-assignment:has(.ronda-voluntaria) .empty-icon { width: 2rem; height: 2rem; margin-bottom: .25rem; font-size: 1.25rem; }
+  .empty-assignment:has(.ronda-voluntaria) .empty-icon:has(+ .guard-site) { display: inline-grid; margin-right: .5rem; vertical-align: middle; }
+  .empty-assignment:has(.ronda-voluntaria) > p { margin-block: .25rem .5rem; }
+  .empty-assignment .ronda-voluntaria { margin-top: .625rem; padding-top: .625rem; }
+  .empty-assignment .ronda-voluntaria > p { margin-bottom: .5rem; }
+  .empty-assignment .ronda-voluntaria .primary-button { scroll-margin-bottom: calc(8rem + env(safe-area-inset-bottom)); }
+}
