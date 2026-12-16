@@ -178,7 +178,7 @@ export class EnvioInformeService {
     // identificadores de negocio legibles en Redis, y los completados se
     // retienen para que la deduplicacion siga valiendo manana.
     const jobId = createHash('sha256').update(`envio-informe:${patrolId}`).digest('hex');
-    const job = await this.queue.add(
+    const encolar = async () => this.queue.add(
       ENVIO_INFORME_JOB_NAME,
       { tenantId: ronda.tenant_id, patrolId, ...cierre },
       {
@@ -190,7 +190,13 @@ export class EnvioInformeService {
       },
     );
 
-    return { jobId: job.id ?? jobId };
+    this.tenantContext.afterCommit(() => {
+      // El barrido recupera la ronda si Redis o el proceso fallan después del commit.
+      void encolar().catch(() => {
+        this.logger.warn(JSON.stringify({ event: 'envio_informe_no_encolado', patrol_id: patrolId }));
+      });
+    });
+    return { jobId };
   }
 
   // ----------------------------------------------------------------- despacho

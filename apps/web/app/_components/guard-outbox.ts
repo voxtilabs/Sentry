@@ -457,8 +457,13 @@ export async function enviarEscaneo(
     try { return { clase: 'confirmado', respuesta: (await respuesta.json()) as RespuestaEscaneo }; }
     catch { return encolarEste(); }
   }
-  // 5xx es del servidor y puede pasar solo: se encola igual que un corte de red.
-  if (respuesta.status === 401 || respuesta.status >= 500) return encolarEste();
+  // Un 404 de la entrada HTTP puede llegar cuando la API pierde su ruta. El
+  // 404 JSON de la API sigue indicando que la etiqueta o la ronda no existen.
+  const tipo = respuesta.headers.get('content-type') ?? '';
+  const rutaNoDisponible = respuesta.status === 404 && /^text\/(html|plain)\b/i.test(tipo);
+  if (rutaNoDisponible || [401, 408, 429].includes(respuesta.status) || respuesta.status >= 500) {
+    return encolarEste();
+  }
   return {
     clase: 'rechazado',
     mensaje: await mensajeDeError(respuesta, 'No pudimos registrar el punto.'),

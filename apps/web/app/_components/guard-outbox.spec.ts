@@ -66,6 +66,24 @@ it('el cierre solo espera las marcas pendientes de su ronda', async () => {
   await expect(cola.esperarEscaneosDeRonda('/api', id(7000))).resolves.toBeUndefined();
 });
 
+it.each([404, 408, 429])('conserva el escaneo ante una respuesta transitoria HTTP %i', async (status) => {
+  fetchApi.mockResolvedValueOnce(new Response('API no disponible', { status }));
+  const marca = { uid: '04001122334455', clientScanId: id(0), scannedAt: new Date().toISOString() };
+  await expect(cola.enviarEscaneo('/api', id(7000), marca)).resolves.toEqual({ clase: 'encolado' });
+  fetchApi.mockResolvedValueOnce(aceptados([id(0)]));
+  await expect(cola.esperarEscaneosDeRonda('/api', id(7000))).resolves.toBeUndefined();
+  expect(cola.estadoCola().pendientes).toBe(0);
+});
+
+it('informa un 404 real de etiqueta sin guardar una marca provisional', async () => {
+  fetchApi.mockResolvedValueOnce(Response.json({ message: 'La etiqueta no resuelve a ningún punto' }, { status: 404 }));
+  const marca = { uid: '04001122334455', clientScanId: id(0), scannedAt: new Date().toISOString() };
+  await expect(cola.enviarEscaneo('/api', id(7000), marca)).resolves.toEqual({
+    clase: 'rechazado', mensaje: 'La etiqueta no resuelve a ningún punto',
+  });
+  expect(cola.estadoCola().pendientes).toBe(0);
+});
+
 it('guarda el acuse de la marca incluso si la pantalla de la ronda está desmontada', async () => {
   const { estadoInicial, registrarEscaneo, guardarEstadoRonda, cargarEstadoRonda } = await import('./guard-shift-state');
   const patrolId = id(7000);
