@@ -234,7 +234,7 @@ export default async function RoleDashboard({
   const webOverview = view === 'resumen' && isWeb;
   const chooseSite = <p className="form-note">Selecciona un recinto en el encabezado para trabajar en esta sección.</p>;
   const copy = webOverview
-    ? { title: 'Resumen operativo', subtitle: 'Rondas, calidad de los escaneos y tareas por empresa y recinto.' }
+    ? { title: 'Resumen operativo', subtitle: workspace ? 'Rondas, escaneos y tareas de tus instalaciones y las de tus clientes.' : 'Rondas, calidad de los escaneos y tareas por empresa y recinto.' }
     : workspace && view === 'recintos'
       ? { title: workspace.isRoot ? 'Mis instalaciones' : 'Instalaciones del cliente',
           subtitle: 'Cada instalación tiene su código para la app, sus puntos de control y sus rondas.' }
@@ -310,7 +310,7 @@ export default async function RoleDashboard({
           </div>
         </div>
       </section>}
-      <PortfolioOverview apiUrl={publicApiUrl()} initialFrom={firstParameter(query.desde)} initialTo={firstParameter(query.hasta)} headerScope={centralSite ? (siteId ? 'site:' + siteId : overviewScope || 'all') : undefined} />
+      <PortfolioOverview contractor={Boolean(workspace)} apiUrl={publicApiUrl()} initialFrom={firstParameter(query.desde)} initialTo={firstParameter(query.hasta)} headerScope={centralSite ? (siteId ? 'site:' + siteId : overviewScope || 'all') : undefined} />
     </div> : resumen;
   } else if (view === 'clientes' && workspace && directory) {
     panel = <TrialCompanyForm apiUrl={publicApiUrl()} scope={workspace} clients={directory.clients}

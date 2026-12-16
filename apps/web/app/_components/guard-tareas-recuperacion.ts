@@ -1,5 +1,6 @@
 'use client';
 
+import { PlazosRecuperacion } from './guard-recuperacion-plazos';
 import { useEffect } from 'react';
 import { pedirApi } from './guard-outbox';
 import { sincronizarTareasGuardadas } from './guard-tareas-flujo';
@@ -20,6 +21,7 @@ function plazoLectura(signal?: AbortSignal) {
 }
 
 interface OpcionesRecuperacion {
+  alCerrar?: (id: string) => void;
   descartadas?: Set<string>;
   recoveryScope?: string;
   signal?: AbortSignal;
@@ -59,7 +61,7 @@ export function tareasGuardadasConTrabajo(storage: Pick<Storage, 'length' | 'key
 }
 
 export async function recuperarTareasGuardadas(apiUrl: string, estados: readonly EstadoTareas[],
-  activePatrolId?: string, { descartadas, recoveryScope, signal }: OpcionesRecuperacion = {}) {
+  activePatrolId?: string, { descartadas, recoveryScope, signal, alCerrar }: OpcionesRecuperacion = {}) {
   const sinEnviar = new Set<string>();
   const clave = recoveryScope ? `sentrycore.guard.rondas-no-disponibles.v1:${recoveryScope}` : undefined;
   const guardadas = clave ? leerJson<Record<string, number> | null>(clave, {}) : {};
@@ -106,6 +108,7 @@ export async function recuperarTareasGuardadas(apiUrl: string, estados: readonly
         }
         if (signal?.aborted) break;
         if (body.patrolStatus && ['completada', 'incompleta', 'vencida'].includes(body.patrolStatus)) {
+          alCerrar?.(id);
           await enviarTareasAlTerminar(apiUrl, id, { permitirIncompletas: true });
         } else {
           await sincronizarTareasGuardadas(apiUrl, id, mapaEscaneosRecuperados(body.syncScans ?? []));
@@ -125,6 +128,7 @@ export async function recuperarTareasGuardadas(apiUrl: string, estados: readonly
 
 export function useRecuperarTareasGuardadas(apiUrl: string, activePatrolId?: string, recoveryScope?: string) {
   useEffect(() => {
+    const plazos = new PlazosRecuperacion();
     const descartadas = new Set<string>();
     const controller = new AbortController();
     const { signal } = controller;
@@ -136,23 +140,42 @@ export function useRecuperarTareasGuardadas(apiUrl: string, activePatrolId?: str
         const durables = await rehidratarTareasDurables();
         const estados = new Map(durables.map((e) => [e.patrolId, cargarEstadoTareas(e.patrolId)]));
         for (const estado of tareasGuardadasConTrabajo(window.localStorage)) estados.set(estado.patrolId, estado);
-        const fotosDeRondas=new Set((await listarPendientes()).flatMap(f=>f.patrolId?[f.patrolId]:[]));
-        for(const id of fotosDeRondas)if(!estados.has(id))estados.set(id,cargarEstadoTareas(id));
-        await recuperarTareasGuardadas(apiUrl, [...estados.values()].filter((e) => e.cola.length ||
-          Object.values(e.borradores ?? {}).some((b) => b.fotos.some(f=>!f.photoId))||fotosDeRondas.has(e.patrolId)), activePatrolId,
-          { descartadas, recoveryScope, signal });
+        const fotos = new Map<string, string[]>();
+        for (const f of await listarPendientes()) {
+          if (!f.patrolId || f.patrolId === activePatrolId) continue;
+          const ids = fotos.get(f.patrolId) ?? [];
+          ids.push(f.clientEventId);
+          fotos.set(f.patrolId, ids);
+          if (!estados.has(f.patrolId)) estados.set(f.patrolId, cargarEstadoTareas(f.patrolId));
+        }
+        const firmas = new Map<string, string>();
+        const candidatas = [...estados.values()].filter(e => {
+          const id = e.patrolId;
+          if (id === activePatrolId || (!e.cola.length && !fotos.has(id) &&
+            !Object.values(e.borradores ?? {}).some(b => b.fotos?.some(f => !f.photoId)))) return false;
+          // Son metadatos y respuestas en memoria, nunca los blobs de IndexedDB.
+          const firma = JSON.stringify([e, fotos.get(id)?.sort()]);
+          firmas.set(id, firma);
+          return plazos.corresponde(id, firma);
+        });
+        plazos.conservar(new Set(firmas.keys()));
+        await recuperarTareasGuardadas(apiUrl, candidatas, activePatrolId, {
+          descartadas, recoveryScope, signal,
+          alCerrar: id => plazos.cerrada(id, firmas.get(id)!),
+        });
       }
       catch { /* Se conserva la cola completa y se reintenta al reconectar. */ }
       finally { corriendo = false; }
     };
     void sincronizar();
     const alVolver = () => { if (document.visibilityState === 'visible') void sincronizar(); };
-    window.addEventListener('online', sincronizar);
+    const alReconectar = () => { plazos.reiniciar(); void sincronizar(); };
+    window.addEventListener('online', alReconectar);
     document.addEventListener('visibilitychange', alVolver);
     const timer = window.setInterval(() => void sincronizar(), 10_000);
     return () => {
       controller.abort(); window.clearInterval(timer);
-      window.removeEventListener('online', sincronizar);
+      window.removeEventListener('online', alReconectar);
       document.removeEventListener('visibilitychange', alVolver);
     };
   }, [apiUrl, activePatrolId, recoveryScope]);

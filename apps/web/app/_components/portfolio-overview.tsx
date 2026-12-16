@@ -69,8 +69,8 @@ function selectedRange(days: number) {
   return { from: start, to: end };
 }
 
-export function PortfolioOverview({ apiUrl, headerScope, initialFrom, initialTo }: {
-  apiUrl: string; headerScope?: string; initialFrom?: string; initialTo?: string;
+export function PortfolioOverview({ contractor, apiUrl, headerScope, initialFrom, initialTo }: {
+  contractor?: boolean; apiUrl: string; headerScope?: string; initialFrom?: string; initialTo?: string;
 }) {
   const [data, setData] = useState<Overview | null>(null);
   const [localScope, setScope] = useState('');
@@ -210,7 +210,7 @@ export function PortfolioOverview({ apiUrl, headerScope, initialFrom, initialTo 
             {!!data?.groups.length && <optgroup label="Grupos empresariales">
               {data.groups.map(group => <option value={`group:${group.id}`} key={group.id}>{group.name}</option>)}
             </optgroup>}
-            {!!companies.length && <optgroup label="Empresas">
+            {!!companies.length && <optgroup label={contractor ? 'Cuenta y clientes' : 'Empresas'}>
               {companies.map(company => <option value={`company:${company.tenantId}`} key={company.tenantId}>{companyNames.get(company.tenantId)}</option>)}
             </optgroup>}
             {siteNames.size > 0 && <optgroup label="Recintos">
@@ -254,8 +254,8 @@ export function PortfolioOverview({ apiUrl, headerScope, initialFrom, initialTo 
             upcoming: Math.max(0, total.patrols - total.completed - total.active - total.waiting - total.incomplete - total.expired) } },
         ]} />
         {reportSelection && reportSelection.summary === data && <section className={styles.summaryCard}>
-          <h2 ref={reportChoice} tabIndex={-1}>{reportSelection.status ? reportStatuses[reportSelection.status] : 'Rondas'} por empresa</h2>
-          <p>Elige una empresa para abrir sus informes del período.</p>
+          <h2 ref={reportChoice} tabIndex={-1}>{reportSelection.status ? reportStatuses[reportSelection.status] : 'Rondas'} {contractor ? 'de la cuenta y sus clientes' : 'por empresa'}</h2>
+          <p>{contractor ? 'Elige tu cuenta o un cliente para abrir los informes del período.' : 'Elige una empresa para abrir sus informes del período.'}</p>
           <div className={styles.companyGrid}>{reportCompanies.map(company =>
             <button className={styles.companyButton} type="button" key={company.tenantId} disabled={switching}
               onClick={() => void openReports(company, reportSelection.status)}>{companyNames.get(company.tenantId)}</button>)}
@@ -281,12 +281,12 @@ export function PortfolioOverview({ apiUrl, headerScope, initialFrom, initialTo 
             ]} />
           </section>
           {byCompany.length > 1 && <section className={styles.summaryCard}>
-            <h2>Por empresa</h2>
+            <h2>{contractor ? 'Mi cuenta y mis clientes' : 'Por empresa'}</h2>
             <div className={styles.companyGrid}>{byCompany.map(company => <button type="button" className={styles.companyButton}
               key={company.tenantId} disabled={switching}
               onClick={() => void selectScope('company', company.tenantId, companies.find(item => item.tenantId === company.tenantId))}>
               <strong>{companyNames.get(company.tenantId)}</strong>
-              <span>{company.completed} completadas de {company.patrols} rondas</span>
+              <span>Rondas completadas · {company.completed} de {company.patrols}</span>
               <span>{formatearPorcentaje(company.compliancePct)} de cumplimiento</span>
             </button>)}</div>
           </section>}
