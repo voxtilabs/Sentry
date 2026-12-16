@@ -178,13 +178,14 @@ class Sesion:
         try:
             with self.op.open(req, timeout=60) as r:
                 b = r.read()
-                self.cabeceras = dict(r.headers)
+                # HTTPMessage conserva la consulta sin distinguir mayusculas aunque el proxy use minusculas.
+                self.cabeceras = r.headers
                 if crudo:
                     return r.status, b
                 return r.status, (json.loads(b.decode()) if b.strip() else None)
         except urllib.error.HTTPError as e:
             b = e.read()
-            self.cabeceras = dict(e.headers)
+            self.cabeceras = e.headers
             if crudo:
                 return e.code, b
             try:
