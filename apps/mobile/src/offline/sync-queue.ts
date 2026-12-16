@@ -129,71 +129,66 @@ async function ejecutarSincronizacion(): Promise<{ procesadas: number; pendiente
     fila.api_url === apiUrl && fila.portal_origin === portalOrigin);
 
   const operacionesValidas: OperacionSyncNativa[] = [];
-  const filasCorruptas: string[] = [];
+  const filasCorruptas = new Set<number>();
 
   for (const fila of lote) {
     try {
       const op = JSON.parse(fila.operation_json) as OperacionSyncNativa;
-      if (op && typeof op === 'object' && op.clientId) {
+      if (op && typeof op === 'object' && op.clientId === fila.client_id) {
         operacionesValidas.push(op);
       } else {
-        filasCorruptas.push(fila.client_id);
+        filasCorruptas.add(fila.sequence);
       }
     } catch {
-      filasCorruptas.push(fila.client_id);
+      filasCorruptas.add(fila.sequence);
     }
   }
 
-  if (filasCorruptas.length > 0) {
-    await db.withExclusiveTransactionAsync(async (txn) => {
-      for (const clientId of filasCorruptas) {
-        await txn.runAsync(
-          `UPDATE sync_queue SET state = 'rechazada', attempts = attempts + 1,
-           rejection_reason = 'operacion-json-invalida' WHERE client_id = ?`,
-          clientId,
-        );
-      }
-    });
-  }
+  // Las transacciones exclusivas de Expo abren otra conexión sin PRAGMA key.
+  // Usar sentencias atómicas sobre la conexión cifrada ya abierta. Cada acuse
+  // se aplica solo a su fila original aunque la cola cambie durante el envío.
+  const rechazar = (sequence: number, motivo: string) => db.runAsync(
+    `UPDATE sync_queue SET state = 'rechazada', attempts = attempts + 1,
+       rejection_reason = ? WHERE sequence = ? AND state = 'pendiente'`,
+    motivo, sequence,
+  );
+  for (const sequence of filasCorruptas) await rechazar(sequence, 'operacion-json-invalida');
+  if (!operacionesValidas.length) return { procesadas: 0, pendientes: 0 };
 
-  if (!operacionesValidas.length) {
-    return { procesadas: 0, pendientes: lote.length - filasCorruptas.length };
-  }
-
+  const validas = lote.filter(fila => !filasCorruptas.has(fila.sequence));
+  const aplazar = (fila: FilaCola) => db.runAsync(
+    `UPDATE sync_queue SET attempts = attempts + 1, next_attempt_at = ?
+       WHERE sequence = ? AND state = 'pendiente'`,
+    proximoIntento(fila.attempts + 1), fila.sequence,
+  );
   try {
     const veredictos = await empujar(apiUrl ?? '', portalOrigin ?? '', operacionesValidas);
     const resultados = new Map(veredictos.map((item) => [item.clientId, item]));
-
-    await db.withExclusiveTransactionAsync(async (txn) => {
-      for (const fila of lote) {
-        if (filasCorruptas.includes(fila.client_id)) continue;
-        const veredicto = resultados.get(fila.client_id);
-        if (!veredicto) continue;
-        if (veredicto.status === 'rechazado') {
-          await txn.runAsync(
-            `UPDATE sync_queue SET state = 'rechazada', attempts = attempts + 1,
-             rejection_reason = ? WHERE client_id = ?`,
-            veredicto.reason ?? 'rechazada-sin-motivo',
-            fila.client_id,
-          );
-        } else {
-          await txn.runAsync('DELETE FROM sync_queue WHERE client_id = ?', fila.client_id);
-        }
+    const confirmadas: number[] = [];
+    let procesadas = 0;
+    for (const fila of validas) {
+      const acuse = resultados.get(fila.client_id);
+      if (acuse?.status === 'aplicado' || acuse?.status === 'duplicado') {
+        confirmadas.push(fila.sequence);
+      } else if (acuse?.status === 'rechazado') {
+        await rechazar(fila.sequence, acuse.reason ?? 'rechazada-sin-motivo');
+        procesadas++;
+      } else {
+        // Un lote parcial no confirma ni invalida la marca que falta.
+        await aplazar(fila);
       }
-    });
-    return { procesadas: resultados.size, pendientes: lote.length - filasCorruptas.length - resultados.size };
+    }
+    if (confirmadas.length) {
+      const claves = confirmadas.map(() => '?').join(',');
+      await db.runAsync(
+        `DELETE FROM sync_queue WHERE state = 'pendiente' AND sequence IN (${claves})`,
+        ...confirmadas,
+      );
+      procesadas += confirmadas.length;
+    }
+    return { procesadas, pendientes: validas.length - procesadas };
   } catch (error) {
-    await db.withExclusiveTransactionAsync(async (txn) => {
-      for (const fila of lote) {
-        if (filasCorruptas.includes(fila.client_id)) continue;
-        await txn.runAsync(
-          `UPDATE sync_queue SET attempts = attempts + 1, next_attempt_at = ?
-           WHERE client_id = ? AND state = 'pendiente'`,
-          proximoIntento(fila.attempts + 1),
-          fila.client_id,
-        );
-      }
-    });
+    for (const fila of validas) await aplazar(fila);
     throw error;
   }
 }
