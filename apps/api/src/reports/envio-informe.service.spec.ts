@@ -186,28 +186,31 @@ function armar(fixture: Fixture = {}) {
   } as unknown as RulesService;
   const queue = { add: jest.fn().mockResolvedValue({ id: 'job-1' }) };
 
+  const alConfirmar = jest.fn<void, [() => void]>();
   const service = new EnvioInformeService(
     queue as unknown as Queue,
-    { manager } as unknown as TenantContextService,
+    { manager, afterCommit: alConfirmar } as unknown as TenantContextService,
     informe,
     mail as unknown as MailQueueService,
     rules,
     fixture.dominios ?? DOMINIOS_DE_FABRICA,
   );
 
-  return { service, manager, informe, mail, rules, queue, atendidas };
+  return { service, manager, informe, mail, rules, queue, atendidas, alConfirmar };
 }
 
 describe('EnvioInformeService', () => {
   describe('alCerrarRonda', () => {
     it('encola un despacho con jobId derivado de la ronda', async () => {
-      const { service, queue } = armar();
+      const { service, queue, alConfirmar } = armar();
 
       const primero = await service.alCerrarRonda(PATRULLA);
       const segundo = await service.alCerrarRonda(PATRULLA);
 
       expect(primero).not.toBeNull();
       expect(segundo).not.toBeNull();
+      expect(queue.add).not.toHaveBeenCalled();
+      for (const [despachar] of alConfirmar.mock.calls) despachar();
       // Dos llamadas, MISMO jobId: BullMQ no crea el segundo job. Esto es lo que
       // hace que reprocesar una ronda no dispare un segundo despacho.
       const [, , opcionesA] = queue.add.mock.calls[0] as [string, unknown, { jobId: string }];
@@ -215,15 +218,27 @@ describe('EnvioInformeService', () => {
       expect(opcionesA.jobId).toBe(opcionesB.jobId);
       // Y no lleva datos de negocio legibles: es un hash.
       expect(opcionesA.jobId).toMatch(/^[0-9a-f]{64}$/);
+      expect(primero?.jobId).toBe(opcionesA.jobId);
+    });
+
+    it('deja confirmado el cierre si Redis rechaza el despacho', async () => {
+      const { service, queue, alConfirmar } = armar();
+      queue.add.mockRejectedValueOnce(new Error('Redis no disponible'));
+
+      await expect(service.alCerrarRonda(PATRULLA)).resolves.not.toBeNull();
+      expect(alConfirmar.mock.calls[0]?.[0]()).toBeUndefined();
+      await Promise.resolve();
+      expect(queue.add).toHaveBeenCalledTimes(1);
     });
 
     it('no encola nada si la ronda todavia no esta cerrada', async () => {
-      const { service, queue } = armar({
+      const { service, queue, alConfirmar } = armar({
         ronda: [{ tenant_id: TENANT, site_id: SITIO, status: 'en_curso', compliance_pct: null }],
       });
 
       await expect(service.alCerrarRonda(PATRULLA)).resolves.toBeNull();
       expect(queue.add).not.toHaveBeenCalled();
+      expect(alConfirmar).not.toHaveBeenCalled();
     });
   });
 

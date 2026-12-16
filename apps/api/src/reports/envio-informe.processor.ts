@@ -59,11 +59,8 @@ export class EnvioInformeProcessor extends WorkerHost {
     /**
      * La ronda todavia no figura cerrada: se REINTENTA, no se descarta.
      *
-     * El job se encola dentro de la transaccion del escaneo, y Redis no espera a
-     * que esa transaccion confirme. En el peor caso el worker toma el job un
-     * instante antes de que el cierre sea visible. Rendirse aca dejaria la ronda
-     * sin informe para siempre, porque el jobId es unico por ronda y no se puede
-     * volver a encolar. El backoff exponencial cubre de sobra ese desfase.
+     * Esto puede ocurrir con trabajos encolados antes de la confirmación por
+     * una versión anterior. El backoff permite que el cierre sea visible.
      */
     if (resultado.omitido === 'ronda_sin_cerrar') {
       throw new Error('ronda_sin_cerrar');
