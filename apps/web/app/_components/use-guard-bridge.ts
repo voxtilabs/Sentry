@@ -11,6 +11,7 @@ import type {
   Permiso,
   ResultadoPermisoPayload,
 } from '../_lib/bridge/protocol';
+import { conectarLector } from './guard-conexion-lector';
 import { crearClientePuente } from '../_lib/bridge/web-client';
 import {
   EVENTO_CONSENTIMIENTO_ACEPTADO,
@@ -174,6 +175,7 @@ export function useGuardBridge(apiUrl?: string): PuenteGuardia {
   // `useState` y no `useMemo`: la identidad del cliente tiene que sobrevivir a
   // cualquier re-render, y useMemo no lo garantiza por contrato.
   const [cliente] = useState(crearClientePuente);
+  const [intentoPuente, setIntentoPuente] = useState(0);
   const [fase, setFase] = useState<FasePuente>('conectando');
   const [aviso, setAviso] = useState<string>();
   const [puedeEscanear, setPuedeEscanear] = useState(false);
@@ -202,6 +204,21 @@ export function useGuardBridge(apiUrl?: string): PuenteGuardia {
 
   useEffect(() => {
     let cancelado = false;
+    // La inyección puede llegar después de la espera inicial del WebView.
+    // Los navegadores normales nunca emiten este evento. No sondeamos en bucle.
+    let esperandoPuente = false;
+    const reconectar = () => {
+      if (cancelado || !esperandoPuente) return;
+      esperandoPuente = false;
+      setFase('conectando');
+      setAviso(undefined);
+      setIntentoPuente(n => n + 1);
+    };
+    const alVolver = () => {
+      if (document.visibilityState === 'visible' && '__sentrycorePuente' in window) reconectar();
+    };
+    window.addEventListener('sentrycore:puente:listo', reconectar);
+    document.addEventListener('visibilitychange', alVolver);
     let registrarAlConectar: (() => void) | undefined;
 
     const bajaConexion = cliente.alCambiarConexion((estado) => {
@@ -209,15 +226,17 @@ export function useGuardBridge(apiUrl?: string): PuenteGuardia {
     });
 
     void (async () => {
-      const estado = await cliente.conectar().catch(() => undefined);
+      const estado = await conectarLector(cliente.conectar, () => !cancelado);
       if (cancelado) return;
 
       if (!estado) {
+        esperandoPuente = true;
         setFase('sin-puente');
         setAviso(SIN_RESPUESTA);
         return;
       }
       if (estado.clase === 'sin-puente') {
+        esperandoPuente = true;
         setFase('sin-puente');
         setAviso(SIN_PUENTE);
         return;
@@ -325,11 +344,13 @@ export function useGuardBridge(apiUrl?: string): PuenteGuardia {
 
     return () => {
       cancelado = true;
+      window.removeEventListener('sentrycore:puente:listo', reconectar);
+      document.removeEventListener('visibilitychange', alVolver);
       if (registrarAlConectar) window.removeEventListener('online', registrarAlConectar);
       bajaConexion();
       cliente.desconectar();
     };
-  }, [apiUrl, cliente]);
+  }, [apiUrl, cliente, intentoPuente]);
 
   /*
    * La otra mitad de #275: cuando el guardia ACABA de aceptar el aviso de

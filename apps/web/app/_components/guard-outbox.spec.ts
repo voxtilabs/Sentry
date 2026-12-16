@@ -148,3 +148,26 @@ it('si no hay ronda para verificar al guardia, conserva la foto del libro sin en
   })).resolves.toMatchObject({ clase: 'rechazado', conservarEvidencia: true });
   expect(cola.estadoCola().pendientes).toBe(0);
 });
+
+it('el plazo de una marca incluye la espera de otra renovación de sesión', async () => {
+  const { ensureFreshSession } = await import('./use-session-refresh');
+  let desbloquear!: (ok: boolean) => void;
+  jest.mocked(ensureFreshSession).mockReturnValueOnce(new Promise(resolve => { desbloquear = resolve; }));
+  const controller = new AbortController();
+  const timeout = jest.spyOn(AbortSignal, 'timeout').mockReturnValueOnce(controller.signal);
+  const marca = { method: 'nfc' as const, uid: '04001122334455', clientScanId: id(29), scannedAt: new Date().toISOString() };
+  fetchApi.mockRejectedValueOnce(new Error('no debe enviar después de encolar'));
+  try {
+    const envio = cola.enviarEscaneo('/api', id(7000), marca);
+    controller.abort();
+    await new Promise(resolve => setImmediate(resolve));
+    expect(cola.estadoCola().pendientes).toBe(1);
+    desbloquear(true);
+    await expect(envio).resolves.toEqual({ clase: 'encolado' });
+    expect(fetchApi).not.toHaveBeenCalled();
+    expect(cola.estadoCola().pendientes).toBe(1);
+  } finally {
+    desbloquear(true);
+    timeout.mockRestore();
+  }
+});
