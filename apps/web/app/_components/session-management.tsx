@@ -101,5 +101,6 @@ function formatDateTime(value: string) {
   return new Intl.DateTimeFormat('es-CL', {
     dateStyle: 'medium',
     timeStyle: 'short',
+    hourCycle: 'h23',
   }).format(new Date(value));
 }
