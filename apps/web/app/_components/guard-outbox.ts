@@ -417,7 +417,26 @@ export async function pedirApi(
   ruta: string,
   init: RequestInit = {},
 ): Promise<Response> {
-  await ensureFreshSession(apiUrl);
+  // El límite de la petición incluye esperas por el bloqueo de otra pestaña.
+  // Al vencer, el escaneo pasa a la cola sin cancelar la renovación compartida
+  // ni emitir un segundo POST cuando por fin se libere el bloqueo.
+  const signal = init.signal;
+  if (!signal) {
+    await ensureFreshSession(apiUrl);
+  } else {
+    if (signal.aborted) throw signal.reason;
+    let cancelar!: () => void;
+    const vencimiento = new Promise<never>((_, reject) => {
+      cancelar = () => reject(signal.reason);
+      signal.addEventListener('abort', cancelar, { once: true });
+    });
+    try {
+      await Promise.race([ensureFreshSession(apiUrl), vencimiento]);
+    } finally {
+      signal.removeEventListener('abort', cancelar);
+    }
+    if (signal.aborted) throw signal.reason;
+  }
   return fetch(`${apiUrl}${ruta}`, { ...init, credentials: 'include', cache: 'no-store' });
 }
 
