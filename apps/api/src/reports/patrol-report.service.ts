@@ -338,7 +338,7 @@ export class PatrolReportService {
       this.raizEvidencia,
       tenantId,
       patrolId,
-      incluirAnexo ? 'informe-ronda-v3-anexo.pdf' : 'informe-ronda-v3.pdf',
+      incluirAnexo ? 'informe-ronda-v4-anexo.pdf' : 'informe-ronda-v4.pdf',
     );
   }
 

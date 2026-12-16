@@ -95,11 +95,11 @@ export function DashboardShell({
           </div>
           <div className="topbar-actions">
             <span className="live-badge">● En línea</span>
-            <HelpButton />
             {role === 'GUARDIA' ? <GuardEndDay /> : <LogoutButton />}
           </div>
         </header>
         {children}
+        <footer className="guard-help"><HelpButton /></footer>
       </section>
     </main>
   );

@@ -296,6 +296,12 @@ export function dibujarPie(
       { width: ancho, lineBreak: false },
     );
   if (pagina !== undefined) {
+    doc.font('Helvetica').fontSize(8).fillColor('#747982')
+      .text('Powered by VoxTiLabs', x + ancho * .47, yBase - 12, {
+        width: ancho * .35,
+        align: 'center',
+        lineBreak: false,
+      });
     doc.font('Helvetica').fontSize(7.5).fillColor(PALETA.gris)
       .text(`Página ${pagina}`, x, yBase - 12, {
         width: ancho,
@@ -503,8 +509,9 @@ export interface LineaBitacora {
 }
 
 export interface FilaBitacora {
-  /** "HH:MM" en la zona del recinto; la fecha la da el separador de dia. */
+  /** "HH:MM" en la zona del recinto; la fecha puede ir debajo de la hora. */
   readonly hora: string;
+  readonly fecha?: string;
   readonly evento: string;
   readonly lineas: readonly LineaBitacora[];
   /** Espacio a reservar bajo el texto para la evidencia incrustada. */
@@ -548,11 +555,17 @@ export function dibujarFilaBitacora(doc: PDFKit.PDFDocument, fila: FilaBitacora)
     return doc.heightOfString(linea.texto, { width: anchoDetalle }) + 1;
   });
   const altoTexto = altos.reduce((suma, alto) => suma + alto, 0);
-  const altoTotal = Math.max(altoTexto, 14) + extra + PADDING_FILA;
+  const altoTotal = Math.max(altoTexto, fila.fecha ? 24 : 14) + extra + PADDING_FILA;
 
   asegurarEspacioConPie(doc, altoTotal);
   const y = doc.y;
 
+  if (fila.fecha) {
+    doc.lineWidth(0.4).moveTo(x0, y - 3).lineTo(x0 + anchoUtil(doc), y - 3).stroke(PALETA.linea);
+    doc.rect(x0, y - 2, COL_HORA - 3, 25).fill(PALETA.zebra);
+    doc.font('Helvetica').fontSize(6.5).fillColor(PALETA.gris)
+      .text(fila.fecha, x0 + 3, y + 11, {width: COL_HORA - 4, lineBreak: false});
+  }
   if (fila.destacado) {
     // El estado grafico se fija ANTES de construir el trazado: un operador de
     // grosor en medio de un objeto de trazado es invalido segun la especificacion
@@ -562,7 +575,7 @@ export function dibujarFilaBitacora(doc: PDFKit.PDFDocument, fila: FilaBitacora)
   }
 
   doc.font('Helvetica-Bold').fontSize(8.5).fillColor(PALETA.tinta)
-    .text(fila.hora, x0, y, { width: COL_HORA - 4, lineBreak: false });
+    .text(fila.hora, x0 + (fila.fecha ? 3 : 0), y, { width: COL_HORA - 4, lineBreak: false });
   doc.font('Helvetica').fontSize(7.5).fillColor(PALETA.gris)
     .text(fila.evento, x0 + COL_HORA, y + 1, { width: COL_EVENTO - 6, lineBreak: false });
 

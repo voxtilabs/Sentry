@@ -1410,6 +1410,8 @@ a.stats-boton { display: inline-flex; align-items: center; }
 .guardia-boton-enviar:focus-visible { outline: 3px solid #166534; outline-offset: 3px; }
 
 /* Canal de ayuda dentro del WebView, sin abandonar una ronda en curso. */
+.guard-help { display: flex; justify-content: center; margin-top: 1.25rem; }
+.guard-help .help-button { min-height: 44px; scroll-margin-bottom: calc(7.5rem + env(safe-area-inset-bottom)); }
 .help-button { font-size: .875rem; padding: .55rem .75rem; }
 .feedback-dialog { width: min(680px, calc(100% - 24px)); max-height: calc(100dvh - 24px); overflow-y: auto; border: 1px solid #ccd5dd; border-radius: 16px; padding: 24px; color: #182b3a; background: #fff; }
 .feedback-dialog::backdrop { background: rgb(10 24 38 / 65%); }

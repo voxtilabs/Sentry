@@ -29,26 +29,22 @@ import {
   anchoUtil,
   asegurarEspacioConPie,
   celdaAnexo,
-  dibujarBarra,
   dibujarEncabezadoMarca,
   dibujarFicha,
   dibujarFilaBitacora,
   dibujarFranjaMarca,
-  dibujarIndicadores,
-  dibujarLineaDeTiempo,
   dibujarPie,
-  dibujarSeparadorDia,
   dibujarTabla,
   dibujarTituloSeccion,
   formatearFecha,
   formatearFechaHora,
   formatearHora,
+  limiteConPie,
   limiteInferior,
   recortar,
   type Celda,
   type CeldaAnexo,
   type GeometriaAnexo,
-  type HitoLinea,
   type Indicador,
   type LineaBitacora,
 } from './pdf-primitivas';
@@ -89,8 +85,8 @@ const SEPARACION_ANEXO = 14;
 const ALTO_LEYENDA = 34;
 
 /** Caja de la foto incrustada en la bitacora, y el alto de su rotulo. */
-const ANCHO_FOTO_LINEA = 190;
-const ALTO_FOTO_LINEA = 130;
+const ANCHO_FOTO_LINEA = 360;
+const ALTO_FOTO_LINEA = 222;
 const ALTO_ROTULO_FOTO = 20;
 /** Lo que consume una foto en linea, con su rotulo y el aire de abajo. */
 const ALTO_BLOQUE_FOTO = ALTO_FOTO_LINEA + ALTO_ROTULO_FOTO + 6;
@@ -306,7 +302,7 @@ function dibujarPortada(
     // repone para que la portada quede identica con la etiqueta y sin ella.
     const yCursor = doc.y;
     doc.font('Helvetica-Bold').fontSize(7.5).fillColor(PALETA.gris)
-      .text('CONFIDENCIAL', doc.page.margins.left, yCursor - 11, {
+      .text('CONFIDENCIAL', doc.page.margins.left, yCursor - 9, {
         width: anchoUtil(doc),
         align: 'right',
         lineBreak: false,
@@ -317,13 +313,16 @@ function dibujarPortada(
 
   // Identificacion de la ronda: el nombre de la ruta es como la nombra quien la
   // encargo, y el recinto es donde ocurrio.
-  doc.font('Helvetica-Bold').fontSize(13).fillColor(PALETA.tinta)
+  const { nombre, sucursal, ruta } = modelo.recinto;
+  const ubicacion = [nombre, sucursal].filter((texto, i, todos) =>
+    texto.trim().toLowerCase() !== ruta.trim().toLowerCase() && todos.indexOf(texto) === i);
+  doc.font('Helvetica-Bold').fontSize(15).fillColor(PALETA.tinta)
     .text(modelo.recinto.ruta, doc.page.margins.left, doc.y + 4, {
       width: anchoUtil(doc),
       lineBreak: false,
     });
-  doc.font('Helvetica').fontSize(9).fillColor(PALETA.gris)
-    .text(`${modelo.recinto.nombre} · ${modelo.recinto.sucursal}`, doc.page.margins.left, doc.y + 2, {
+  if (ubicacion.length) doc.font('Helvetica').fontSize(9).fillColor(PALETA.gris)
+    .text(ubicacion.join(' · '), doc.page.margins.left, doc.y + 2, {
       width: anchoUtil(doc),
       lineBreak: false,
     });
@@ -344,7 +343,7 @@ function dibujarPortada(
     ['Estado', ESTADOS_RONDA[modelo.estado] ?? modelo.estado],
   ]);
 
-  dibujarIndicadores(doc, indicadoresDe(modelo));
+  dibujarResultado(doc, indicadoresDe(modelo));
 
   if (!modelo.incluyeAnexo && modelo.evidencias.length > 0) {
     // Sin esta linea, quien recibe el informe por correo cree que la ronda no
@@ -360,13 +359,7 @@ function dibujarPortada(
     doc.y += 6;
   }
 
-  asegurarEspacioConPie(doc, 34);
-  dibujarBarra(doc, doc.page.margins.left, doc.y, anchoUtil(doc), modelo.compliance.pct, modelo.umbral);
-  doc.y += 30;
-  doc.x = doc.page.margins.left;
-
   dibujarMotivoIncompleta(doc, modelo);
-  dibujarLineaTiempoDeRonda(doc, modelo);
   dibujarTablaPuntos(doc, modelo);
   dibujarOmitidos(doc, modelo);
   dibujarObservaciones(doc, modelo);
@@ -385,7 +378,7 @@ function textoDuracion(modelo: InformeRonda): string {
  */
 function indicadoresDe(modelo: InformeRonda): Indicador[] {
   const { compliance, umbral } = modelo;
-  const color = compliance.belowThreshold ? PALETA.alerta : PALETA.ok;
+  const color = compliance.belowThreshold ? PALETA.alerta : PALETA.tinta;
   const omitidos = compliance.expected - compliance.scanned;
   const conMarcas = compliance.scanned - compliance.clean;
 
@@ -395,7 +388,7 @@ function indicadoresDe(modelo: InformeRonda): Indicador[] {
       cifra: `${compliance.pct}%`,
       // Impreso en blanco y negro el rojo no se distingue del verde: el
       // veredicto va escrito, no solo pintado.
-      detalle: `${compliance.belowThreshold ? 'BAJO EL UMBRAL' : 'Sobre el umbral'} · umbral ${umbral}%`,
+      detalle: `${compliance.belowThreshold ? 'BAJO EL UMBRAL' : 'Cumple'} · mínimo ${umbral}%`,
       color,
     },
     { rotulo: 'Puntos', cifra: String(compliance.expected) },
@@ -461,43 +454,36 @@ function dibujarVinetas(
   doc.x = doc.page.margins.left;
 }
 
-function dibujarLineaTiempoDeRonda(doc: PDFKit.PDFDocument, modelo: InformeRonda): void {
-  dibujarTituloSeccion(doc, 'Línea de tiempo de la ronda');
-
-  const hitos: HitoLinea[] = [];
-  for (const punto of modelo.puntos) {
-    if (punto.escaneadoEn === null) continue;
-    hitos.push({
-      instante: punto.escaneadoEn,
-      forma: punto.anomalias.length > 0 ? 'escaneo_marcado' : 'escaneo',
-    });
-  }
-  for (const tarea of modelo.tareas) {
-    if (tarea.respondidaEn !== null) hitos.push({ instante: tarea.respondidaEn, forma: 'tarea' });
-  }
-  for (const incidente of modelo.incidentes) {
-    hitos.push({
-      instante: incidente.reportadoEn,
-      forma: incidente.destacado ? 'incidente_grave' : 'incidente',
-    });
-  }
-
-  // Los omitidos NO se dibujan: no tienen hora, y ponerlos en algun lado seria
-  // inventarla. Se dicen debajo del eje.
-  const nota =
-    modelo.omitidos.length > 0
-      ? `${modelo.omitidos.length} punto(s) omitido(s) no aparecen en la línea: no tienen hora.`
-      : null;
-
-  dibujarLineaDeTiempo(doc, {
-    ventana: modelo.ventana,
-    programada: !modelo.isVoluntary,
-    ejecucion: modelo.ejecucion,
-    hitos,
-    colorMarca: modelo.marca.primaryColor,
-    timezone: modelo.timezone,
-    nota,
+function dibujarResultado(doc: PDFKit.PDFDocument, [principal, ...resto]: Indicador[]): void {
+  if (!principal) return;
+  asegurarEspacioConPie(doc, 88);
+  const x = doc.page.margins.left;
+  const y = doc.y;
+  const w = anchoUtil(doc);
+  const divisor = 170;
+  doc.lineWidth(0.6).rect(x, y, w, 73).stroke(PALETA.linea);
+  doc.rect(x, y, divisor, 73).fill(PALETA.zebra);
+  const texto = (valor: string, izquierda: number, arriba: number, ancho: number, tamano: number, color: string) => {
+    doc.font('Helvetica-Bold').fontSize(tamano).fillColor(color)
+      .text(valor, x + izquierda, y + arriba, {width: ancho, align: 'center', lineBreak: false});
+  };
+  texto(principal.rotulo.toUpperCase(), 0, 8, divisor, 8, PALETA.gris);
+  texto(principal.cifra, 0, 19, divisor, 34, principal.color ?? PALETA.tinta);
+  texto(principal.detalle ?? '', 0, 57, divisor, 8, principal.color ?? PALETA.tinta);
+  const col = (w - divisor) / resto.length;
+  resto.forEach((dato, i) => {
+    const izq = divisor + i * col;
+    if (i) doc.moveTo(x + izq, y + 16).lineTo(x + izq, y + 57).stroke(PALETA.linea);
+    texto(dato.rotulo.toUpperCase(), izq, 19, col, 7, PALETA.gris);
+    texto(dato.cifra, izq, 33, col, Math.min(18, (col - 4) / (dato.cifra.length * .6)), dato.color ?? PALETA.tinta);
   });
+  doc.x = x;
+  doc.y = y + 87;
+}
+
+// Algunas importaciones ya traen el ordinal escrito en el nombre.
+function nombrePunto(punto: InformeRonda['puntos'][number]): string {
+  return punto.nombre.replace(new RegExp(`^\\s*0*${punto.numero}[.)]\\s+(?=\\S)`), '');
 }
 
 function dibujarTablaPuntos(doc: PDFKit.PDFDocument, modelo: InformeRonda): void {
@@ -508,7 +494,8 @@ function dibujarTablaPuntos(doc: PDFKit.PDFDocument, modelo: InformeRonda): void
       { titulo: 'Nº', ancho: 26, alinear: 'right' },
       { titulo: 'Punto', ancho: 168 },
       { titulo: 'Estado', ancho: 70 },
-      { titulo: 'Fecha y hora', ancho: 104 },
+      { titulo: 'Fecha', ancho: 60 },
+      { titulo: 'Hora', ancho: 44 },
       { titulo: 'Método', ancho: 42 },
       { titulo: 'Marcas', ancho: 105 },
     ],
@@ -517,8 +504,8 @@ function dibujarTablaPuntos(doc: PDFKit.PDFDocument, modelo: InformeRonda): void
       if (punto.esCritico) etiquetas.push('CRÍTICO');
       if (punto.esCierre) etiquetas.push('CIERRE');
       const nombre = etiquetas.length
-        ? `${punto.nombre} · ${etiquetas.join(' · ')}`
-        : punto.nombre;
+        ? `${nombrePunto(punto)} · ${etiquetas.join(' · ')}`
+        : nombrePunto(punto);
       return [
         { texto: String(punto.numero) },
         { texto: recortar(nombre, 38) },
@@ -529,7 +516,8 @@ function dibujarTablaPuntos(doc: PDFKit.PDFDocument, modelo: InformeRonda): void
           : { texto: 'Escaneado', color: PALETA.ok },
         // La celda vacia del informe de referencia se reemplaza por un guion:
         // un blanco se lee como una falla de impresion, no como un dato ausente.
-        { texto: formatearFechaHora(punto.escaneadoEn, modelo.timezone) },
+        { texto: punto.escaneadoEn ? formatearFecha(punto.escaneadoEn, modelo.timezone) : '—' },
+        { texto: formatearHora(punto.escaneadoEn, modelo.timezone), negrita: true },
         { texto: punto.metodo ? punto.metodo.toUpperCase() : '—' },
         celdaMarcas(punto, modelo),
       ];
@@ -614,18 +602,41 @@ async function dibujarBitacora(
   dibujarTituloSeccion(doc, 'Bitácora de la ronda');
   dibujarCabeceraBitacora(doc);
 
-  let diaAnterior: string | null = null;
-
+  // Agrupar después del recorte mantiene intactos sus límites y su anexo.
+  // No asociar por cercanía de hora: las respuestas offline pueden llegar tarde.
+  const tareasPorPunto = new Map<number, EntradaBitacora[]>();
   for (const entrada of bitacora.entradas) {
-    const dia = formatearFecha(entrada.instante, modelo.timezone);
-    if (dia !== diaAnterior) {
-      dibujarSeparadorDia(doc, dia);
-      diaAnterior = dia;
-    }
-
+    if (entrada.punto) tareasPorPunto.set(entrada.punto.numero, []);
+  }
+  const principales: EntradaBitacora[] = [];
+  for (const entrada of bitacora.entradas) {
+    const numero = entrada.tarea?.numeroPunto;
+    const grupo = numero == null ? undefined : tareasPorPunto.get(numero);
+    if (grupo) grupo.push(entrada);
+    else principales.push(entrada);
+  }
+  const entradas = principales.flatMap(e =>
+    e.punto ? [e, ...(tareasPorPunto.get(e.punto.numero) ?? [])] : [e]);
+  const continuar = () => {
+    doc.addPage();
+    dibujarCabeceraBitacora(doc);
+  };
+  for (const [i, entrada] of entradas.entries()) {
     const lineas = lineasDeEntrada(entrada, modelo, embebe);
+    const siguiente = entradas[i + 1];
+    const conFoto = embebe && entrada.fotos.length > 0;
+    const primeraTarea = entrada.punto && siguiente?.tarea?.numeroPunto === entrada.punto.numero
+      ? siguiente : null;
+    const altoTexto = lineas.reduce((alto, linea) => {
+      doc.font(linea.negrita ? 'Helvetica-Bold' : 'Helvetica').fontSize(linea.tamano ?? 8.5);
+      return alto + doc.heightOfString(linea.texto, { width: anchoUtil(doc) - 148 }) + 1;
+    }, 0);
+    const reserva = Math.max(24, altoTexto) + 10 +
+      (conFoto ? ALTO_BLOQUE_FOTO : primeraTarea ? 46 + (embebe && primeraTarea.fotos.length ? ALTO_BLOQUE_FOTO : 0) : 0);
+    if (doc.y + reserva > limiteConPie(doc)) continuar();
     const area = dibujarFilaBitacora(doc, {
       hora: formatearHora(entrada.instante, modelo.timezone),
+      fecha: formatearFecha(entrada.instante, modelo.timezone),
       evento: eventoDeEntrada(entrada),
       lineas,
       // Se reserva la PRIMERA foto junto al texto para que un escaneo no quede
@@ -641,10 +652,18 @@ async function dibujarBitacora(
     const yTrasFila = doc.y;
     for (const [indice, foto] of entrada.fotos.entries()) {
       const primera = indice === 0;
-      if (!primera) asegurarEspacioConPie(doc, ALTO_BLOQUE_FOTO);
+      if (!primera && doc.y + ALTO_BLOQUE_FOTO > limiteConPie(doc)) {
+        continuar();
+        dibujarFilaBitacora(doc, {
+          hora: formatearHora(foto.capturadaEn, modelo.timezone),
+          fecha: formatearFecha(foto.capturadaEn, modelo.timezone),
+          evento: 'Más evidencia',
+          lineas: [{ texto: foto.checkpointName, negrita: true }],
+        });
+      }
       const y = primera ? area.y + 2 : doc.y;
 
-      const resultado = await pintarEvidencia(doc, modelo, foto, opciones, area.x, y);
+      const resultado = await pintarEvidencia(doc, modelo, foto, opciones, area.x, y, entrada.tarea?.etiqueta);
       if (resultado) incluidas += 1;
       else omitidas += 1;
 
@@ -696,14 +715,13 @@ function dibujarCabeceraBitacora(doc: PDFKit.PDFDocument): void {
   const x = doc.page.margins.left;
   const ancho = anchoUtil(doc);
   const y = doc.y;
-  doc.font('Helvetica-Bold').fontSize(7.5).fillColor(PALETA.gris);
-  doc.text('TIEMPO', x, y, { width: 44, lineBreak: false });
-  doc.text('ACCIÓN', x + 44, y, { width: 96, lineBreak: false });
-  doc.text('DETALLES', x + 140, y, { width: ancho - 140, lineBreak: false });
-  doc.lineWidth(0.8);
-  doc.moveTo(x, y + 11).lineTo(x + ancho, y + 11).stroke(PALETA.gris);
+  doc.rect(x, y, ancho, 17).fill('#222933');
+  doc.font('Helvetica-Bold').fontSize(7.5).fillColor('white');
+  doc.text('TIEMPO', x + 3, y + 5, { width: 44, lineBreak: false });
+  doc.text('ACCIÓN', x + 44, y + 5, { width: 96, lineBreak: false });
+  doc.text('DETALLES', x + 148, y + 5, { width: ancho - 140, lineBreak: false });
   doc.x = x;
-  doc.y = y + 16;
+  doc.y = y + 23;
 }
 
 function eventoDeEntrada(entrada: EntradaBitacora): string {
@@ -711,9 +729,9 @@ function eventoDeEntrada(entrada: EntradaBitacora): string {
     case 'inicio':
       return 'Inicio de ronda';
     case 'escaneo':
-      return `Escaneo · punto ${entrada.punto?.numero ?? '—'}`;
+      return `Escaneo · ${entrada.punto?.metodo?.toUpperCase() ?? '—'}`;
     case 'tarea':
-      return 'Lista de verificación';
+      return entrada.tarea?.numeroPunto != null ? `Tarea · punto ${entrada.tarea.numeroPunto}` : 'Tarea de turno';
     case 'incidente':
       return `Novedad · ${CRITICIDADES[entrada.incidente?.criticidad ?? ''] ?? entrada.incidente?.criticidad ?? ''}`;
     default:
@@ -752,13 +770,8 @@ function lineasDeEntrada(
     if (punto.esCritico) etiquetas.push('CRÍTICO');
     if (punto.esCierre) etiquetas.push('CIERRE');
     lineas.push({
-      texto: `${punto.numero}. ${punto.nombre}${etiquetas.length ? ` · ${etiquetas.join(' · ')}` : ''}`,
+      texto: `${punto.numero}. ${nombrePunto(punto)}${etiquetas.length ? ` · ${etiquetas.join(' · ')}` : ''}`,
       negrita: true,
-    });
-    lineas.push({
-      texto: `Método ${punto.metodo ? punto.metodo.toUpperCase() : '—'}`,
-      tamano: 8,
-      color: PALETA.gris,
     });
     if (punto.instrucciones) {
       lineas.push({ texto: `Instrucciones: ${recortar(punto.instrucciones, 220)}`, tamano: 8 });
@@ -861,6 +874,7 @@ async function pintarEvidencia(
   opciones: OpcionesRender,
   x: number,
   y: number,
+  etiqueta?: string,
 ): Promise<boolean> {
   const caja = { x, y, ancho: ANCHO_FOTO_LINEA, alto: ALTO_FOTO_LINEA };
   const lectura = await leerEvidencia(opciones.raizEvidencia, foto.storagePath, foto.mimeType, {
@@ -879,12 +893,13 @@ async function pintarEvidencia(
     dibujarHuecoEvidencia(doc, caja, MOTIVO_TEXTO[lectura.motivo]);
   }
 
-  doc.font('Helvetica').fontSize(7).fillColor(PALETA.gris)
-    .text(rotuloFoto(foto, modelo), x, y + ALTO_FOTO_LINEA + 2, {
+  const punto = foto.numeroPunto === null ? '' : ` · Punto ${foto.numeroPunto}`;
+  doc.font('Helvetica').fontSize(8).fillColor(PALETA.gris)
+    .text(`${rotuloFoto(foto, modelo)} · ${formatearFecha(foto.capturadaEn, modelo.timezone)}${punto}`, x, y + ALTO_FOTO_LINEA + 2, {
       width: ANCHO_FOTO_LINEA,
       lineBreak: false,
     });
-  if (foto.tarea !== null) {
+  if (foto.tarea !== null && foto.tarea !== etiqueta) {
     doc.fontSize(7).fillColor(PALETA.tinta)
       .text(`Tarea: ${recortar(foto.tarea, 40)}`, x, y + ALTO_FOTO_LINEA + 11, {
         width: ANCHO_FOTO_LINEA,

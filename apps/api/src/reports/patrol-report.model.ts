@@ -442,6 +442,15 @@ function numerarEvidencias(
     .map((foto, indice) => ({ ...foto, numero: indice + 1 }));
 }
 
+// Las importaciones pueden traer tildes o mayúsculas. Conservar un valor
+// desconocido es preferible a atribuirle al guardia un «No» que no respondió.
+function respuestaBinaria(valor: string | null): string | null {
+  const normalizado = valor?.trim().toLowerCase();
+  if (normalizado === 'si' || normalizado === 'sí') return 'Sí';
+  if (normalizado === 'no') return 'No';
+  return valor;
+}
+
 function compararEvidencias(a: FotoAnexo, b: FotoAnexo): number {
   const puntoA = a.numeroPunto ?? 9999;
   const puntoB = b.numeroPunto ?? 9999;
@@ -497,7 +506,7 @@ function armarTarea(
     estado: !respondida ? 'pendiente' : fallo ? 'falla' : 'cumplida',
     respuesta: respondida ? tarea.response_type === 'ok_falla'
       ? tarea.value === 'ok' ? 'Sí' : tarea.value === 'falla' ? 'No' : tarea.value
-      : tarea.response_type === 'si_no' ? tarea.value === 'si' ? 'Sí' : 'No'
+      : tarea.response_type === 'si_no' ? respuestaBinaria(tarea.value)
         : tarea.response_type === 'foto' ? 'Fotos registradas' : tarea.value : null,
     observacion: tarea.notes?.trim() || null,
     respondidaEn: tarea.responded_at_device ?? ultimaFoto ?? tarea.responded_at ?? null,

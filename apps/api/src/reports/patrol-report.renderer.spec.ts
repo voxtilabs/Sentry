@@ -242,6 +242,19 @@ describe('dibujarCuerpo · portada', () => {
     expect(texto).toContain('22:05');
     expect(texto).toContain('05:40');
   });
+  it('mantiene el porcentaje y la tabla, sin barra, línea de tiempo ni prefijos repetidos', async () => {
+    const modelo = armar({
+      puntos: [{...PUNTOS[0]!, name:'1. Acceso principal'}],
+      scans: [escaneo('cp-1', '2026-07-30T23:00:00-04:00')],
+    });
+    const texto = unido(await cuerpo(modelo));
+    expect(texto).toContain('100%');
+    expect(texto).toContain('Puntos de la ronda');
+    expect(texto).not.toMatch(/Línea de tiempo|1\. 1\. Acceso|umbral 70%/i);
+    expect(texto).toContain('30-07-2026');
+    expect(texto).toContain('23:00');
+  });
+
   it('una programada conserva su ventana real en portada y bitácora',async()=>{
     const texto=unido(await cuerpo(armar(),{bitacora:true}));
     expect(texto).toMatch(/Ventana horaria/i);
@@ -478,6 +491,23 @@ describe('dibujarCuerpo · evidencia en línea', () => {
     expect(unido(corrida)).toContain(`Foto 1 · 23:01 · huella ${'a'.repeat(12)}`);
   });
 
+  it('agrupa una respuesta tardía con su escaneo y muestra su foto y su etiqueta una sola vez', async () => {
+    await writeFile(join(raiz, 'tenant', 'patrol', 'f1.jpg'), jpegEmbebible());
+    const modelo = armar({
+      scans: [escaneo('cp-1', '2026-07-30T23:00:00-04:00'), escaneo('cp-2', '2026-07-30T23:05:00-04:00')],
+      fotos: [fotoRow('f1','cp-1',{taken_at_device:new Date('2026-07-30T23:01:00-04:00')})],
+      tareas: [tareaRow({response_id:'rs-1', label:'¿Portón cerrado?', photo_id:'f1', value:'Sí',
+        responded_at_device:new Date('2026-07-31T00:12:00-04:00')})],
+    });
+    const texto = unido(await cuerpo(modelo, {raizEvidencia:raiz}));
+    expect(texto.match(/¿Portón cerrado\?/g)).toHaveLength(1);
+    expect(texto.match(/Foto 1 · 23:01/g)).toHaveLength(1);
+    expect(texto).toContain('Respuesta: Sí');
+    expect(texto).toContain('31-07-2026');
+    expect(texto).toContain('00:12');
+    expect(texto.indexOf('Foto 1 · 23:01')).toBeLessThan(texto.indexOf('2. Bodega'));
+  });
+
   it('una foto ilegible deja el hueco marcado y el informe termina igual', async () => {
     await writeFile(join(raiz, 'tenant', 'patrol', 'f1.jpg'), Buffer.from('basura'));
     const avisos: Array<{ id: string; motivo: string }> = [];
@@ -680,6 +710,7 @@ describe('instalarPieDePagina', () => {
 
     expect(corrida.paginas).toBe(3);
     expect(corrida.textos.filter((t) => t.startsWith(PIE))).toHaveLength(3);
+    expect(corrida.textos.filter((t) => t === 'Powered by VoxTiLabs')).toHaveLength(3);
     expect(corrida.textos.filter((t) => t === MARCA.mailFooter)).toHaveLength(3);
   });
 
