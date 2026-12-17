@@ -28,3 +28,10 @@ test('sin camara y sin poder saberlo, contesta lo que se le diga', async () => {
   };
   assert.equal(await resolverCamara(revienta, false), false);
 });
+
+test('una consulta de cámara suspendida por el bloqueo no deja la ronda sin NFC', async t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const consulta = resolverCamara(() => new Promise<boolean>(() => {}), true);
+  t.mock.timers.tick(900);
+  assert.equal(await consulta, true);
+});

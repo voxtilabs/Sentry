@@ -1,5 +1,5 @@
 import { PayloadTooLargeException } from '@nestjs/common';
-import { patrolRulesSchema } from '@sentrycore/shared';
+import { patrolRulesSchema, type ScanAnomaly } from '@sentrycore/shared';
 
 import type { TenantContextService } from '../database/tenant-context/tenant-context.service';
 import type { GuardService } from '../guard/guard.service';
@@ -39,6 +39,9 @@ interface Bitacora {
   status: string;
   reason: string | null;
   server_id: string | null;
+  checkpoint_id?: string | null;
+  patrol_status?: string | null;
+  anomalies?: ScanAnomaly[] | null;
 }
 
 interface RondaMock {
@@ -53,7 +56,7 @@ interface Escenario {
   bitacora?: Bitacora[];
   recintoVisitas?: string;
   scanId?: string;
-  scanPrevio?: { id: string; checkpoint_id: string };
+  scanPrevio?: { id: string; checkpoint_id: string; anomalies?: ScanAnomaly[] };
   ronda?: RondaMock;
   /** Marcas de tiempo que devuelve el INSERT de la medicion de reloj. */
   reloj?: { device: string; server: string };
@@ -139,6 +142,25 @@ const indiceDe = (query: jest.Mock, texto: string) =>
   query.mock.calls.findIndex(([sql]: [string]) => sql.includes(texto));
 
 describe('SyncService — sincronizacion en lote (#14)', () => {
+  it('rechaza solo la lectura cuya precisión excede numeric(7,2)', async () => {
+    const guard = guardiaQueEscanea();
+    const respuesta = await servicio(consultas(), guard).pushBatch(GUARDIA, {
+      operations: [
+        escaneo(OP1, { ...ESCANEO_VALIDO, accuracyM: 100_000 }),
+        escaneo(OP2, { ...ESCANEO_VALIDO, accuracyM: 99_999.99 }),
+      ],
+    });
+
+    expect(respuesta.results[0]).toMatchObject({
+      status: 'rechazado', reason: expect.stringContaining('accuracyM'),
+    });
+    expect(respuesta.results[1]?.status).toBe('aplicado');
+    expect(guard.registerScan).toHaveBeenCalledTimes(1);
+    expect(guard.registerScan).toHaveBeenCalledWith(
+      PATROL, GUARDIA, expect.objectContaining({ clientScanId: OP2, accuracyM: 99_999.99 }),
+    );
+  });
+
   it('una operacion invalida NO tumba el lote: el resto se aplica', async () => {
     const query = consultas();
     const guard = guardiaQueEscanea();
@@ -370,18 +392,20 @@ describe('SyncService — sincronizacion en lote (#14)', () => {
     });
   });
 
-  it('reconoce el último escaneo si se perdió su respuesta después de cerrar', async () => {
+  it('reconoce el último escaneo y sus marcas si se perdió la respuesta después de cerrar', async () => {
     const query = consultas({
       ronda: { status: 'completada', closed_at: new Date(), scheduled_end_at: new Date(),
         site_id: 'recinto', server_now: new Date() },
-      scanPrevio: { id: 'escaneo-original', checkpoint_id: 'punto-final' },
+      scanPrevio: { id: 'escaneo-original', checkpoint_id: 'punto-final', anomalies: ['sin_fix_gps'] },
     });
     const guard = guardiaQueEscanea();
     const respuesta = await servicio(query, guard).pushBatch('guard-id', {
       operations: [escaneo(OP1, ESCANEO_VALIDO)],
     });
     expect(respuesta.results).toEqual([{ clientId: OP1, status: 'duplicado',
-      serverId: 'escaneo-original', checkpointId: 'punto-final', patrolClosed: true }]);
+      serverId: 'escaneo-original', checkpointId: 'punto-final', patrolClosed: true,
+      anomalies: ['sin_fix_gps'] }]);
+    expect(query).toHaveBeenCalledWith(expect.stringMatching(/SELECT[^;]+\banomalies\b[^;]*FROM scans/i), [PATROL, OP1]);
     expect(guard.registerScan).not.toHaveBeenCalled();
     expect(query.mock.calls.some(([sql]) => /INSERT INTO late_scans/.test(sql))).toBe(false);
   });
@@ -394,6 +418,70 @@ describe('SyncService — sincronizacion en lote (#14)', () => {
       operations: [escaneo(OP1, ESCANEO_VALIDO)],
     })).rejects.toMatchObject({ status: 503 });
     expect(query.mock.calls.some(([sql]) => /INSERT INTO sync_operations/.test(sql))).toBe(false);
+  });
+});
+
+describe('SyncService — marcas GPS en los acuses', () => {
+  const reloj = { device: '2026-08-03T08:00:00.000Z', server: '2026-08-03T10:00:00.000Z' };
+  const ubicacion = { latitude: -33.449675, longitude: -70.66, accuracyM: 10.12345 };
+  const operacion = escaneo(OP1, { ...ESCANEO_VALIDO, ...ubicacion });
+  const acuse = { clientId: OP1, serverId: 'scan-1', checkpointId: 'cp-1', patrolClosed: false };
+
+  it.each([
+    { flags: ['gps_impreciso'] },
+    { flags: ['gps_impreciso', 'reloj_desfasado'] },
+  ])('combina $flags con el desfase una sola vez, incluso en el duplicado del lote', async ({ flags }) => {
+    const query = consultas({ reloj });
+    const guard = guardiaQueEscanea();
+    guard.registerScan.mockResolvedValue({
+      replay: false, scanId: 'scan-1', checkpoint: { id: 'cp-1' }, patrol: { status: 'en_curso' },
+      anomalies: flags,
+    });
+    const respuesta = await servicio(query, guard).pushBatch(GUARDIA, {
+      deviceTime: reloj.device, operations: [operacion, operacion],
+    });
+
+    const anomalies = ['gps_impreciso', 'reloj_desfasado'];
+    expect(respuesta.results).toEqual([
+      { ...acuse, status: 'aplicado', anomalies },
+      { ...acuse, status: 'duplicado', anomalies },
+    ]);
+    expect(guard.registerScan).toHaveBeenCalledTimes(1);
+    expect(guard.registerScan).toHaveBeenCalledWith(
+      PATROL, GUARDIA, expect.objectContaining({ ...ubicacion, clientScanId: OP1 }),
+    );
+    expect(query.mock.calls.filter(([sql]) => sql.includes('UPDATE scans'))).toHaveLength(1);
+  });
+
+  it('el primer reenvío por lote de una marca ya aceptada conserva el diagnóstico original', async () => {
+    const query = consultas({ reloj });
+    const guard = guardiaQueEscanea();
+    guard.registerScan.mockResolvedValue({
+      replay: true, scanId: 'scan-1', checkpoint: { id: 'cp-1' }, patrol: { status: 'en_curso' },
+      anomalies: ['sin_fix_gps'],
+    });
+    const respuesta = await servicio(query, guard).pushBatch(GUARDIA, {
+      deviceTime: reloj.device, operations: [operacion],
+    });
+
+    expect(respuesta.clock?.skewed).toBe(true);
+    expect(respuesta.results).toEqual([{ ...acuse, status: 'duplicado', anomalies: ['sin_fix_gps'] }]);
+    expect(indiceDe(query, 'UPDATE scans')).toBe(-1);
+  });
+
+  it('la bitácora devuelve las marcas persistidas tras el cierre sin reclasificar la ubicación', async () => {
+    const anomalies: ScanAnomaly[] = ['fuera_de_radio_gps', 'dispositivo_duplicado'];
+    const query = consultas({ bitacora: [{
+      client_id: OP1, kind: 'scan', status: 'aplicado', reason: null, server_id: 'scan-1',
+      checkpoint_id: 'cp-1', patrol_status: 'completada', anomalies,
+    }] });
+    const guard = guardiaQueEscanea();
+    const respuesta = await servicio(query, guard).pushBatch(GUARDIA, { operations: [operacion] });
+
+    expect(respuesta.results).toEqual([{ ...acuse, status: 'duplicado', patrolClosed: true, anomalies }]);
+    expect(query).toHaveBeenCalledWith(expect.stringContaining('s.anomalies'), [GUARDIA, [OP1]]);
+    expect(guard.registerScan).not.toHaveBeenCalled();
+    expect(indiceDe(query, 'UPDATE scans')).toBe(-1);
   });
 });
 

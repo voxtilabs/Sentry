@@ -18,6 +18,7 @@ import type { FondoCartografico } from './mapa-tiles';
 // --------------------------------------------------------------- filas crudas
 
 export interface EncabezadoRondaRow {
+  report_pending?: boolean;
   id: string;
   is_voluntary?: boolean;
   tenant_id?: string;
@@ -213,6 +214,8 @@ export interface ResumenTareas {
 }
 
 export interface InformeRonda {
+  /** El último NFC ya llegó, pero el teléfono sigue completando la evidencia. */
+  readonly evidenciaEnCurso?: boolean;
   readonly patrolId: string;
   readonly isVoluntary?: boolean;
   readonly tenantId?: string;
@@ -568,6 +571,8 @@ function comparaPorHoraServidor(a: ScanRow, b: ScanRow): number {
 
 /** "fuera_de_radio_gps" -> "fuera de radio gps" */
 export function etiquetaAnomalia(anomalia: ScanAnomaly): string {
+  if (anomalia === 'sin_fix_gps') return 'sin posición GPS al marcar';
+  if (anomalia === 'gps_impreciso') return 'GPS impreciso';
   return anomalia.replaceAll('_', ' ');
 }
 
@@ -911,7 +916,7 @@ export function redactarObservaciones(informe: InformeRonda): string[] {
   // checklist recibiria observaciones sobre tareas que nunca existieron.
   if (checklistConsta(tareas)) {
     const resumen = resumirTareas(tareas);
-    if (resumen.pendientes > 0) {
+    if (!informe.evidenciaEnCurso && resumen.pendientes > 0) {
       observaciones.push(`${resumen.pendientes} tarea(s) sin responder`);
     }
     if (resumen.fallidas > 0) observaciones.push(`${resumen.fallidas} tarea(s) con falla`);

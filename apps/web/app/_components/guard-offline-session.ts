@@ -90,8 +90,8 @@ export function rememberOfflineRound(data: GuardShiftData) {
     hasAssignment:true, shift:{scheduledStartAt,scheduledEndAt}, photoBudget:data.photoBudget,
     qrFallbackEnabled:data.qrFallbackEnabled, photoPolicy:data.photoPolicy, synchronization:{pendingItems:0},
     patrol:{id,status,siteName,timezone,routeName,isFreeRoam,estimatedDurationMin,completedCheckpointCount,
-      checkpoints:checkpoints.map(({id,name,position,isClosingPoint,kind,requiresPhoto,latitude,longitude,scannedAt,tagHashes}) =>
-        ({id,name,position,isClosingPoint,kind,requiresPhoto,latitude,longitude,scannedAt,tagHashes}))},
+      checkpoints:checkpoints.map(({id,name,position,isClosingPoint,kind,requiresPhoto,latitude,longitude,scannedAt,scanAnomalies,tagHashes}) =>
+        ({id,name,position,isClosingPoint,kind,requiresPhoto,latitude,longitude,scannedAt,scanAnomalies,tagHashes}))},
   });
   if (!saved && leerJson<GuardShiftData|null>(KEY,null)?.patrol?.id !== id) forgetOfflineRound();
 }

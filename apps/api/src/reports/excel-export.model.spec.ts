@@ -181,7 +181,7 @@ describe('textoAnomalias', () => {
   it('tolera un jsonb que no sea arreglo sin romper la planilla', () => {
     expect(textoAnomalias(null)).toBe('');
     expect(textoAnomalias('[]')).toBe('');
-    expect(textoAnomalias([1, 'sin_fix_gps'])).toBe('sin fix gps');
+    expect(textoAnomalias([1, 'sin_fix_gps'])).toBe('sin posición GPS al marcar');
   });
 });
 

@@ -115,7 +115,7 @@ export class MapaRecorridoService {
     const coordenadas = await this.coordenadasDePuntos(puntos);
     const traza = await this.tenantContext.manager.query<TrazaRow[]>(
       `
-        SELECT recorded_at_device, latitude, longitude, accuracy_m
+        SELECT recorded_at_device, latitude, longitude, accuracy_m, guard_id
         FROM patrol_tracks
         WHERE patrol_id = $1
         ORDER BY recorded_at_device
@@ -124,10 +124,11 @@ export class MapaRecorridoService {
     );
     const escaneos = await this.tenantContext.manager.query<EscaneoGpsRow[]>(
       `
-        SELECT checkpoint_id, scanned_at_server, latitude, longitude, accuracy_m, anomalies
+        SELECT checkpoint_id, scanned_at_server, scanned_at_device, latitude, longitude, accuracy_m,
+               anomalies, guard_id, device_id, device_signature IS NOT NULL AS signed
         FROM scans
         WHERE patrol_id = $1
-        ORDER BY scanned_at_server
+        ORDER BY scanned_at_server, id
       `,
       [patrolId],
     );

@@ -209,6 +209,15 @@ describe('dibujarMapaRecorrido', () => {
 });
 
 describe('armarNotas', () => {
+  it('explica el retraso y la incertidumbre por separado sin declarar una desviación', () => {
+    const notas = armarNotas({
+      ...mapaCompleto(), escaneosGpsImprecisos: 1, escaneosGpsSinPosicion: 1,
+      contextoGpsInicial: { numero: 1, segundos: 14.1, distanciaM: 9, precisionM: 2 },
+    }).join(' ');
+    expect(notas).toContain('sin posición GPS al marcar');
+    expect(notas).toContain('14,1 s después del escaneo, a 9 m del punto');
+    expect(notas).toContain('El margen de error alcanza el radio');
+  });
   it('avisa de los puntos que no se pueden dibujar y de cuántos son', () => {
     const mapa = construirMapaRecorrido(
       entrada({

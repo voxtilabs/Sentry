@@ -150,6 +150,7 @@ function construirGuionPrevio(appVersion: string): string {
     soportados: meta.soportados,
     appVersion: meta.app,
     cancelacionNfcPorId: true,
+    reconsultaNfcSegura: true,
     enviar: function (json) {
       if (window.ReactNativeWebView) { window.ReactNativeWebView.postMessage(json); }
     },
@@ -173,6 +174,7 @@ export function crearPuenteNativo(opciones: OpcionesPuente): PuenteNativo {
   const { manejadores, inyectar, portalOrigen, alIncompatible } = opciones;
   const registrar = opciones.alRegistrar ?? (() => undefined);
   let listo = false;
+  let versionSaludo = 0;
   let bloqueado = false;
   let lecturaActiva: { id: string; inicio: number } | undefined;
 
@@ -238,10 +240,14 @@ export function crearPuenteNativo(opciones: OpcionesPuente): PuenteNativo {
   }
 
   async function atenderHola(id: string, payload: HolaPayload): Promise<void> {
-    listo = false;
+    // Una nueva consulta de hardware no suspende las entregas de GPS ni
+    // cancela solicitudes ya autorizadas por este documento.
+    const version = versionSaludo;
     const veredicto = verificarCompatibilidad(payload.requiere);
 
     if (!veredicto.ok) {
+      versionSaludo++;
+      listo = false;
       bloqueado = true;
       registrar('puente.incompatible', veredicto.motivo);
       enviar(
@@ -264,10 +270,12 @@ export function crearPuenteNativo(opciones: OpcionesPuente): PuenteNativo {
     try {
       dispositivo = await manejadores.capacidades();
     } catch {
+      if (version !== versionSaludo) return;
       registrar('puente.capacidades.error');
       responderErrorPuente(id);
       return;
     }
+    if (version !== versionSaludo) return;
     registrar('puente.listo', `nfc=${String(dispositivo.tieneNfc)}`);
     enviar(
       armarSobre(
@@ -560,6 +568,15 @@ export function crearPuenteNativo(opciones: OpcionesPuente): PuenteNativo {
     // la traza: el watcher NO puede sobrevivirlo — quedaria muestreando sin
     // nadie que suba los puntos, y ademas fuera del control de la ronda.
     cerrarLecturaDocumento,
-    detener: () => { cerrarLecturaDocumento(); void manejadores.referencia?.({action:'stop'}).catch(() => undefined); manejadores.detenerTraza(); manejadores.cancelarOcr?.(); manejadores.cancelarConsultaPublica?.(); },
+    detener: () => {
+      versionSaludo++;
+      listo = false;
+      cerrarLecturaDocumento();
+      void manejadores.referencia?.({action:'stop'}).catch(() => undefined);
+      manejadores.detenerTraza();
+      manejadores.cancelarEscaneoQr();
+      manejadores.cancelarOcr?.();
+      manejadores.cancelarConsultaPublica?.();
+    },
   };
 }

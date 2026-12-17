@@ -10,6 +10,7 @@ import {
   IsUUID,
   Length,
   Matches,
+  Max,
   MaxLength,
   Min,
   MinLength,
@@ -58,9 +59,11 @@ export class CreateScanDto {
   @IsLongitude()
   longitude?: number;
 
+  /** Tanto scans como late_scans usan numeric(7,2). Se valida sin redondear el dato firmado. */
   @IsOptional()
   @IsNumber()
   @Min(0)
+  @Max(99_999.99)
   accuracyM?: number;
 
   @IsOptional()

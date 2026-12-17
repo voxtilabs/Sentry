@@ -8,7 +8,7 @@ import {
   PayloadTooLargeException,
   ServiceUnavailableException,
 } from '@nestjs/common';
-import type { PatrolRules } from '@sentrycore/shared';
+import type { PatrolRules, ScanAnomaly } from '@sentrycore/shared';
 import { plainToInstance, type ClassConstructor } from 'class-transformer';
 import { validate, type ValidationError } from 'class-validator';
 
@@ -31,6 +31,7 @@ import type { PushBatchDto, SyncOperationDto, SyncOperationKind } from './dto/pu
 export type SyncOperationStatus = 'aplicado' | 'duplicado' | 'rechazado';
 
 export interface SyncOperationResult {
+  anomalies?: ScanAnomaly[];
   clientId: string;
   status: SyncOperationStatus;
   reason?: string;
@@ -42,6 +43,7 @@ export interface SyncOperationResult {
 }
 
 interface Veredicto {
+  anomalies?: ScanAnomaly[];
   status: SyncOperationStatus;
   reason?: string;
   serverId?: string;
@@ -439,16 +441,21 @@ export class SyncService {
     // Reloj fuera de tolerancia: se MARCA en el escaneo, no se descarta. La
     // hora cruda del telefono se conserva; lo que se guarda es con cuanto hay
     // que corregirla al leer.
-    if (contexto.medicion?.desfasado) {
+    const flags = new Set<ScanAnomaly>(resultado.anomalies ?? []);
+    // La entrega del acuse puede fallar después del COMMIT. La hora del
+    // reintento no debe alterar una lectura que ya se aceptó.
+    if (!resultado.replay && contexto.medicion?.desfasado) {
       await this.conflicts.marcarRelojDesfasado(
         operacion.patrolId,
         payload.clientScanId,
         contexto.medicion.offsetMs,
       );
+      flags.add('reloj_desfasado');
     }
 
     return {
       status: resultado.replay ? 'duplicado' : 'aplicado',
+      ...(flags.size ? { anomalies: [...flags] } : {}),
       serverId: resultado.scanId ?? (await this.escaneoRegistrado(operacion.patrolId, payload.clientScanId))?.id,
       ...(resultado.checkpoint?.id ? { checkpointId: resultado.checkpoint.id } : {}),
       ...(resultado.patrol ? { patrolClosed: esRondaCerrada(resultado.patrol.status) } : {}),
@@ -475,7 +482,8 @@ export class SyncService {
     if (!ronda || !esRondaCerrada(ronda.status)) return;
     const original = await this.escaneoRegistrado(patrolId, payload.clientScanId);
     if (original) {
-      return { status: 'duplicado', serverId: original.id, checkpointId: original.checkpoint_id, patrolClosed: true };
+      return { status: 'duplicado', serverId: original.id, checkpointId: original.checkpoint_id, patrolClosed: true,
+        ...(original.anomalies?.length ? { anomalies: original.anomalies } : {}) };
     }
     const estado = ronda.status;
 
@@ -575,8 +583,8 @@ export class SyncService {
   }
 
   private async escaneoRegistrado(patrolId: string, clientScanId: string) {
-    const filas = await this.tenantContext.manager.query<Array<{ id: string; checkpoint_id: string }>>(
-      `SELECT id, checkpoint_id FROM scans WHERE patrol_id = $1 AND client_scan_id = $2`,
+    const filas = await this.tenantContext.manager.query<Array<{ id: string; checkpoint_id: string; anomalies: ScanAnomaly[] }>>(
+      `SELECT id, checkpoint_id, anomalies FROM scans WHERE patrol_id = $1 AND client_scan_id = $2`,
       [patrolId, clientScanId],
     );
     return filas[0];
@@ -591,10 +599,11 @@ export class SyncService {
         reason: string | null;
         server_id: string | null;
         checkpoint_id: string | null;
+        anomalies: ScanAnomaly[] | null;
         patrol_status: string | null;
       }>
     >(
-      `SELECT o.client_id, o.kind, o.status, o.reason, o.server_id, s.checkpoint_id, p.status AS patrol_status
+      `SELECT o.client_id, o.kind, o.status, o.reason, o.server_id, s.checkpoint_id, s.anomalies, p.status AS patrol_status
        FROM sync_operations o
        LEFT JOIN scans s ON o.kind = 'scan' AND s.tenant_id = o.tenant_id AND s.id = o.server_id
        LEFT JOIN patrols p ON p.tenant_id = s.tenant_id AND p.id = s.patrol_id AND p.guard_id = o.guard_id
@@ -614,6 +623,7 @@ export class SyncService {
             ...(fila.server_id ? { serverId: fila.server_id } : {}),
             ...(fila.patrol_status && fila.checkpoint_id ? {
               checkpointId: fila.checkpoint_id, patrolClosed: esRondaCerrada(fila.patrol_status),
+              ...(fila.anomalies?.length ? { anomalies: fila.anomalies } : {}),
             } : {}),
           },
         },

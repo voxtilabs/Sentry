@@ -1,6 +1,6 @@
 import { detenerEscuchaNfcLogin } from './login-nfc-listener';
 import { reservarLector } from './reserva-lector';
-import { AppState, Vibration } from 'react-native';
+import { AppState, NativeModules, Vibration } from 'react-native';
 import NfcManager, { NfcAdapter, NfcError, NfcTech } from 'react-native-nfc-manager';
 
 import type { FalloNfcNativo, PuertoNfc } from './nfc-reader';
@@ -95,12 +95,26 @@ export const puertoNfcAndroid: PuertoNfc = {
       diagnostico('solicitud-en-pausa');
       throw new NfcError.UserCancel();
     }
-    await NfcManager.requestTechnology(
-      [NfcTech.NfcA, NfcTech.NfcB, NfcTech.NfcF, NfcTech.NfcV, NfcTech.MifareUltralight],
-      { isReaderModeEnabled: true, readerModeFlags: FAMILIAS_QUE_ESCUCHA },
-    );
-    comprobarVigencia();
-    return NfcManager.getTag();
+    // Algunos controladores quedan en silencio tras desbloquear. Recuperar
+    // solo el sondeo de la solicitud en curso, sin alargar su plazo ni
+    // activar el lector en la cámara, en el login o en segundo plano.
+    const recuperar = () => {
+      if (generacion !== generacionLectura || AppState.currentState !== 'active') return;
+      try {
+        NativeModules.NfcManager?.sentryRefreshPendingReader?.();
+      } catch { diagnostico('reinicio-lector-fallido'); }
+    };
+    const reintentos = [8_000, 25_000].map(ms => setTimeout(recuperar, ms));
+    try {
+      await NfcManager.requestTechnology(
+        [NfcTech.NfcA, NfcTech.NfcB, NfcTech.NfcF, NfcTech.NfcV, NfcTech.MifareUltralight],
+        { isReaderModeEnabled: true, readerModeFlags: FAMILIAS_QUE_ESCUCHA },
+      );
+      comprobarVigencia();
+      return NfcManager.getTag();
+    } finally {
+      reintentos.forEach(clearTimeout);
+    }
   },
   cancelar: () => {
     generacionLectura++;

@@ -313,6 +313,20 @@ describe('dibujarCuerpo · portada', () => {
     expect(unido(corrida)).not.toContain('Motivo de ronda incompleta');
   });
 
+  it('las marcas simultáneas se imprimen completas antes de la fila siguiente', async () => {
+    const corrida = await cuerpo(armar({
+      scans: [escaneo('cp-1', '2026-07-30T23:00:00-04:00', {
+        anomalies: ['sin_fix_gps', 'dispositivo_duplicado', 'reloj_desfasado'],
+      })],
+    }));
+    const index = corrida.escritos.findIndex(e => e.texto ===
+      'sin posición GPS al marcar, dispositivo duplicado, reloj desfasado');
+    expect(index).toBeGreaterThan(0);
+    const siguiente = corrida.escritos[index + 1]!;
+    expect(siguiente.texto).toBe('2');
+    expect(siguiente.y - corrida.escritos[index]!.y).toBeGreaterThan(30);
+  });
+
   it('la ronda incompleta explica por qué, con los puntos que faltaron', async () => {
     const corrida = await cuerpo(armar({ scans: [escaneo('cp-1', '2026-07-30T23:00:00-04:00')] }));
     const texto = unido(corrida);
@@ -422,6 +436,30 @@ describe('dibujarCuerpo · bitácora', () => {
 
     expect(texto).toContain('Tareas sin responder (1)');
     expect(texto).toContain('23:30');
+  });
+
+  it.each([true, false])('una descarga durante el cierre es preliminar y no acusa omisiones de tareas (bitácora %s)', async bitacora => {
+    const modelo = armar({
+      scans: [escaneo('cp-1', '2026-07-30T23:00:00-04:00')],
+      tareas: [tareaRow()],
+    });
+    const texto = unido(await cuerpo({ ...modelo, evidenciaEnCurso: true }, { bitacora }));
+    expect(texto).toMatch(/informe preliminar/i);
+    expect(texto).toContain('En envío');
+    expect(texto).not.toMatch(/sin responder|no hecha|0\/1/i);
+  });
+
+  it('una respuesta negativa cuenta como respuesta y conserva la falla', async () => {
+    const modelo = armar({
+      scans: [escaneo('cp-1', '2026-07-30T23:00:00-04:00')],
+      tareas: [tareaRow({ response_type: 'ok_falla', value: 'falla', failed: true,
+        response_id: 'respuesta', responded_at: new Date('2026-07-30T23:01:00-04:00') })],
+    });
+    const texto = unido(await cuerpo(modelo));
+    expect(texto).toContain('RESPONDIDAS');
+    expect(texto).toContain('1/1');
+    expect(texto).toContain('Respuesta: No');
+    expect(texto).toContain('1 tarea(s) con falla');
   });
 
   it('el texto largo de una novedad no se recorta a una línea', async () => {

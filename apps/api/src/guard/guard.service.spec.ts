@@ -1,10 +1,14 @@
 import { ForbiddenException } from '@nestjs/common';
 import { patrolRulesSchema } from '@sentrycore/shared';
+import { plainToInstance } from 'class-transformer';
+import { validateSync } from 'class-validator';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 
 import type { GpsPolicyService } from '../geo/gps-policy.service';
 import type { EnvioInformeService } from '../reports/envio-informe.service';
+import type { DeviceSignatureService } from './device-signature.service';
+import { CreateScanDto } from './dto/create-scan.dto';
 import { GuardService } from './guard.service';
 import type { TenantContextService } from '../database/tenant-context/tenant-context.service';
 import type { EscalationService } from '../escalation/escalation.service';
@@ -261,6 +265,29 @@ describe('GuardService', () => {
   });
 });
 
+describe('CreateScanDto — precisión del GPS', () => {
+  const lectura = (accuracyM: unknown) => plainToInstance(CreateScanDto, {
+    uid: 'ABCD1234', method: 'nfc', clientScanId: '3a0c8f7e-1111-4222-8333-444455556666',
+    accuracyM,
+  });
+
+  it.each([undefined, null, 0, 1.234567, 99_999.99])(
+    'admite precisión %s sin modificar la lectura firmada',
+    (accuracyM) => {
+      const dto = lectura(accuracyM);
+      expect(validateSync(dto)).toEqual([]);
+      expect(dto.accuracyM).toBe(accuracyM);
+    },
+  );
+
+  it.each([-1, NaN, Infinity, '12', 99_999.995, 100_000])(
+    'rechaza precisión %s antes de intentar guardarla en numeric(7,2)',
+    (accuracyM) => {
+      expect(validateSync(lectura(accuracyM)).map(error => error.property)).toEqual(['accuracyM']);
+    },
+  );
+});
+
 describe('GuardService.registerScan', () => {
   it('la tolerancia de reloj sale de la regla, no de un numero fijo', async () => {
     // Estaba quemada en 5 minutos, mientras SyncService ya usaba
@@ -408,25 +435,35 @@ describe('GuardService.registerScan', () => {
       .resolves.toMatchObject({scanId:'scan-id',progress:{scanned:1}});
   });
 
-  it('reconoce el escaneo original al reenviarlo por la ruta directa después del cierre', async () => {
+  it.each(['en_curso', 'completada'])('recupera la marca original por la ruta directa con la ronda %s', async status => {
     const manager = { query: jest.fn()
-      .mockResolvedValueOnce([{ ...PATROL, status: 'completada', compliance_pct: '100' }])
+      .mockResolvedValueOnce([{
+        ...PATROL, status, escaneo_previo: status === 'en_curso',
+        compliance_pct: status === 'completada' ? '100' : null,
+      }])
       .mockResolvedValueOnce([
         { id: 'scan-1', checkpoint_id: 'cp-1', client_scan_id: dto().clientScanId,
-          anomalies: [], name: 'Acceso', kind: 'normal' },
+          anomalies: ['sin_fix_gps', 'reloj_desfasado'], name: 'Acceso', kind: 'normal' },
         { id: 'scan-2', checkpoint_id: 'cp-2', client_scan_id: 'otro', anomalies: [] },
       ])
       .mockResolvedValue([]) };
+    const rules = sinReglas();
     const service = new GuardService({ manager } as unknown as TenantContextService,
-      sinCorreo(), sinReglas(), sinEscalamiento(), sinPuertaGps(), sinEnvioInforme());
+      sinCorreo(), rules, sinEscalamiento(), sinPuertaGps(), sinEnvioInforme());
     await expect(service.registerScan('patrol-id', 'guard-id', dto())).resolves.toMatchObject({
       replay: true, scanId: 'scan-1', checkpoint: { id: 'cp-1' },
-      progress: { scanned: 2, expected: 2 }, patrol: { status: 'completada', compliancePct: 100 },
+      anomalies: ['sin_fix_gps', 'reloj_desfasado'],
+      progress: { scanned: 2, expected: 2 }, patrol: { status, compliancePct: status === 'completada' ? 100 : null },
     });
+    expect(rules.effective).toHaveBeenCalledTimes(1);
     expect(manager.query.mock.calls.some(([sql]) => /INSERT INTO (scans|late_scans)/.test(sql))).toBe(false);
   });
 
-  it('cierra la ronda sola al escanear el punto de cierre, con su cumplimiento', async () => {
+  it.each([
+    { lectura: dto(), flags: [] },
+    { lectura: dto({ latitude: undefined, longitude: undefined }), flags: ['sin_fix_gps'] },
+    { lectura: dto({ latitude: -33.4494, accuracyM: 20 }), flags: ['gps_impreciso'] },
+  ])('cierra la ronda sola al escanear el punto de cierre con marcas $flags', async ({ lectura, flags }) => {
     const manager = { query: jest.fn() };
     manager.query
       .mockResolvedValueOnce([PATROL]) // la ronda del guardia
@@ -440,13 +477,18 @@ describe('GuardService.registerScan', () => {
       .mockResolvedValueOnce([{ id: 'scan-id' }]) // insert
       .mockResolvedValueOnce([
         { checkpoint_id: 'cp-1', anomalies: [] },
-        { checkpoint_id: 'cp-2', anomalies: [] },
+        { checkpoint_id: 'cp-2', anomalies: flags },
       ]) // todos los escaneos de la ronda
       .mockResolvedValueOnce([]); // cierre
-    const service = new GuardService({ manager } as unknown as TenantContextService, sinCorreo(), sinReglas(), sinEscalamiento(), sinPuertaGps(), sinEnvioInforme());
+    const reglas = { effective: jest.fn().mockResolvedValue(
+      patrolRulesSchema.parse({ gpsSharingMandatory: true, gpsValidationRadiusM: 50 }),
+    ) } as unknown as RulesService;
+    const service = new GuardService({ manager } as unknown as TenantContextService,
+      sinCorreo(), reglas, sinEscalamiento(), sinPuertaGps(), sinEnvioInforme());
 
-    await expect(service.registerScan('patrol-id', 'guard-id', dto())).resolves.toMatchObject({
+    await expect(service.registerScan('patrol-id', 'guard-id', lectura)).resolves.toMatchObject({
       replay: false,
+      anomalies: flags,
       patrol: { status: 'completada', compliancePct: 100 },
       progress: { scanned: 2, expected: 2, pct: 100 },
     });
@@ -564,11 +606,16 @@ describe('GuardService.registerScan', () => {
       // (#60) los escaneos previos de la ronda: sin ninguno, sin marcas
       .mockResolvedValueOnce([])
       .mockResolvedValueOnce([]) // ON CONFLICT DO NOTHING: ya existia
-      .mockResolvedValueOnce([{ checkpoint_id: 'cp-1', anomalies: [] }]);
+      .mockResolvedValueOnce([{
+        id: 'original', checkpoint_id: 'cp-1', client_scan_id: dto().clientScanId,
+        anomalies: ['gps_impreciso', 'dispositivo_duplicado'],
+      }]);
     const service = new GuardService({ manager } as unknown as TenantContextService, sinCorreo(), sinReglas(), sinEscalamiento(), sinPuertaGps(), sinEnvioInforme());
 
     await expect(service.registerScan('patrol-id', 'guard-id', dto())).resolves.toMatchObject({
       replay: true,
+      scanId: 'original',
+      anomalies: ['gps_impreciso', 'dispositivo_duplicado'],
       patrol: { status: 'en_curso' },
       progress: { scanned: 1, expected: 2, pct: 50 },
     });
@@ -861,6 +908,125 @@ describe('GuardService.registerScan', () => {
       anomalies: ['sin_fix_gps'],
       patrol: { status: 'en_curso' },
     });
+  });
+
+  async function registrarConGps(
+    lectura: CreateScanDto,
+    opciones: {
+      radio?: number;
+      obligatorio?: boolean;
+      punto?: { latitude: string | null; longitude: string | null };
+      firma?: 'legacy' | 'verificada';
+    } = {},
+  ) {
+    const { radio = 30, obligatorio = true, punto = { latitude: '-33.45', longitude: '-70.66' } } = opciones;
+    // La lectura posterior al INSERT devuelve las anomalías que se escribieron.
+    let parametros: unknown[] = [];
+    const manager = { query: jest.fn()
+      .mockResolvedValueOnce([PATROL])
+      .mockResolvedValueOnce([{
+        tag_id: 'tag-id', tag_tech: lectura.method, checkpoint_id: 'cp-1', checkpoint_name: 'Acceso',
+        kind: 'normal', ...punto, is_closing_point: false,
+      }])
+      .mockResolvedValueOnce([])
+      .mockImplementationOnce(async (sql: string, valores: unknown[]) => {
+        expect(sql).toContain('INSERT INTO scans');
+        parametros = valores;
+        return [{ id: 'scan-id' }];
+      })
+      .mockImplementationOnce(async () => [{
+        id: 'scan-id', checkpoint_id: 'cp-1', client_scan_id: lectura.clientScanId,
+        anomalies: JSON.parse(parametros[10] as string),
+      }]) };
+    const effective = jest.fn(async ({ checkpointId }: { checkpointId?: string } = {}) =>
+      patrolRulesSchema.parse({
+        allowQrFallback: true, gpsSharingMandatory: obligatorio,
+        gpsValidationRadiusM: checkpointId === 'cp-1' ? radio : (radio === 60 ? 30 : 60),
+      }));
+    const verify = jest.fn().mockResolvedValue(opciones.firma ?? 'verificada');
+    const service = new GuardService(
+      { manager } as unknown as TenantContextService, sinCorreo(), { effective } as unknown as RulesService,
+      sinEscalamiento(), sinPuertaGps(), sinEnvioInforme(), { verify } as unknown as DeviceSignatureService,
+    );
+    const original = { ...lectura };
+    const result = await service.registerScan('patrol-id', 'guard-id', lectura);
+    expect(lectura).toEqual(original);
+    expect(verify).toHaveBeenCalledWith('guard-id', original);
+    expect(effective).toHaveBeenNthCalledWith(1, { siteId: 'site-id' });
+    expect(result.progress).toMatchObject({ scanned: 1, expected: 2, pct: 50 });
+    expect(result.patrol.status).toBe('en_curso');
+    expect(parametros.slice(4)).toEqual([
+      lectura.method, lectura.clientScanId, lectura.scannedAt ?? null,
+      lectura.latitude ?? null, lectura.longitude ?? null, lectura.accuracyM ?? null,
+      JSON.stringify(result.anomalies), lectura.deviceId ?? null, lectura.signature ?? null,
+    ]);
+    return { result, effective };
+  }
+
+  it.each([
+    [60, 4, []],
+    [30, 10, ['gps_impreciso']],
+    [30, 200, ['gps_impreciso']],
+    [30, 99_999.99, ['gps_impreciso']],
+    [30, 3, ['fuera_de_radio_gps']],
+    [30, undefined, ['fuera_de_radio_gps']],
+    [30, null, ['fuera_de_radio_gps']],
+    [30, 0, ['fuera_de_radio_gps']],
+  ] as const)('aplica el radio propio de %s m y precisión %s a una marca a 36 m', async (radio, accuracyM, flags) => {
+    const { result, effective } = await registrarConGps(dto({ latitude: -33.449675, accuracyM }), { radio });
+    expect(effective).toHaveBeenCalledWith({ siteId: 'site-id', checkpointId: 'cp-1' });
+    expect(result.anomalies).toEqual(flags);
+  });
+
+  it.each([
+    [30, 0, []],
+    [30, 100, []],
+    [36, 6, ['gps_impreciso']],
+    [36, 5.99, ['fuera_de_radio_gps']],
+    [36, 6.01, ['gps_impreciso']],
+  ] as const)('radio 30 m, distancia %s m y precisión %s m, incluida la tangencia', async (metros, accuracyM, flags) => {
+    // En el ecuador el arco de meridiano permite probar la igualdad sin redondear la lectura.
+    const latitude = metros * 180 / (Math.PI * 6_371_000);
+    const { result } = await registrarConGps(dto({ latitude, longitude: 0, accuracyM }), {
+      punto: { latitude: '0', longitude: '0' },
+    });
+    expect(result.anomalies).toEqual(flags);
+  });
+
+  it.each([
+    [undefined, -70.66, true, ['sin_fix_gps']],
+    [-33.45, null, true, ['sin_fix_gps']],
+    [null, null, true, ['sin_fix_gps']],
+    [null, -70.66, false, []],
+    [undefined, undefined, false, []],
+  ] as const)('con posición (%s, %s) y GPS obligatorio %s conserva la lectura parcial', async (latitude, longitude, obligatorio, flags) => {
+    const { result, effective } = await registrarConGps(dto({ latitude, longitude }), { obligatorio });
+    expect(result.anomalies).toEqual(flags);
+    expect(effective).toHaveBeenCalledTimes(1);
+  });
+
+  it.each([
+    { latitude: null, longitude: '0' },
+    { latitude: '0', longitude: null },
+  ])('omite la distancia si al punto le falta una coordenada ($latitude, $longitude)', async punto => {
+    const { result, effective } = await registrarConGps(dto({ accuracyM: 10 }), { punto });
+    expect(result.anomalies).toEqual([]);
+    expect(effective).toHaveBeenCalledTimes(1);
+  });
+
+  it('el QR firmado también conserva la precisión y las demás observaciones', async () => {
+    const lectura = dto({
+      method: 'qr', uid: 'VXQ-ABCD1234', latitude: -33.449675, accuracyM: 10.12345,
+      deviceId: '11111111-1111-4111-8111-111111111111', signature: 'a'.repeat(64),
+      scannedAt: new Date(Date.now() - 20 * 60_000).toISOString(),
+    });
+    const { result } = await registrarConGps(lectura);
+    expect(result.anomalies).toEqual(['gps_impreciso', 'reloj_desfasado']);
+  });
+
+  it('una lectura sin ubicación de un dispositivo antiguo conserva ambas marcas', async () => {
+    const { result } = await registrarConGps(dto({ latitude: null, longitude: null }), { firma: 'legacy' });
+    expect(result.anomalies).toEqual(['firma_dispositivo_ausente', 'sin_fix_gps']);
   });
 
   it('marca como sospechoso un GPS a unos 500 m y un reloj manipulado', async () => {

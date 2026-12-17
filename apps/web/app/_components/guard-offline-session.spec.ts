@@ -3,6 +3,7 @@ import {
   forgetOfflineRound,
 } from './guard-offline-session';
 import type { GuardShiftData } from './guard-shift';
+import { estadoInicial, recuperarEstadoSinConexion, registrarEscaneo } from './guard-shift-state';
 import type { VisitsContext } from './visits';
 
 const before = Object.getOwnPropertyDescriptor(globalThis, 'window');
@@ -97,6 +98,35 @@ it('mantiene las huellas de la ronda sin persistir UIDs de etiquetas, nombres de
   rememberOfflineRound({...data,...{cookie:'privado'}});
   expect(readOfflineRound()?.patrol?.checkpoints[0]?.tagHashes).toEqual(['hash']);
   expect([...values.values()].join('')).not.toContain('privado');
+});
+it('restaura la hora y las alertas mixtas desde la copia de la ronda sin escribir ni inventar un método', () => {
+  const data = round();
+  const scannedAt = '2026-12-17T09:00:00Z';
+  const scanAnomalies = ['gps_impreciso', 'fuera_de_turno'];
+  Object.assign(data.patrol!.checkpoints[0]!, { scannedAt, scanAnomalies });
+  rememberOfflineRound(data);
+  const escritura = jest.spyOn(storage, 'setItem');
+  const copia = readOfflineRound()!.patrol!;
+  expect(copia.checkpoints[0]).toMatchObject({ scannedAt, scanAnomalies });
+  const recuperado = recuperarEstadoSinConexion(estadoInicial(copia.id), copia.checkpoints);
+  expect(recuperado.puntos.c).toEqual({
+    confirmado: true, estado: 'con_anomalia', anomalias: scanAnomalies,
+    scannedAt, clientScanId: 'desde-servidor:c',
+  });
+  expect(escritura).not.toHaveBeenCalled();
+});
+it.each([false, true])('la copia anterior no desplaza ni mezcla alertas con una lectura local (confirmada %s)', confirmado => {
+  const data = round();
+  Object.assign(data.patrol!.checkpoints[0]!, {
+    scannedAt: '2026-12-17T08:59:00Z', scanAnomalies: ['gps_impreciso', 'reloj_desfasado'],
+  });
+  rememberOfflineRound(data);
+  const copia = readOfflineRound()!.patrol!;
+  const local = registrarEscaneo(estadoInicial(copia.id), {
+    checkpointId: 'c', clientScanId: 'cli', confirmado, metodo: 'qr', fotoRequerida: true,
+    scannedAt: '2026-12-17T09:00:00Z', anomalias: confirmado ? ['sin_fix_gps'] : [],
+  });
+  expect(recuperarEstadoSinConexion(local, copia.checkpoints)).toEqual(local);
 });
 it('impide reanudar el contexto anterior si cambia el guardia en cualquier orden',()=>{
   rememberEntrance(context,scope,'2');

@@ -123,6 +123,7 @@ function fakeManager(fixture: Fixture) {
   return {
     query: jest.fn(async (sql: string) => {
       if (sql.includes('supervisor_sites')) return fixture.asignaciones ?? [];
+      if (sql.includes('AS report_pending')) return fixture.encabezado ?? [RONDA];
       if (sql.includes('FROM checklist_items')) return fixture.tareas ?? [];
       if (sql.includes('jsonb_array_elements_text')) return fixture.puntos ?? PUNTOS;
       if (sql.includes('FROM scans')) return fixture.scans ?? SCANS;
@@ -445,7 +446,7 @@ describe('PatrolReportService.render · streaming y evidencia', () => {
     await writeFile(join(raiz, 'tenant', 'patrol', 'ok.jpg'), jpegEmbebible());
     await mkdir(join(raiz, 'tenant-1', 'patrol-id'), { recursive: true });
     await writeFile(join(raiz, 'tenant-1', 'patrol-id', photoAppendix
-      ? 'informe-ronda-v4-anexo.pdf' : 'informe-ronda-v4.pdf'), Buffer.from('%PDF-copia-anterior-incompleta'));
+      ? 'informe-ronda-v5-anexo.pdf' : 'informe-ronda-v5.pdf'), Buffer.from('%PDF-copia-anterior-incompleta'));
     const mapa = construirMapaRecorrido({
       puntos: [], coordenadas: [], escaneos: [], recinto: { latitude: '-33.45', longitude: '-70.66' },
       traza: [0, 1].map((i) => ({ latitude: String(-33.45 + i * 0.0001), longitude: '-70.66',
@@ -693,12 +694,29 @@ describe('PatrolReportService — cache de informe de ronda cerrada (#266)', () 
     expect(await readFile(old)).toEqual(legacy);
   });
 
+  it('el PDF anterior a las respuestas no se reutiliza en la descarga final', async () => {
+    const { service } = armarServicio({
+      encabezado: [{ ...RONDA, report_pending: true, closed_at: new Date() }],
+    }, { raiz: dirEvidencia });
+    const rutaCache = join(dirEvidencia, 'tenant-1', 'patrol-id', 'informe-ronda-v5-anexo.pdf');
+    const previo = await service.toBuffer('patrol-id', { incluirAnexo: true });
+    expect(previo.filename).toMatch(/-preliminar[.]pdf$/);
+    await expect(stat(rutaCache)).rejects.toMatchObject({ code: 'ENOENT' });
+    const final = armarServicio({}, { raiz: dirEvidencia }).service;
+    const pdf = await final.toBuffer('patrol-id', { incluirAnexo: true });
+    expect(await readFile(rutaCache)).toEqual(pdf.pdf);
+    expect(pdf.pdf).not.toEqual(previo.pdf);
+    const atrasado = await service.toBuffer('patrol-id', { incluirAnexo: true });
+    expect(atrasado.pdf).not.toEqual(pdf.pdf);
+    expect(await readFile(rutaCache)).toEqual(pdf.pdf);
+  });
+
   it('guarda el PDF generado de una ronda cerrada en el volumen de evidencia', async () => {
     const { service } = armarServicio({}, { raiz: dirEvidencia });
 
     await recolectar((destino) => service.streamTo('patrol-id', destino, { incluirAnexo: true }));
 
-    const rutaCache = join(dirEvidencia, 'tenant-1', 'patrol-id', 'informe-ronda-v4-anexo.pdf');
+    const rutaCache = join(dirEvidencia, 'tenant-1', 'patrol-id', 'informe-ronda-v5-anexo.pdf');
     const contenido = await readFile(rutaCache);
     expect(esPdf(contenido)).toBe(true);
   });
@@ -726,7 +744,7 @@ describe('PatrolReportService — cache de informe de ronda cerrada (#266)', () 
   it('regenera y reemplaza la copia antigua que supera el presupuesto del correo',async()=>{
     const {service}=armarServicio({}, {raiz:dirEvidencia,reglasInforme:{reportMailMaxAttachmentMB:1}});
     const first=await recolectar(destino=>service.streamTo('patrol-id',destino,{incluirAnexo:true}));
-    const cache=join(dirEvidencia,'tenant-1','patrol-id','informe-ronda-v4-anexo.pdf');
+    const cache=join(dirEvidencia,'tenant-1','patrol-id','informe-ronda-v5-anexo.pdf');
     await writeFile(cache,Buffer.concat([first,Buffer.from('\n%'),Buffer.alloc(2*1024*1024,0x78)]));
     const report=await service.toBuffer('patrol-id',{incluirAnexo:true});
     expect(report.pdf.length).toBeLessThan(1024*1024);
@@ -739,7 +757,7 @@ describe('PatrolReportService — cache de informe de ronda cerrada (#266)', () 
 
     await recolectar((destino) => service.streamTo('patrol-id', destino, { incluirAnexo: true }));
 
-    const rutaCache = join(dirEvidencia, 'tenant-1', 'patrol-id', 'informe-ronda-v4-anexo.pdf');
+    const rutaCache = join(dirEvidencia, 'tenant-1', 'patrol-id', 'informe-ronda-v5-anexo.pdf');
     await expect(stat(rutaCache)).rejects.toThrow();
   });
 });

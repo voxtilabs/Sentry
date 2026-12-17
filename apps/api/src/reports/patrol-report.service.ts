@@ -25,6 +25,7 @@ import {
 } from './patrol-report.model';
 import { renderizarInformeRonda, type ResumenRender } from './patrol-report.renderer';
 import { presupuestoFotoPdf } from './pdf-photo';
+import { enPlazoDeEvidencia, SQL_EVIDENCIA_EN_CURSO } from './evidencia-en-curso';
 
 /**
  * Generacion del informe PDF de una ronda ejecutada (#85).
@@ -226,6 +227,7 @@ export class PatrolReportService {
           p.scheduled_end_at,
           p.started_at,
           p.closed_at,
+          ${SQL_EVIDENCIA_EN_CURSO} AS report_pending,
           p.compliance_pct,
           p.site_id,
           s.name AS site_name,
@@ -285,7 +287,7 @@ export class PatrolReportService {
     const fotos = await this.leerMetadatosFotos(patrolId);
 
     const [reglas, marca] = await Promise.all([
-      this.rules.effective(),
+      this.rules.effective({ siteId: ronda.site_id }),
       this.branding.forDocuments(),
     ]);
 
@@ -326,7 +328,12 @@ export class PatrolReportService {
     // siempre. El informe nunca depende de que responda un tercero.
     const fondoMapa = mapa?.hayDatos ? await this.mapaRecorrido.fondoDe(mapa) : null;
 
-    return { ...modelo, mapa, fondoMapa };
+    const preliminar = ['en_curso', 'pausada', 'pendiente'].includes(ronda.status) ||
+      (ronda.report_pending && enPlazoDeEvidencia(ronda.closed_at, reglas.reportEvidenceGraceSeconds));
+    return preliminar ? {
+      ...modelo, mapa, fondoMapa, evidenciaEnCurso: true,
+      filename: modelo.filename.replace(/\.pdf$/i, '-preliminar.pdf'),
+    } : { ...modelo, mapa, fondoMapa };
   }
 
   /**
@@ -338,7 +345,7 @@ export class PatrolReportService {
       this.raizEvidencia,
       tenantId,
       patrolId,
-      incluirAnexo ? 'informe-ronda-v4-anexo.pdf' : 'informe-ronda-v4.pdf',
+      incluirAnexo ? 'informe-ronda-v5-anexo.pdf' : 'informe-ronda-v5.pdf',
     );
   }
 
@@ -346,8 +353,11 @@ export class PatrolReportService {
    * Una ronda cerrada es inmutable: su informe no vuelve a cambiar y se sirve
    * desde la copia en disco (#266).
    */
-  private esRondaCerrada(estado: string): boolean {
-    return ['completada', 'incompleta', 'vencida'].includes(estado);
+  private admiteCache(modelo: InformeRonda): boolean {
+    // Una tarea faltante puede llegar incluso después de expirar la espera.
+    // Nunca publicar ni reutilizar un PDF que congelaría ese estado.
+    return ['completada', 'incompleta', 'vencida'].includes(modelo.estado) &&
+      !modelo.evidenciaEnCurso && !modelo.tareas.some(t => t.estado === 'pendiente' || t.faltaFoto);
   }
 
   /**
@@ -474,7 +484,7 @@ export class PatrolReportService {
   async render(modelo: InformeRonda, destino: NodeJS.WritableStream,
     opciones: { regenerarCache?: boolean; maxPdfBytes?: number } = {}): Promise<ResumenRender> {
     const tenantId = modelo.tenantId;
-    const cerrada = this.esRondaCerrada(modelo.estado);
+    const cerrada = this.admiteCache(modelo);
     const rutaCache = tenantId ? this.rutaCache(tenantId, modelo.patrolId, modelo.incluyeAnexo) : null;
 
     const reglas = await this.rules.effective();
@@ -568,7 +578,7 @@ export class PatrolReportService {
     const incluirAnexo = modelo.incluyeAnexo;
 
     const tenantId = modelo.tenantId;
-    const cerrada = this.esRondaCerrada(modelo.estado);
+    const cerrada = this.admiteCache(modelo);
     const rutaCache = tenantId ? this.rutaCache(tenantId, modelo.patrolId, incluirAnexo) : null;
 
     if (cerrada && rutaCache) {

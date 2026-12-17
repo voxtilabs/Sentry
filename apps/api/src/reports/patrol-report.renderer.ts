@@ -294,7 +294,8 @@ function dibujarPortada(
   opciones: OpcionesRender,
 ): void {
   const tz = modelo.timezone;
-  dibujarEncabezadoMarca(doc, modelo.marca, 'Informe de ronda', logo);
+  dibujarEncabezadoMarca(doc, modelo.marca,
+    modelo.evidenciaEnCurso ? 'Informe preliminar' : 'Informe de ronda', logo);
 
   if (opciones.etiquetaConfidencial !== false) {
     // Junto al filete y NUNCA dentro de la franja de color: encima del color de
@@ -340,7 +341,9 @@ function dibujarPortada(
     ['Inicio', formatearFechaHora(modelo.ejecucion.inicio, tz)],
     ['Fin', formatearFechaHora(modelo.ejecucion.cierre, tz)],
     ['Duración', textoDuracion(modelo)],
-    ['Estado', ESTADOS_RONDA[modelo.estado] ?? modelo.estado],
+    ['Estado', modelo.evidenciaEnCurso
+      ? 'Preliminar · Aún se reciben fotos y respuestas'
+      : ESTADOS_RONDA[modelo.estado] ?? modelo.estado],
   ]);
 
   dibujarResultado(doc, indicadoresDe(modelo));
@@ -407,9 +410,9 @@ function indicadoresDe(modelo: InformeRonda): Indicador[] {
   if (modelo.tareas.length > 0) {
     const resumen = resumirTareas(modelo.tareas);
     indicadores.push({
-      rotulo: 'Tareas',
-      cifra: `${resumen.cumplidas}/${resumen.total}`,
-      ...(resumen.cumplidas < resumen.total ? { color: PALETA.alerta } : {}),
+      rotulo: 'Respondidas',
+      cifra: modelo.evidenciaEnCurso ? 'En envío' : `${resumen.total - resumen.pendientes}/${resumen.total}`,
+      ...(!modelo.evidenciaEnCurso && resumen.pendientes ? { color: PALETA.alerta } : {}),
     });
   }
   return indicadores;
@@ -508,7 +511,7 @@ function dibujarTablaPuntos(doc: PDFKit.PDFDocument, modelo: InformeRonda): void
         : nombrePunto(punto);
       return [
         { texto: String(punto.numero) },
-        { texto: recortar(nombre, 38) },
+        { texto: nombre, multilinea: true },
         // "OMITIDO" en mayuscula y negrita: se ve a la primera pasada de ojo y
         // sobrevive a una impresora en blanco y negro.
         punto.omitido
@@ -539,7 +542,7 @@ function celdaMarcas(
   const desvio = modelo.isVoluntary ? null : desvioDeTurno(punto.escaneadoEn, modelo.ventana);
   if (desvio) partes.push(`${desvio.minutos} min fuera de turno`);
   if (partes.length === 0) return { texto: '—' };
-  return { texto: recortar(partes.join(', '), 30), color: PALETA.alerta };
+  return { texto: partes.join(', '), color: PALETA.alerta, multilinea: true };
 }
 
 function dibujarOmitidos(doc: PDFKit.PDFDocument, modelo: InformeRonda): void {
@@ -924,7 +927,7 @@ async function dibujarCierreBitacora(
   opciones: OpcionesRender,
   embebe: boolean,
 ): Promise<ResumenRender> {
-  if (bitacora.tareasSinResponder.length > 0) {
+  if (!modelo.evidenciaEnCurso && bitacora.tareasSinResponder.length > 0) {
     dibujarTituloSeccion(
       doc,
       `Tareas sin responder (${bitacora.tareasSinResponder.length})`,
@@ -988,15 +991,17 @@ async function dibujarCierreBitacora(
  * un "sin tareas". El informe de esas rondas queda como antes de #265.
  */
 function dibujarTareas(doc: PDFKit.PDFDocument, modelo: InformeRonda): void {
-  if (modelo.tareas.length === 0) return;
+  const tareas = modelo.evidenciaEnCurso ? modelo.tareas.filter(t => t.estado !== 'pendiente') : modelo.tareas;
+  if (tareas.length === 0) return;
 
-  const resumen = resumirTareas(modelo.tareas);
+  const resumen = resumirTareas(tareas);
   const hayProblemas =
     resumen.fallidas + resumen.pendientes + resumen.atrasadas + resumen.sinFoto > 0;
 
   dibujarTituloSeccion(
     doc,
-    `Tareas del turno (${resumen.cumplidas} de ${resumen.total} cumplidas)`,
+    modelo.evidenciaEnCurso ? 'Respuestas recibidas hasta ahora'
+      : `Tareas del turno (${resumen.total - resumen.pendientes} de ${resumen.total} respondidas)`,
     hayProblemas ? PALETA.alerta : undefined,
   );
 
@@ -1029,7 +1034,7 @@ function dibujarTareas(doc: PDFKit.PDFDocument, modelo: InformeRonda): void {
       { titulo: 'Foto', ancho: 40 },
       { titulo: 'Atraso', ancho: 60 },
     ],
-    modelo.tareas.map((tarea) => [
+    tareas.map((tarea) => [
       // horaPedida ya viene como "11:00": NO pasa por formatearFechaHora, que
       // convertiria el `time` de PostgreSQL en una fecha invalida y en un '—'.
       { texto: tarea.horaPedida ?? '—' },

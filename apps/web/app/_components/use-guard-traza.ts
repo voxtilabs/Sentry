@@ -56,11 +56,28 @@ export function useTrazaEnVivo({
     // Un envío aún en tránsito al cambiar de ronda pertenece al efecto antiguo.
     let enviando = false;
     let cancelado = false;
+    let intervalo: number | undefined;
+    let consultando = false;
+    let reintento: ReturnType<typeof setTimeout> | undefined;
+    let espera = 2_000;
+
+    const transitorio = (status: number) =>
+      status === 401 || status === 408 || status === 429 || status >= 500;
+
+    function programarConsulta() {
+      if (cancelado || reintento !== undefined) return;
+      reintento = setTimeout(() => void startIfAllowed(), espera);
+      espera = Math.min(espera * 2, 30_000);
+    }
+
+    function detenerPorPolitica() {
+      cola.current = colaVacia();
+      desconectar();
+      puenteEstable.detenerTraza();
+    }
 
     async function subir() {
-      // Un solo POST en vuelo: el shell emite por intervalo y un servidor
-      // lento no debe apilar requests identicos.
-      if (enviando || cancelado) return;
+      if (enviando || cancelado || intervalo === undefined) return;
       const lote = loteParaEnviar(cola.current);
       if (lote.length === 0) return;
       enviando = true;
@@ -70,78 +87,88 @@ export function useTrazaEnVivo({
           credentials: 'include',
           headers: { 'content-type': 'application/json' },
           body: JSON.stringify({ points: lote }),
+          signal: AbortSignal.timeout(12_000),
         });
         if (cancelado) return;
-        // GeoService.appendTrack solo devuelve 409 cuando la ronda ya no
-        // está en curso. En una pausa, reanudar crea un nuevo efecto.
-        if (respuesta.status === 409) {
-          cola.current = colaVacia();
-          desconectar();
-          puenteEstable.detenerTraza();
+        if ([403, 404, 409, 410].includes(respuesta.status)) {
+          detenerPorPolitica();
           return;
         }
-        // 4xx = la politica hablando (consentimiento revocado, ventana
-        // cerrada): el lote se descarta. 5xx = mala suerte: se conserva.
-        const resultado = respuesta.ok
-          ? 'enviado'
-          : respuesta.status >= 500
-            ? 'fallo-red'
-            : 'rechazado';
-        cola.current = trasEnviar(cola.current, lote.length, resultado);
+        if (respuesta.status === 401) {
+          // Conservar el lote de esta ronda mientras se recupera la sesión.
+          // No seguir midiendo sin una nueva autorización.
+          intervalo = undefined;
+          puenteEstable.detenerTraza();
+          programarConsulta();
+          return;
+        }
+        const resultado = respuesta.ok ? 'enviado'
+          : transitorio(respuesta.status) ? 'fallo-red' : 'rechazado';
+        cola.current = trasEnviar(cola.current, lote, resultado);
       } catch {
-        // Sin señal: la cola conserva todo y el proximo punto reintenta. Es la
-        // regla 4 de CLAUDE.md — el guardia trabaja donde no hay señal.
+        // La siguiente muestra o la reconexión retoman la cola.
       } finally {
         enviando = false;
       }
     }
 
-    /*
-     * El intervalo sale del PLAN del servidor (GET /geo/policy), no de un
-     * numero del cliente: es la misma regla que el aviso legal le mostro al
-     * guardia ("una posicion cada N segundos"). Si la politica dice que con
-     * este estado no se registra recorrido (sin consentimiento, seguimiento
-     * apagado en la empresa), el grifo ni se abre.
-     */
-    let checkingPolicy = false;
-    const startIfAllowed = async () => {
-      if (checkingPolicy || cancelado) return;
-      checkingPolicy = true;
+    async function startIfAllowed() {
+      if (consultando || cancelado) return;
+      clearTimeout(reintento);
+      reintento = undefined;
+      consultando = true;
       try {
-        const respuesta = await fetch(`${apiUrl}/geo/policy`, { credentials: 'include',signal:AbortSignal.timeout(5_000) });
-        if (!respuesta.ok || cancelado) return;
+        const respuesta = await fetch(`${apiUrl}/geo/policy`, {
+          credentials: 'include', cache: 'no-store', signal: AbortSignal.timeout(5_000),
+        });
+        if (cancelado) return;
+        if (!respuesta.ok) {
+          if (!transitorio(respuesta.status)) return detenerPorPolitica();
+          if (respuesta.status === 401 && intervalo !== undefined) {
+            intervalo = undefined;
+            puenteEstable.detenerTraza();
+          }
+          return programarConsulta();
+        }
         const politica = (await respuesta.json()) as {
           tracksLocation?: boolean;
           sampling?: { intervalSeconds?: number };
         };
         if (cancelado) return;
-        if (!politica.tracksLocation) { puenteEstable.detenerTraza(); return; }
-        puenteEstable.iniciarTraza(politica.sampling?.intervalSeconds ?? 60, {
-          patrolId,
-          /*
-           * ABSOLUTA. `apiUrl` suele ser "/api", que dentro del portal resuelve
-           * contra su propio origen. La tarea del shell corre fuera de la pagina:
-           * ahi una ruta relativa no resuelve contra nada y el envio muere con
-           * "cannot be cast to java.net.URL".
-           */
-          apiBaseUrl: new URL(apiUrl, window.location.origin).toString(),
-        });
+        if (politica.tracksLocation !== true) return detenerPorPolitica();
+        const segundos = politica.sampling?.intervalSeconds ?? 60;
+        if (!Number.isFinite(segundos) || segundos <= 0) return detenerPorPolitica();
+        // Revalidar al volver la señal sin enfriar el receptor en cada cambio
+        // de antena. El permiso y el plan del servidor siguen siendo obligatorios.
+        if (intervalo !== segundos) {
+          puenteEstable.iniciarTraza(segundos, {
+            patrolId,
+            apiBaseUrl: new URL(apiUrl, window.location.origin).toString(),
+          });
+          intervalo = segundos;
+        }
+        espera = 2_000;
+        void subir();
       } catch {
-        // Sin politica no hay traza. La ronda sigue: la traza es contexto,
-        // nunca condicion.
-      } finally { checkingPolicy = false; }
-    };
-    void startIfAllowed();
-    window.addEventListener('online',startIfAllowed);
+        // Una red con señal también puede perder la primera petición. En
+        // ese caso Android nunca emite «online» y hace falta otro intento.
+        programarConsulta();
+      } finally {
+        consultando = false;
+      }
+    }
 
     const baja = puenteEstable.alPuntoDeTraza((punto) => {
-      if (cancelado) return;
+      if (cancelado || intervalo === undefined) return;
       cola.current = acumular(cola.current, punto);
       void subir();
     });
+    window.addEventListener('online', startIfAllowed);
+    void startIfAllowed();
 
     function desconectar() {
       cancelado = true;
+      clearTimeout(reintento);
       window.removeEventListener('online', startIfAllowed);
       baja();
     }

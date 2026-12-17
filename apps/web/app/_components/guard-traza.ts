@@ -58,10 +58,13 @@ export function loteParaEnviar(cola: ColaDeTraza): readonly PuntoDeTrazaPayload[
  */
 export function trasEnviar(
   cola: ColaDeTraza,
-  enviados: number,
+  enviados: readonly PuntoDeTrazaPayload[],
   resultado: 'enviado' | 'fallo-red' | 'rechazado',
 ): ColaDeTraza {
-  if (resultado === 'fallo-red') return cola;
-  const restantes = cola.pendientes.slice(enviados);
+  const ultimo = enviados[enviados.length - 1];
+  if (resultado === 'fallo-red' || !ultimo) return cola;
+  // El tope puede haber desplazado las primeras muestras durante el POST.
+  // Cortar tras la última que efectivamente viajó, no tras N posiciones.
+  const restantes = cola.pendientes.slice(cola.pendientes.indexOf(ultimo) + 1);
   return { pendientes: restantes };
 }

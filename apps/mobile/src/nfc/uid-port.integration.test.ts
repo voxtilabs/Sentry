@@ -6,14 +6,14 @@ import ts from 'typescript';
 import { crearReservaLector } from './reserva-lector';
 import { crearEscuchaLogin } from './login-reader';
 const requireLocal=createRequire(import.meta.url);
-function adapter(stop:()=>Promise<void>=async()=>{}, state = { currentState: 'active' }) {
- const calls:{flags:number[];techs:unknown[];reports:Error[];unregistered:number}={flags:[],techs:[],reports:[],unregistered:0};
- const manager={start:async()=>{},isSupported:async()=>true,isEnabled:async()=>true,registerTagEvent:async(o:{readerModeFlags:number})=>{calls.flags.push(o.readerModeFlags)},requestTechnology:async(t:unknown,o:{readerModeFlags:number})=>{calls.techs.push(t);calls.flags.push(o.readerModeFlags)},getTag:async()=>({id:'04aabbcc'}),cancelTechnologyRequest:async()=>{},unregisterTagEvent:async()=>{calls.unregistered++}};
+function adapter(stop:()=>Promise<void>=async()=>{}, state = { currentState: 'active' }, esperar: () => Promise<void> = async () => {}) {
+ const calls:{flags:number[];techs:unknown[];reports:Error[];unregistered:number;rearms:number}={rearms:0,flags:[],techs:[],reports:[],unregistered:0};
+ const manager={start:async()=>{},isSupported:async()=>true,isEnabled:async()=>true,registerTagEvent:async(o:{readerModeFlags:number})=>{calls.flags.push(o.readerModeFlags)},requestTechnology:async(t:unknown,o:{readerModeFlags:number})=>{calls.techs.push(t);calls.flags.push(o.readerModeFlags);await esperar()},getTag:async()=>({id:'04aabbcc'}),cancelTechnologyRequest:async()=>{},unregisterTagEvent:async()=>{calls.unregistered++}};
  class NativeError extends Error {}
  const nfc={__esModule:true,default:manager,NfcAdapter:{FLAG_READER_NFC_A:1,FLAG_READER_NFC_B:2,FLAG_READER_NFC_F:4,FLAG_READER_NFC_V:8,FLAG_READER_SKIP_NDEF_CHECK:128},NfcTech:{NfcA:'NfcA',NfcB:'NfcB',NfcF:'NfcF',NfcV:'NfcV',MifareUltralight:'MifareUltralight'},NfcError:{RadioDisabled:class extends NativeError{},UserCancel:class extends NativeError{},Timeout:class extends NativeError{},TagConnectionLost:class extends NativeError{},TagNotConnected:class extends NativeError{},SystemBusy:class extends NativeError{}}};
  const code=ts.transpileModule(readFileSync(requireLocal.resolve('./native-port.ts'),'utf8'),{compilerOptions:{module:ts.ModuleKind.CommonJS,target:ts.ScriptTarget.ES2022,esModuleInterop:true}}).outputText;
  const exports:Record<string,unknown>={};const requireMock=(id:string)=>{
-  if(id==='react-native-nfc-manager')return nfc;if(id==='react-native')return{AppState:state,Vibration:{vibrate:()=>{}}};
+  if(id==='react-native-nfc-manager')return nfc;if(id==='react-native')return{AppState:state,NativeModules:{NfcManager:{sentryRefreshPendingReader(){calls.rearms++}}},Vibration:{vibrate:()=>{}}};
   if(id.includes('reserva-lector'))return{reservarLector:crearReservaLector()};if(id.includes('login-nfc-listener'))return{detenerEscuchaNfcLogin:stop};
   if(id.includes('crash-reporter'))return{reportarCaida:async(e:Error)=>{calls.reports.push(e)}};if(id.includes('device-signature'))return{firmarEscaneo:async()=>({})};return{posicionDelEscaneo:async()=>undefined};
  };
@@ -84,3 +84,31 @@ test('a delayed WebView request cannot arm the antenna while Android is paused',
   assert.equal(calls.techs.length, 1);
   assert.deepEqual(calls.reports.map(error => error.message), ['Lectura de punto: solicitud-en-pausa']);
 });
+
+for (const modo of ['silencio', 'cámara', 'cancelación', 'éxito'] as const) {
+  test(`sondeo NFC acotado sin duplicar peticiones tras ${modo}`, async t => {
+    t.mock.timers.enable({ apis: ['setTimeout'] });
+    const estado = { currentState: 'active' };
+    let terminar!: () => void;
+    const { port, calls } = adapter(undefined, estado, () => new Promise<void>(r => { terminar = r; }));
+    const pendiente = port.esperarEtiqueta();
+    await new Promise<void>(resolve => setImmediate(resolve));
+    assert.equal(calls.techs.length, 1);
+    t.mock.timers.tick(7_999);
+    assert.equal(calls.rearms, 0);
+    if (modo === 'cámara') estado.currentState = 'background';
+    if (modo === 'cancelación') await port.cancelar();
+    if (modo === 'éxito') {
+      terminar();
+      await pendiente;
+    }
+    t.mock.timers.tick(1);
+    assert.equal(calls.rearms, modo === 'silencio' ? 1 : 0);
+    t.mock.timers.tick(80_000);
+    assert.equal(calls.rearms, modo === 'silencio' ? 2 : 0);
+    assert.equal(calls.techs.length, 1);
+    terminar();
+    if (modo === 'cancelación') await assert.rejects(pendiente);
+    else assert.equal((await pendiente).id, '04aabbcc');
+  });
+}

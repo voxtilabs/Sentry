@@ -57,9 +57,11 @@ import {
   puntoExigeFoto,
   puntosFaltantes,
   reconciliarConServidor,
+  recuperarEstadoSinConexion,
   restaurarCierreServidor,
   registrarCierre,
   registrarEscaneo,
+  soloGpsIncierto,
   registrarNovedad,
   registroRepetido,
   sePuedeSaltar,
@@ -404,14 +406,14 @@ function Ronda({
   // Se lee después de montar para no romper la hidratación.
   useEffect(() => {
     const local = rondaActual.current ?? cargarEstadoRonda(patrol.id);
-    const reconciliado = offlineSnapshot ? local : restaurarCierreServidor(
+    const reconciliado = offlineSnapshot ? recuperarEstadoSinConexion(local, puntos) : restaurarCierreServidor(
       reconciliarConServidor(local, puntos, politicaFoto, rondaActual.current !== null),
       puntos, { status: patrol.status, closedAt: patrol.closedAt, compliancePct: patrol.compliancePct },
     );
     // Se persiste de inmediato: si el estado viejo tenía un fantasma, dejarlo
     // en el disco es dejarlo listo para reaparecer en la próxima recarga.
     rondaActual.current = reconciliado;
-    guardarEstadoRonda(reconciliado);
+    if (!offlineSnapshot) guardarEstadoRonda(reconciliado);
     setEstado(reconciliado);
     if (reconciliado.cierre) setVista(current => current === 'novedad' ? current : 'resumen');
   }, [patrol.id, patrol.status, patrol.closedAt, patrol.compliancePct, politicaFoto, puntos, offlineSnapshot]);
@@ -631,7 +633,8 @@ function Ronda({
           anuncioPendiente.current = null;
           const punto = puntos.find(p => p.id === (acuse.checkpointId ?? locales.get(acuse.clientId)));
           // Se conserva el aviso de foto o tarea si el guardia ya siguió adelante.
-          const confirmado = acuse.status !== 'rechazado' && punto ? `${nombreDelPunto(punto.name)} registrado.` : '';
+          const observacion = acuse.anomalies?.length && !soloGpsIncierto(acuse.anomalies) ? ' con observación' : '';
+          const confirmado = acuse.status !== 'rechazado' && punto ? `${nombreDelPunto(punto.name)} registrado${observacion}.` : '';
           setAnuncio(actual => actual === pendiente.texto ? confirmado : actual);
         }
         const actualizarDesdeServidor = veredictos.some(v => !v.lectura && v.status !== 'rechazado' && v.checkpointId &&
@@ -965,7 +968,7 @@ function Ronda({
 
     ofrecerTareasDelPunto(evidencia);
 
-    const conObservacion = respuesta.anomalies.length ? ' con observación' : '';
+    const conObservacion = respuesta.anomalies.length && !soloGpsIncierto(respuesta.anomalies) ? ' con observación' : '';
     // "por QR" se dice en voz alta: el guardia camina y no mira la pantalla, y
     // esta es la única forma de que se entere de que quedó marcado como respaldo.
     //

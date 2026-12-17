@@ -713,12 +713,15 @@ label.guardia-boton-secundario { display: flex; align-items: center; justify-con
   margin: 1rem 0 0;
   padding: 0;
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  container-type: inline-size;
   gap: 0.75rem;
 }
 
 .informes-fila {
   display: grid;
-  grid-template-columns: 1fr auto;
+  grid-template-columns: minmax(0, 1fr) auto;
+  overflow-wrap: anywhere;
   gap: 0.75rem 1rem;
   align-items: center;
   padding: 0.85rem 1rem;
@@ -810,10 +813,26 @@ label.guardia-boton-secundario { display: flex; align-items: center; justify-con
   color: rgba(15, 23, 42, 0.55);
 }
 
-@media (max-width: 640px) {
-  .informes-fila {
-    grid-template-columns: 1fr;
+@container (max-width: 42rem) {
+  .informes-fila { grid-template-columns: minmax(0, 1fr); }
+  .informes-acciones {
+    flex-wrap: wrap;
+    align-items: stretch;
   }
+  .informes-acciones > :is(a, button) {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    text-align: center;
+    min-height: 44px;
+    white-space: normal;
+    flex: 1 1 7rem;
+  }
+}
+@media (max-width: 640px) {
+  .informes-fila { grid-template-columns: minmax(0, 1fr); }
+  .informes-paginas.row-actions { display: grid; grid-template-columns: repeat(2, minmax(0,1fr)); }
+  .informes-paginas span { grid-area: 1 / 1 / 2 / -1; text-align: center; }
 }
 
 /* Configuracion de reglas del admin (#83) */

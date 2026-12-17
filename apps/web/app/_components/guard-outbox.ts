@@ -55,6 +55,7 @@ export interface OperacionEnCola {
 }
 
 export interface VeredictoSync {
+  anomalies?: string[];
   clientId: string;
   status: 'aplicado' | 'duplicado' | 'rechazado';
   reason?: string;
@@ -519,6 +520,8 @@ async function empujar(
       veredictos.push({
         clientId, status: item.status, serverId: item.serverId,
         ...(item.checkpointId ? { checkpointId: item.checkpointId } : {}),
+        ...(type === 'scan' && Array.isArray(item.anomalies) && item.anomalies.every(a => typeof a === 'string')
+          ? { anomalies: item.anomalies } : {}),
         ...(item.patrolClosed === undefined ? {} : { patrolClosed: item.patrolClosed }),
         ...(type === 'scan' && patrolId && (method === 'nfc' || method === 'qr')
           && typeof scannedAt === 'string' && Number.isFinite(Date.parse(scannedAt))

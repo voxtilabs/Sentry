@@ -323,6 +323,85 @@ describe('aplicarVeredictos y la foto del escaneo encolado', () => {
   });
 });
 
+describe('observaciones de una lectura confirmada', () => {
+  const lectura = {
+    checkpointId: 'cp-1', clientScanId: 'cli-1', metodo: 'nfc' as const,
+    scannedAt: '2026-12-17T09:00:00.123Z', fotoRequerida: true,
+  };
+  const mismaHora = '2026-12-17T06:00:00.123-03:00';
+  const otraHora = '2026-12-17T09:00:00.124Z';
+  const mixtas = ['gps_impreciso', 'reloj_desfasado'];
+  const confirmado = (anomalias: string[]) => marcarFotoPuntoSubida(
+    registrarEscaneo(estadoInicial('ronda'), { ...lectura, confirmado: true, scanId: 'scan-1', anomalias }),
+    lectura.clientScanId, true,
+  );
+
+  it('recupera las alertas de guard/home tras un acuse antiguo y conserva la evidencia de esa lectura', () => {
+    const local = confirmado([]);
+    const recuperado = reconciliarConServidor(local, [punto({ scannedAt: mismaHora, scanAnomalies: mixtas })]);
+    expect(recuperado.puntos['cp-1']).toEqual({
+      ...local.puntos['cp-1'], estado: 'con_anomalia', anomalias: mixtas,
+    });
+    expect(local.puntos['cp-1']?.anomalias).toEqual([]);
+  });
+
+  it('una respuesta anterior o incompleta de guard/home no borra alertas ni las duplica', () => {
+    const local = confirmado(mixtas);
+    for (const scanAnomalies of [undefined, null, [], ['gps_impreciso'], mixtas]) {
+      const actualizado = reconciliarConServidor(local, [punto({ scannedAt: mismaHora, scanAnomalies })]);
+      expect(actualizado.puntos).toEqual(local.puntos);
+    }
+  });
+
+  it('no agrega al registro local las alertas de otra lectura del mismo punto', () => {
+    const local = confirmado(['sin_fix_gps']);
+    const actualizado = reconciliarConServidor(local, [punto({ scannedAt: otraHora, scanAnomalies: mixtas })]);
+    expect(actualizado.puntos).toEqual(local.puntos);
+  });
+
+  it('el duplicado de la misma marca completa las alertas sin volver a exigir la foto', () => {
+    const local = confirmado(['gps_impreciso']);
+    const actualizado = aplicarVeredictos(local, [{
+      clientId: lectura.clientScanId, status: 'duplicado', serverId: 'scan-1',
+      checkpointId: lectura.checkpointId, anomalies: mixtas,
+    }]);
+    expect(actualizado.puntos['cp-1']).toEqual({
+      ...local.puntos['cp-1'], estado: 'con_anomalia', anomalias: mixtas,
+    });
+  });
+
+  it('un acuse tardío de la segunda marca no vuelve a desplazar la primera en el mismo lote', () => {
+    const provisional = registrarEscaneo(estadoInicial('ronda'), { ...lectura, confirmado: false, anomalias: [] });
+    const repetida = registrarEscaneo(provisional, {
+      ...lectura, clientScanId: 'cli-2', scanId: 'scan-2', confirmado: true, yaMarcado: true,
+      scannedAt: otraHora, anomalias: ['sin_fix_gps'],
+    });
+    const actualizado = aplicarVeredictos(repetida, [
+      { clientId: 'cli-1', status: 'duplicado', serverId: 'scan-1', checkpointId: 'cp-1', anomalies: mixtas },
+      { clientId: 'cli-2', status: 'duplicado', serverId: 'scan-2', checkpointId: 'cp-1', anomalies: ['sin_fix_gps'] },
+    ]);
+    expect(actualizado.puntos['cp-1']).toMatchObject({
+      clientScanId: 'cli-1', scanId: 'scan-1', scannedAt: lectura.scannedAt, anomalias: mixtas,
+    });
+  });
+
+  it.each([
+    [mismaHora, mixtas],
+    [otraHora, []],
+  ])('el acuse sin códigos solo toma los de la copia sintética si corresponde al instante %s', (scannedAt, esperadas) => {
+    const provisional = registrarEscaneo(estadoInicial('ronda'), { ...lectura, confirmado: false, anomalias: [] });
+    const resuelto = reconciliarConServidor(provisional, [punto({ scannedAt, scanAnomalies: mixtas })]);
+    expect(resuelto.puntos['cp-1']).toMatchObject({ estado: 'con_anomalia', anomalias: mixtas });
+    const actualizado = aplicarVeredictos(resuelto, [{
+      clientId: lectura.clientScanId, status: 'duplicado', serverId: 'scan-1', checkpointId: 'cp-1',
+    }]);
+    expect(actualizado.puntos['cp-1']).toMatchObject({
+      scanId: 'scan-1', clientScanId: lectura.clientScanId, confirmado: true, scannedAt: lectura.scannedAt,
+      estado: esperadas.length ? 'con_anomalia' : 'escaneado', anomalias: esperadas,
+    });
+  });
+});
+
 describe('dejar un punto para después (reporte de terreno del 21-09-2026)', () => {
   /*
    * Bruno: «si hay un error en el punto 6 no podemos pasar directo al

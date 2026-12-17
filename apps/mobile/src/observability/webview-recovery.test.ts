@@ -164,3 +164,49 @@ test('una segunda pérdida aislada del motor tras varios minutos de uso se sigue
   assert.equal(vista().generacion, 2);
   assert.equal(vista().estado, 'abriendo');
 });
+
+test('un arranque silencioso usa la copia una sola vez si la red tampoco responde', async t => {
+  t.mock.method(globalThis, 'fetch', () => new Promise<Response>(() => {}));
+  const { control, avanzar, vista } = preparar(t);
+  await avanzar(8_000);
+  await avanzar(4_000);
+  assert.equal(vista().generacion, 1);
+  assert.equal(vista().respaldo, true);
+  control.documentoFallido(1, true);
+  await avanzar(120_000);
+  assert.equal(vista().generacion, 1);
+});
+
+test('se despierta con el respaldo si se pierde la navegación mientras está bloqueado', async t => {
+  const fetch = t.mock.method(globalThis, 'fetch', async () => { throw Error('sin DNS'); });
+  const { control, avanzar, vista } = preparar(t);
+  control.documentoCargado(0);
+  await avanzar(100);
+  control.primerPlano(false);
+  control.documentoFallido(0, true);
+  await avanzar(80_000);
+  assert.equal(vista().generacion, 0);
+  control.primerPlano(true);
+  assert.equal(vista().respaldo, true);
+  control.documentoCargado(1);
+  await avanzar(120);
+  assert.equal(vista().estado, 'lista');
+  assert.equal(fetch.mock.callCount(), 0);
+});
+
+test('un motor perdido por segunda vez se recupera una sola vez al desbloquear pasado el enfriamiento', async t => {
+  const { control, avanzar, vista } = preparar(t);
+  control.motorCerrado(0);
+  control.motorCerrado(1);
+  await avanzar(59_999);
+  assert.equal(vista().generacion, 1);
+  control.primerPlano(false);
+  await avanzar(200_000);
+  assert.equal(vista().generacion, 1);
+  control.primerPlano(true);
+  control.primerPlano(true);
+  control.documentoCargado(2);
+  await avanzar(120);
+  assert.equal(vista().generacion, 2);
+  assert.equal(vista().estado, 'lista');
+});

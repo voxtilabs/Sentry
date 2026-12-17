@@ -44,6 +44,7 @@ export interface Celda {
   texto: string;
   color?: string;
   negrita?: boolean;
+  multilinea?: boolean;
 }
 
 /**
@@ -196,7 +197,7 @@ export function dibujarTabla(
 ): void {
   const x0 = doc.page.margins.left;
   const anchoTotal = columnas.reduce((suma, col) => suma + col.ancho, 0);
-  const altoFila = 17;
+  const altoBase = 17;
   let y = doc.y;
 
   const cabecera = () => {
@@ -210,12 +211,19 @@ export function dibujarTabla(
       });
       cx += col.ancho;
     }
-    y += altoFila;
+    y += altoBase;
     doc.moveTo(x0, y).lineTo(x0 + anchoTotal, y).lineWidth(0.8).stroke(PALETA.gris);
   };
 
   cabecera();
   filas.forEach((fila, indice) => {
+    let altoFila = altoBase;
+    fila.forEach((celda, j) => {
+      if (!celda.multilinea) return;
+      const alto = doc.font(celda.negrita ? 'Helvetica-Bold' : 'Helvetica').fontSize(8.5)
+        .heightOfString(celda.texto, { width: columnas[j]!.ancho - 6 });
+      altoFila = Math.max(altoFila, Math.ceil(alto) + 7);
+    });
     // Con pie en todas las hojas (#308) el limite ya no es el borde del margen:
     // una fila mas y la tabla se escribiria sobre la linea legal del tenant.
     if (y + altoFila > limiteConPie(doc)) {
@@ -234,7 +242,7 @@ export function dibujarTabla(
         .text(celda.texto, cx + 3, y + 4, {
           width: col.ancho - 6,
           align: col.alinear ?? 'left',
-          lineBreak: false,
+          lineBreak: celda.multilinea ?? false,
         });
       cx += col.ancho;
     });
@@ -536,9 +544,8 @@ const PADDING_FILA = 6;
  * Un bloque de la bitacora: Hora | Evento | Detalle, con el detalle de alto
  * VARIABLE y texto que envuelve.
  *
- * Es lo que `dibujarTabla` no puede hacer: esa usa alto fijo de 17 y
- * `lineBreak:false`, asi que un detalle largo se recorta con `recortar()` en vez
- * de envolverse. Aca el texto de una novedad tiene que salir completo — el libro
+ * Las tablas simples permiten envolver celdas, pero no anexar fotos al bloque.
+ * Aca el texto de una novedad tiene que salir completo — el libro
  * de novedades es append-only y termina en juicios laborales; un registro
  * cortado a 78 caracteres no sirve como prueba.
  *

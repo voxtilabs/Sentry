@@ -1,5 +1,6 @@
 import * as Location from 'expo-location';
 
+import { abrirPosicionDeRonda, borrarPosicionDeRonda, posicionValida } from './posicion';
 import type { IniciarTrazaPayload, PuntoDeTrazaPayload } from '../bridge/protocol';
 import {
   detenerTrazaEnSegundoPlano,
@@ -28,15 +29,12 @@ import {
  * - **No pide permisos.** Si el permiso de ubicacion no esta concedido, no hay
  *   traza y no hay dialogo: el permiso se negocia en su momento, con su aviso
  *   (#275). Pedirlo aqui seria un dialogo del sistema sin divulgacion previa.
- * - **PRIMER PLANO.** Con la pantalla apagada el muestreo se detiene solo: el
- *   segundo plano es la causa numero 1 de rechazo en Google Play y va aparte,
- *   con su formulario, cuando se decida (v2 de #280).
- * - Ninguna posicion se guarda aqui: cada punto viaja al portal, que lo sube
- *   con SU sesion. El shell no conoce al guardia.
+ * - En segundo plano se usa el servicio de Android solo con su permiso.
+ * - El receptor comparte solo una posición efímera con el lector para esta ronda.
  */
 
 let temporizador: ReturnType<typeof setInterval> | undefined;
-let midiendo = false;
+let midiendo: number | undefined;
 let generacion = 0;
 let receptorGps: Location.LocationSubscription | undefined;
 
@@ -54,7 +52,7 @@ const MS_ESPERA_FIX = 12_000;
  *
  * Eran 10 minutos y era demasiado: caminando, en diez minutos un guardia cruza
  * medio recinto, asi que ese punto viejo dibujaba en el informe un salto que
- * nunca ocurrio. Dos minutos acotan el error a la distancia que se recorre en
+ * nunca ocurrio. Quince segundos acotan el error a la distancia que se recorre en
  * ese rato, y si no hay nada fresco el hueco se ve y se explica solo.
  */
 const MS_MAX_FIX_CONOCIDO = 15_000;
@@ -62,10 +60,11 @@ const MS_MAX_FIX_CONOCIDO = 15_000;
 async function medir(emitir: (punto: PuntoDeTrazaPayload) => void): Promise<void> {
   // Un tick que encuentra al anterior todavia midiendo se salta: dos fixes en
   // vuelo no dan mejor traza, solo mas bateria.
-  if (midiendo) return;
-  midiendo = true;
+  if (midiendo === generacion) return;
+  midiendo = generacion;
   const sesion = generacion;
   let limite: ReturnType<typeof setTimeout> | undefined;
+  let topeCache: ReturnType<typeof setTimeout> | undefined;
   try {
     // Carrera contra el reloj: el fix fresco es lo ideal, pero un await que no
     // vuelve no es un fix, es un cerrojo. Si pierde, vale el ultimo conocido
@@ -90,15 +89,18 @@ async function medir(emitir: (punto: PuntoDeTrazaPayload) => void): Promise<void
          * moderado —se prende un instante y se apaga— y a cambio el recorrido
          * pasa de decenas de metros de error a unos pocos.
          */
-        accuracy: Location.Accuracy.BestForNavigation,
-      }),
+        accuracy: Location.Accuracy.BestForNavigation, mayShowUserSettingsDialog: false,
+      }).catch(() => null),
       new Promise<null>((resolver) => {
         limite = setTimeout(() => resolver(null), MS_ESPERA_FIX);
       }),
     ]);
-    const posicion =
-      fresco ?? (await Location.getLastKnownPositionAsync({ maxAge: MS_MAX_FIX_CONOCIDO }));
-    if (!posicion || sesion !== generacion || Date.now() - posicion.timestamp > MS_MAX_FIX_CONOCIDO) return;
+    if (sesion !== generacion) return;
+    const posicion = fresco ?? await Promise.race([
+      Location.getLastKnownPositionAsync({ maxAge: MS_MAX_FIX_CONOCIDO }),
+      new Promise<null>(resolve => { topeCache = setTimeout(() => resolve(null), 1_000); }),
+    ]);
+    if (!posicion || sesion !== generacion || !posicionValida(posicion, MS_MAX_FIX_CONOCIDO)) return;
     emitir({
       recordedAt: new Date(posicion.timestamp).toISOString(),
       latitude: posicion.coords.latitude,
@@ -112,7 +114,8 @@ async function medir(emitir: (punto: PuntoDeTrazaPayload) => void): Promise<void
     // dato — track-summary lo mide — y el proximo tick lo intenta de nuevo.
   } finally {
     if (limite !== undefined) clearTimeout(limite);
-    midiendo = false;
+    clearTimeout(topeCache);
+    if (midiendo === sesion) midiendo = undefined;
   }
 }
 
@@ -128,20 +131,22 @@ export async function iniciarTraza(
   const permiso = await Location.getForegroundPermissionsAsync();
   if (permiso.status !== 'granted' || sesion !== generacion) return;
 
-  // Keep the receiver warm for the duration of the patrol. Starting a fresh
-  // GPS request at every tick repeatedly used a cold fix on slower phones.
-  try {
-    const receptor = await Location.watchPositionAsync({
-      accuracy: Location.Accuracy.BestForNavigation,
-      timeInterval: 1_000,
-      distanceInterval: 0,
-    }, () => undefined);
-    if (sesion !== generacion) { receptor.remove(); return; }
-    receptorGps = receptor;
-  } catch {
-    // Periodic fixes still work when the continuous receiver is unavailable.
-  }
-  if (sesion !== generacion) return;
+  const recibir = abrirPosicionDeRonda();
+  // Arrancar el receptor y la medición por reloj en paralelo. Android puede
+  // tardar en devolver el alta del receptor aunque ya tenga posiciones.
+  const activar = async () => {
+    try {
+      const receptor = await Location.watchPositionAsync({
+        accuracy: Location.Accuracy.BestForNavigation, mayShowUserSettingsDialog: false,
+        timeInterval: 1_000, distanceInterval: 0,
+      }, recibir);
+      if (sesion !== generacion) { receptor.remove(); return; }
+      receptorGps = receptor;
+    } catch {
+      // Siguen disponibles las lecturas puntuales y las del servicio de fondo.
+    }
+  };
+  void activar();
 
   const intervaloMs = Math.max(peticion.intervalSeconds, 15) * 1000;
   // La primera posicion sale AHORA, no en un intervalo: el supervisor que abre
@@ -167,7 +172,8 @@ export async function iniciarTraza(
 
 export function detenerTraza(): void {
   generacion += 1;
-  receptorGps?.remove();
+  borrarPosicionDeRonda();
+  try { receptorGps?.remove(); } catch { /* El sistema ya retiró la suscripción. */ }
   receptorGps = undefined;
   if (temporizador !== undefined) {
     clearInterval(temporizador);

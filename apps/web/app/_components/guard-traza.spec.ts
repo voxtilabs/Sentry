@@ -33,7 +33,7 @@ describe('la cola de la traza', () => {
 
   it('enviado: la cola queda vacia', () => {
     let cola = acumular(colaVacia(), punto(1));
-    cola = trasEnviar(cola, 1, 'enviado');
+    cola = trasEnviar(cola, loteParaEnviar(cola), 'enviado');
     expect(loteParaEnviar(cola)).toHaveLength(0);
   });
 
@@ -41,7 +41,7 @@ describe('la cola de la traza', () => {
     // Regla 4 de CLAUDE.md. Perder puntos por un POST caido seria perder justo
     // los tramos del subterraneo, que son los que mas explican un recorrido.
     let cola = acumular(acumular(colaVacia(), punto(1)), punto(2));
-    cola = trasEnviar(cola, 2, 'fallo-red');
+    cola = trasEnviar(cola, loteParaEnviar(cola), 'fallo-red');
     expect(loteParaEnviar(cola)).toHaveLength(2);
   });
 
@@ -49,7 +49,7 @@ describe('la cola de la traza', () => {
     // Un 403 aqui es consentimiento revocado o turno terminado. Insistir seria
     // pelear contra "no se rastrea fuera del turno".
     let cola = acumular(colaVacia(), punto(1));
-    cola = trasEnviar(cola, 1, 'rechazado');
+    cola = trasEnviar(cola, loteParaEnviar(cola), 'rechazado');
     expect(loteParaEnviar(cola)).toHaveLength(0);
   });
 
@@ -59,9 +59,16 @@ describe('la cola de la traza', () => {
     let cola = acumular(acumular(colaVacia(), punto(1)), punto(2));
     const lote = loteParaEnviar(cola); // viajan 2
     cola = acumular(cola, punto(3)); // llega uno mas en vuelo
-    cola = trasEnviar(cola, lote.length, 'enviado');
+    cola = trasEnviar(cola, lote, 'enviado');
     expect(loteParaEnviar(cola)).toHaveLength(1);
     expect(loteParaEnviar(cola)[0]).toEqual(punto(3));
+  });
+
+  it('con la cola llena, el acuse anterior no borra una muestra nueva', () => {
+    const lote = Array.from({length: MAX_PUNTOS_EN_COLA}, (_, i) => punto(i));
+    const nuevo = punto(MAX_PUNTOS_EN_COLA);
+    const cola = acumular({ pendientes: lote }, nuevo);
+    expect(trasEnviar(cola, lote, 'enviado').pendientes).toEqual([nuevo]);
   });
 
   it('sobre el tope cae el punto MAS VIEJO: el final del recorrido explica mas', () => {

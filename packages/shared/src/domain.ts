@@ -89,6 +89,8 @@ export const scanMethodSchema = tagTechSchema;
  */
 export const scanAnomalySchema = z.enum([
   'fuera_de_radio_gps',
+  /** Hay posición, pero su margen de precisión se solapa con el radio del punto. */
+  'gps_impreciso',
   'sin_fix_gps',
   'velocidad_imposible',
   'reloj_desfasado',

@@ -366,6 +366,44 @@ describe('construirMapaRecorrido · traza', () => {
 describe('construirMapaRecorrido · escaneos con anomalía de GPS', () => {
   const puntos = [punto(1)];
   const coordenadas = [coordenada('cp-1', RECINTO.lat, RECINTO.lng)];
+  const inicio = { ...traza(RECINTO.lat + 0.000078, RECINTO.lng, 0, 1.85), guard_id: 'g' };
+  const alMarcar = (ms: number, cambios: Partial<EscaneoGpsRow> = {}) => escaneo('cp-1', {
+    guard_id: 'g', device_id: 'equipo', signed: true, anomalies: ['sin_fix_gps'],
+    scanned_at_device: new Date(inicio.recorded_at_device.getTime() - ms), ...cambios,
+  });
+
+  it('distingue la primera posición posterior de la evidencia tomada al marcar', () => {
+    const mapa = construirMapaRecorrido(entrada({
+      puntos, coordenadas, traza: [inicio], escaneos: [alMarcar(14_100)],
+    }));
+    expect(mapa.contextoGpsInicial).toEqual({ numero: 1, segundos: 14.1, distanciaM: 9, precisionM: 2 });
+    expect(mapa.escaneosGpsSinPosicion).toBe(1);
+    expect(mapa.escaneosDesviados).toHaveLength(0);
+  });
+
+  it.each([
+    [alMarcar(15_001)], [alMarcar(0)], [alMarcar(-1)], [alMarcar(600, { signed: false })],
+    [alMarcar(600, { guard_id: 'otro' })], [alMarcar(600, { device_id: null })],
+    [alMarcar(600, { anomalies: ['sin_fix_gps', 'reloj_desfasado'] })],
+    [alMarcar(600), alMarcar(300)], [alMarcar(600), alMarcar(-100, { device_id: 'otro' })],
+  ])('omite contexto ambiguo, antiguo o de otra sesión %#', (...escaneos) => {
+    expect(construirMapaRecorrido(entrada({
+      puntos, coordenadas, traza: [inicio], escaneos,
+    })).contextoGpsInicial).toBeUndefined();
+  });
+
+  it.each([0.0004, 2])('cuenta por separado las posiciones dudosas sin deformar el plano (%s)', salto => {
+    const base = entrada({ puntos, coordenadas });
+    const mapa = construirMapaRecorrido({ ...base, escaneos: [escaneo('cp-1', {
+      latitude: String(RECINTO.lat + salto), longitude: String(RECINTO.lng),
+      anomalies: ['gps_impreciso', 'reloj_desfasado'],
+    })] });
+    expect(mapa.escaneosGpsImprecisos).toBe(1);
+    expect(mapa.escaneosGpsSinPosicion).toBe(0);
+    expect(mapa.escaneosDesviados).toEqual([]);
+    expect(mapa.escaneosFueraDelPlano).toEqual([]);
+    expect(mapa.encuadre).toEqual(construirMapaRecorrido(base).encuadre);
+  });
 
   it('marca el escaneo fuera de radio en su posición real y mide la desviación', () => {
     const mapa = construirMapaRecorrido(

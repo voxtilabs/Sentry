@@ -8,6 +8,7 @@ export interface RondaInformable {
   routeName: string;
   status: string;
   scheduledStartAt: string;
+  startedAt?: string | null;
   /**
    * Cumplimiento de la ronda, 0-100. `null` mientras no se cerro: una ronda en
    * curso no tiene un porcentaje que mostrar todavia.
@@ -17,6 +18,7 @@ export interface RondaInformable {
    * lo que faltaba era no tirarlo al armar esta lista.
    */
   compliancePct?: number | null;
+  reportPending?: boolean;
   timezone?:string;
 }
 
@@ -162,13 +164,14 @@ export function InformesPanel({
         <ul className="informes-lista">
           {rondas.map((ronda) => {
             const abierto = anexo.fase !== 'cerrado' && anexo.patrolId === ronda.id;
+            const preliminar = ['en_curso', 'pausada', 'pendiente'].includes(ronda.status);
             return (
               <li className="informes-fila" key={ronda.id}>
                 <div className="informes-datos">
                   <strong>{ronda.siteName}</strong>
                   <span>{ronda.routeName}</span>
                   <small>
-                    {fecha(ronda.scheduledStartAt,ronda.timezone)} ·{' '}
+                    {ronda.startedAt ? 'Inicio' : 'Programada'} {fecha(ronda.startedAt ?? ronda.scheduledStartAt,ronda.timezone)} ·{' '}
                     {ESTADO_TEXTO[ronda.status] ?? ronda.status}
                     {/*
                       * El cumplimiento va aca y NO con semaforo de colores: el
@@ -189,16 +192,22 @@ export function InformesPanel({
                   </small>
                 </div>
                 <div className="informes-acciones">
+                  {ronda.reportPending ? (
+                    <span role="status" className="form-note">Recibiendo fotos y respuestas…</span>
+                  ) : <>
                   <a
                     className="informes-descarga"
                     href={`${apiUrl}/reports/patrols/${ronda.id}?photos=true`}
                     // El navegador manda la cookie HttpOnly solo; con fetch no
                     // podriamos leerla ni adjuntarla.
-                    download={`informe-${ronda.id}.pdf`}
+                    download={`informe-${ronda.id}${preliminar ? '-preliminar' : ''}.pdf`}
                   >
-                    PDF con fotos
+                    {preliminar ? 'PDF preliminar con fotos' : 'PDF con fotos'}
                   </a>
-                  <a className="informes-pdf-boton" href={`${apiUrl}/reports/patrols/${ronda.id}?photos=false`} target="_blank" rel="noreferrer">PDF sin fotos</a>
+                  <a className="informes-pdf-boton" href={`${apiUrl}/reports/patrols/${ronda.id}?photos=false`} target="_blank" rel="noreferrer">
+                    {preliminar ? 'PDF preliminar sin fotos' : 'PDF sin fotos'}
+                  </a>
+                  </>}
                   <button
                     className="informes-anexo-boton"
                     type="button"

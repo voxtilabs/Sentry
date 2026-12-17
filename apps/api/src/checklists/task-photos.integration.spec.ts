@@ -6,7 +6,12 @@ import { TenantContextService } from '../database/tenant-context/tenant-context.
 import type { RulesService } from '../rules/rules.service';
 import type { MailQueueService } from '../mail/mail-queue.service';
 import type { EventsStreamService } from '../events-stream/events-stream.service';
-import { SQL_TAREAS_DEL_TURNO } from '../reports/patrol-report.service';
+import { PatrolReportService, SQL_TAREAS_DEL_TURNO } from '../reports/patrol-report.service';
+import { ConfigService } from '@nestjs/config';
+import { BrandingService } from '../branding/branding.service';
+import { OperationsService } from '../operations/operations.service';
+import type { FeatureFlagsService } from '../rules/feature-flags.service';
+import type { MapaRecorridoService } from '../reports/mapa-recorrido.service';
 
 const url = process.env.DATABASE_APP_TEST_URL;
 const conBase = url ? describe : describe.skip;
@@ -22,7 +27,7 @@ conBase('fotos múltiples y versiones contra PostgreSQL con RLS', () => {
   let db: DataSource;
   beforeAll(async () => { db = await new DataSource({ type: 'postgres', url, entities: [] }).initialize(); });
   afterAll(async () => { await db?.destroy(); });
-  async function transaccion(fn: (service: ChecklistsService, runner: QueryRunner) => Promise<void>) {
+  async function transaccion(fn: (service: ChecklistsService, runner: QueryRunner, ctx: TenantContextService) => Promise<void>) {
     const runner = db.createQueryRunner();
     await runner.connect(); await runner.startTransaction();
     try {
@@ -31,7 +36,7 @@ conBase('fotos múltiples y versiones contra PostgreSQL con RLS', () => {
       const service = new ChecklistsService(ctx, {} as MailQueueService,
         { effective: async () => ({ ...DEFAULT_PATROL_RULES, checklistFailureNotify: false }) } as RulesService,
         { publish: () => undefined } as unknown as EventsStreamService);
-      await ctx.run(runner, () => fn(service, runner));
+      await ctx.run(runner, () => fn(service, runner, ctx));
     } finally { await runner.rollbackTransaction(); await runner.release(); }
   }
   async function foto(runner: QueryRunner, checkpointId = punto) {
@@ -43,10 +48,10 @@ conBase('fotos múltiples y versiones contra PostgreSQL con RLS', () => {
     [id, scanId, patrol, checkpointId, (id + scanId).replaceAll('-', '')]);
     return id;
   }
-  async function plantilla(service: ChecklistsService, runner: QueryRunner) {
+  async function plantilla(service: ChecklistsService, runner: QueryRunner, responseType: 'si_no' | 'ok_falla' = 'si_no') {
     await runner.query(`UPDATE checklist_templates SET is_active=false`);
     const creada = await service.createTemplate({ name: 'Prueba de fotos', siteId: site, items: [{
-      label: '¿Puerta cerrada?', responseType: 'si_no', checkpointId: punto,
+      label: '¿Puerta cerrada?', responseType, checkpointId: punto,
       requiresPhoto: true, photoMinCount: 2, photoMaxCount: 3,
     }] });
     const vista = await service.templateForPatrol(patrol, guard);
@@ -67,6 +72,42 @@ conBase('fotos múltiples y versiones contra PostgreSQL con RLS', () => {
     await runner.query('SAVEPOINT privilegios');
     await expect(runner.query(`UPDATE checklist_response_photos SET position=1`)).rejects.toMatchObject({ code: '42501' });
     await runner.query('ROLLBACK TO SAVEPOINT privilegios');
+  }));
+  it.each([
+    ['si_no', 'no', 'cumplida'],
+    ['ok_falla', 'falla', 'falla'],
+  ] as const)('espera el último envío tras el cierre NFC y cuenta las respuestas %s', async (tipo, valor, estado) => transaccion(async (service, runner, ctx) => {
+    const t = await plantilla(service, runner, tipo);
+    const rules = { effective: async () => ({ ...DEFAULT_PATROL_RULES, reportEvidenceGraceSeconds: 180 }) } as RulesService;
+    const operations = new OperationsService(ctx, rules);
+    const pdf = new PatrolReportService(ctx, rules, new BrandingService(ctx),
+      {} as FeatureFlagsService, {} as MapaRecorridoService, new ConfigService({ EVIDENCE_PATH: '/tmp' }));
+    const reciente = async () => {
+      const lista = await operations.recent({ siteId: site, limit: 50, offset: 0 }, {
+        role: 'ADMIN', sub: 'a0000000-0000-4000-8000-000000000009',
+      });
+      return lista.patrols.find(r => r.id === patrol);
+    };
+    const informe = () => pdf.buildModel(patrol, { incluirAnexo: false });
+    const ids = [await foto(runner), await foto(runner)];
+    await runner.query(`UPDATE patrols SET status='completada', closed_at=now(), guard_flow_completed=false WHERE id=$1`, [patrol]);
+    expect(await reciente()).toMatchObject({ reportPending: true });
+    expect(await informe()).toMatchObject({ evidenciaEnCurso: true, filename: expect.stringMatching(/-preliminar\.pdf$/) });
+    await runner.query('UPDATE patrols SET guard_flow_completed=true WHERE id=$1', [patrol]);
+    expect(await reciente()).toMatchObject({ reportPending: true });
+    expect((await informe()).evidenciaEnCurso).toBe(true);
+    // El plazo acota la espera cuando se dejan tareas sin completar.
+    await runner.query("UPDATE patrols SET closed_at=now()-interval '185 seconds' WHERE id=$1", [patrol]);
+    expect(await reciente()).toMatchObject({ reportPending: false });
+    expect((await informe()).evidenciaEnCurso).toBeFalsy();
+    await runner.query('UPDATE patrols SET closed_at=now() WHERE id=$1', [patrol]);
+    const resultado = await service.saveResponses(patrol, guard, { responses: [{ itemId: t.itemId, value: valor, photoIds: ids }] });
+    expect(resultado.results[0]?.status).toBe('aplicado');
+    expect(await reciente()).toMatchObject({ reportPending: false });
+    const final = await informe();
+    expect(final.evidenciaEnCurso).toBeFalsy();
+    expect(final.filename).not.toContain('preliminar');
+    expect(final.tareas).toMatchObject([{ estado }]);
   }));
   it('la foto de otro punto no satisface el mínimo aunque pertenezca a la misma ronda', async () => transaccion(async (service, runner) => {
     const t = await plantilla(service, runner);

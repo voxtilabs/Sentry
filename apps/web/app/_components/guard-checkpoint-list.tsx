@@ -10,6 +10,7 @@ import {
 } from './guard-escaneo-modelo';
 import {
   describirAnomalia,
+  soloGpsIncierto,
   puntoExigeFoto,
   type EstadoRonda,
   type PoliticaFoto,
@@ -274,7 +275,8 @@ function Punto({
   exigeFoto: boolean;
   fotoGuardada: boolean;
 }) {
-  const estado = registro?.estado ?? 'pendiente';
+  const gpsIncierto = registro?.confirmado && registro.estado === 'con_anomalia' && soloGpsIncierto(registro.anomalias);
+  const estado = gpsIncierto ? 'escaneado' : registro?.estado ?? 'pendiente';
   // La deuda es la que quedó escrita al escanear, no la que se calcula ahora: un
   // recinto que abrió mientras tanto no borra una evidencia que faltó.
   const debeFoto = registro
@@ -307,7 +309,7 @@ function Punto({
             </span>
           ) : null}
         </span>
-        {registro?.anomalias.map((codigo) => (
+        {!gpsIncierto && registro?.anomalias.map((codigo) => (
           <small className="guardia-punto-anomalia" key={codigo}>
             {describirAnomalia(codigo)}
           </small>
