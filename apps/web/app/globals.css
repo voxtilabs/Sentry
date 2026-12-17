@@ -271,6 +271,7 @@ a { color: inherit; text-decoration: none; }
 .guardia-vistas-ronda button:disabled { cursor: not-allowed; opacity: .4; }
 .guardia-vistas-ronda button:focus-visible { outline: 3px solid #ffbf47; outline-offset: 1px; }
 
+.guardia-privacidad summary { cursor: pointer; padding: .85rem; font-weight: 650; }
 .guardia-nav-inferior { position: fixed; z-index: 60; right: max(16px, env(safe-area-inset-right)); bottom: max(.65rem, env(safe-area-inset-bottom)); }
 .guardia-nav-circulo {
   display: grid; place-items: center; width: 58px; height: 58px; padding: 0;
@@ -1580,3 +1581,11 @@ html:has(.guardia-nav-inferior) { scroll-padding-bottom: calc(7.5rem + env(safe-
   .dashboard-shell[data-role="GUARDIA"] .topbar:has([role="alert"]) .guard-end-day { max-width: 100%; }
 
 }
+
+/* La foto, la respuesta y su envío son controles consecutivos del mismo punto. */
+.guardia-tareas-punto { max-width: 52rem; margin: 0 0 1rem; }
+.guardia-tarea { display: grid; grid-template-columns: minmax(0, 1fr); gap: .75rem; }
+.guardia-tarea-label { font-weight: 650; margin: .25rem 0 0; overflow-wrap: anywhere; }
+.guardia-tarea-fotos .guardia-nota { margin: 0; }
+.guardia-tarea-fotos .guardia-nota:last-child { margin-top: .55rem; }
+.guardia-tarea .guardia-boton-enviar { width: 100%; }

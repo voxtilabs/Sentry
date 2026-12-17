@@ -161,6 +161,10 @@ const hora = new Intl.DateTimeFormat('es-CL', {
  * reabrir o al recuperar señal.
  */
 
+function nombreDelPunto(nombre: string) {
+  return /^punto\b/i.test(nombre.trim()) ? nombre : `Punto ${nombre}`;
+}
+
 export function GuardShift({ data, apiUrl, offlineSnapshot=false, initialBook=false }: { data: GuardShiftData; apiUrl: string; offlineSnapshot?:boolean; initialBook?: boolean }) {
   useEffect(() => {
     if (!offlineSnapshot) { rememberOfflineRound(data); prepareOfflineScreen(); }
@@ -729,8 +733,8 @@ function Ronda({
     let lectura: ResultadoEscaneoPayload | ResultadoEscaneoQrPayload;
     try {
       lectura = esQr
-        ? await puente.escanearQr(`Punto ${esperado.name}`)
-        : await puente.escanear(`Punto ${esperado.name}`);
+        ? await puente.escanearQr(nombreDelPunto(esperado.name))
+        : await puente.escanear(nombreDelPunto(esperado.name));
     } catch (causa) {
       setFase('inactivo');
       const detalle = describirFalloDeEscaneo(causa);
@@ -807,7 +811,7 @@ function Ronda({
         return registrarCierre(conPunto, cierreProvisional(conPunto, puntos, clientScanId));
       });
       const guardadoSinSenal =
-        `Punto ${destino.name} guardado en el teléfono${esQr ? ' por QR' : ''}.`;
+        `${nombreDelPunto(destino.name)} guardado en el teléfono${esQr ? ' por QR' : ''}.`;
       setAnuncio(`${guardadoSinSenal} El envío es automático.`);
       // Las tareas de este punto también se ofrecen sin señal: se responden, se
       // guardan y suben solas. Se deja pedido ANTES del early return de la foto,
@@ -887,7 +891,7 @@ function Ronda({
         ? `El punto ${respuesta.checkpoint.name} ya estaba marcado` +
           `${respuesta.firstScannedAt ? ` a las ${hora.format(new Date(respuesta.firstScannedAt))}` : ''}. ` +
           'Para el informe vale la primera marca.'
-        : `Punto ${respuesta.checkpoint.name} registrado${esQr ? ' por QR' : ''}${conObservacion}. ` +
+        : `${nombreDelPunto(respuesta.checkpoint.name)} registrado${esQr ? ' por QR' : ''}${conObservacion}. ` +
           `${respuesta.progress.scanned} de ${respuesta.progress.expected}.`,
     );
     const tieneFoto = original?.fotoSubida || fotosGuardadas.has(evidencia.clientScanId);
@@ -898,7 +902,7 @@ function Ronda({
       // puntos que exigen foto, que son los que más importan.
       pedirFotoDelPunto(
         evidencia,
-        `Punto ${respuesta.checkpoint.name} registrado${esQr ? ' por QR' : ''}${conObservacion}. ` +
+        `${nombreDelPunto(respuesta.checkpoint.name)} registrado${esQr ? ' por QR' : ''}${conObservacion}. ` +
           'Ahora fotografía el acceso.',
       );
       return;
@@ -944,7 +948,7 @@ function Ronda({
      * guardia ya apreto el boton.
      */
     void puente.pedirPermiso('camara', true).catch(() => undefined);
-    setAnuncio(anuncioPropio ?? `Punto ${pendiente.nombre} registrado. Ahora fotografía el acceso.`);
+    setAnuncio(anuncioPropio ?? `${nombreDelPunto(pendiente.nombre)} registrado. Ahora fotografía el acceso.`);
   }
 
   /**

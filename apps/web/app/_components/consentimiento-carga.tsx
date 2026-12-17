@@ -42,9 +42,11 @@ import { ConsentimientoPuerta } from './consentimiento-puerta';
  */
 export async function ConsentimientoTrabajador({
   apiUrl,
+  soloPrimerIngreso,
   children,
 }: {
   apiUrl?: string;
+  soloPrimerIngreso?: boolean;
   children?: ReactNode;
 }) {
   const publica = apiUrl ?? process.env.NEXT_PUBLIC_API_URL ?? '/api';
@@ -53,7 +55,7 @@ export async function ConsentimientoTrabajador({
   const clave = claveDeAviso((await cookies()).get('sentrycore_access')?.value, aviso?.policy?.version);
 
   return (
-    <ConsentimientoPuerta key={clave ?? aviso?.policy?.version} clave={clave} avisoInicial={aviso} apiUrl={publica}>
+    <ConsentimientoPuerta key={clave ?? aviso?.policy?.version} soloPrimerIngreso={soloPrimerIngreso} clave={clave} avisoInicial={aviso} apiUrl={publica}>
       {children}
     </ConsentimientoPuerta>
   );
