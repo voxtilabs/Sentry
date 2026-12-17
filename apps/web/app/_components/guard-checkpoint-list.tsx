@@ -1,5 +1,6 @@
 'use client';
 
+import { useEffect, useRef } from 'react';
 import {
   BOTON_QR_PRINCIPAL,
   BOTON_QR_RESPALDO,
@@ -94,6 +95,14 @@ export function GuardCheckpointList({
   /** Los que ya se dejaron para el final, para decirlo en la lista. */
   saltados?: readonly string[];
 }) {
+  const acciones = useRef<HTMLElement>(null);
+  useEffect(() => {
+    // A texto ampliado el botón cambia de altura al iniciar la lectura.
+    // Mantener también Cancelar a la vista sin mover una tarea o una cámara.
+    if (fase === 'escaneando') {
+      acciones.current?.querySelector('.guardia-cancelar')?.scrollIntoView({ block: 'nearest' });
+    }
+  }, [fase]);
   const total = puntos.length;
   const hechos = puntos.filter((punto) => registros[punto.id] !== undefined).length;
   // `esperandoFoto` entra acá y no en cada botón: apagar el camino de marcado
@@ -103,7 +112,7 @@ export function GuardCheckpointList({
   const soloQr = opciones.modo === 'solo-qr';
 
   return (
-    <section className="guardia-ronda" aria-labelledby="guardia-destino">
+    <section ref={acciones} className="guardia-ronda" aria-labelledby="guardia-destino">
       {/*
         * Un recorrido libre (#231) no tiene puntos: decirle "Punto 0 de 0 ·
         * Ronda completa" al guardia que acaba de salir a caminar es mentirle
@@ -121,7 +130,7 @@ export function GuardCheckpointList({
           <p className="guardia-progreso">
             Punto {siguiente?.position ?? total} de {total}
           </p>
-          <h2 className="guardia-destino" id="guardia-destino">
+          <h2 className="guardia-destino" id="guardia-destino" data-largo={siguiente?.name.split(/\s+/).some(palabra => palabra.length > 11)}>
             {siguiente ? siguiente.name : esperandoFoto || esperandoTareas ? 'Completa la evidencia del último punto' : 'Ronda completa'}
           </h2>
         </>
@@ -189,7 +198,7 @@ export function GuardCheckpointList({
       ) : null}
 
       {fase === 'escaneando' || fase === 'escaneando-qr' ? (
-        <button className="guardia-boton-secundario ancho" type="button" onClick={onCancelar}>
+        <button className="guardia-boton-secundario ancho guardia-cancelar" type="button" onClick={onCancelar}>
           {fase === 'escaneando-qr' ? 'Cerrar la cámara' : 'Cancelar escaneo'}
         </button>
       ) : null}

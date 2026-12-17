@@ -1667,3 +1667,10 @@ html:has(.guardia-nav-inferior) { scroll-padding-bottom: calc(7.5rem + env(safe-
   clip-path: inset(50%);
   overflow: hidden;
 }
+@media (max-width: 480px) {
+  .dashboard-shell[data-role="GUARDIA"] .guardia-destino[data-largo="true"] {
+    font-size: 1.13rem;
+    hyphens: auto;
+  }
+  .dashboard-shell[data-role="GUARDIA"] .guardia-ronda .guardia-cancelar { scroll-margin-block-end: .6rem; }
+}
