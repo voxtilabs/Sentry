@@ -6,6 +6,7 @@ import { operationRequest, operationError } from './operations-client';
 import { openStaffCompany, STAFF_COMPANY_CHANGE_KEY } from './company-navigation';
 import { staffViewQuery, supervisorSiteView } from './panel-navigation';
 import { useSummaryGroups } from './supervisor-summary-groups';
+import { DeleteSite } from './delete-site';
 import { SiteGuardCode, useSiteGuardCodes } from './site-guard-codes';
 import { staffCompanyLabel, staffSiteLabel } from './staff-site-labels';
 
@@ -113,20 +114,22 @@ export function CompanySwitcher({ role, activeView, siteId, webSupervisor, overv
   </div>;
 }
 
+type EditableSite = { id: string; name: string; branchName: string; address: string; createdByMe: boolean };
+
 export function StaffSites({ apiUrl, siteId }: { apiUrl: string; siteId?: string | undefined }) {
   const { codes, codeError } = useSiteGuardCodes(apiUrl);
   const { data, error, setError } = useStaffPortfolio(apiUrl);
   const [busy, setBusy] = useState('');
   const current = data?.companies.find(company => company.tenantId === data.currentTenantId);
-  const [editable, setEditable] = useState<{ id: string; name: string; branchName: string; address: string }>();
+  const [editable, setEditable] = useState<EditableSite>();
   useEffect(() => {
     if (!siteId) return;
     const controller = new AbortController();
-    type Detail = { id: string; name: string; branchName: string; address: string };
-    void operationRequest<Detail[]>(`${apiUrl}/supervisor/sites`, 'GET', undefined, controller.signal)
-      .then(sites => setEditable(sites.find(site => site.id === siteId))).catch(() => undefined);
+    void operationRequest<EditableSite[]>(`${apiUrl}/supervisor/sites`, 'GET', undefined, controller.signal)
+      .then(sites => { if (!controller.signal.aborted) setEditable(sites.find(site => site.id === siteId)); })
+      .catch(() => { if (!controller.signal.aborted) setError('No se pudo consultar la instalación. Actualiza la página para volver a intentarlo.'); });
     return () => controller.abort();
-  }, [apiUrl, siteId]);
+  }, [apiUrl, siteId, setError]);
   const companies = siteId
     ? data?.companies.filter(company => company.tenantId === data.currentTenantId && company.sites.some(site => site.id === siteId))
     : data?.companies;
@@ -186,9 +189,14 @@ export function StaffSites({ apiUrl, siteId }: { apiUrl: string; siteId?: string
                 <SiteGuardCode code={codes.get(site.id)} />
               </div>
               <div className="row-actions">
+                {!siteId && company.role === 'SUPERVISOR' &&
+                  <button type="button" className="secondary-button" disabled={!!busy} onClick={() => void open(company, site.id, 'recintos')}>Administrar</button>}
                 <button type="button" className="secondary-button" disabled={!!busy} onClick={() => void open(company, site.id, 'terreno')}>Puntos y etiquetas</button>
                 <button type="button" className="secondary-button" disabled={!!busy} onClick={() => void open(company, site.id, 'monitoreo')}>Seguimiento en vivo</button>
                 <button type="button" className="primary-button" disabled={!!busy} onClick={() => void open(company, site.id, 'informes')}>Informes</button>
+                {siteId === site.id && editable?.id === site.id && editable.createdByMe && current?.role === 'SUPERVISOR' &&
+                  <DeleteSite apiUrl={apiUrl} site={editable} supervisor disabled={!!busy}
+                    onDeleted={() => window.location.replace(staffViewQuery('recintos'))} />}
               </div>
             </article>)}
           </div>;

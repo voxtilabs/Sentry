@@ -3,6 +3,7 @@
 import { DEFAULT_PATROL_RULES } from '@sentrycore/shared';
 
 import { escribirJson, leerJson } from './guard-storage';
+import { incidenciaRonda, pasoRonda } from './guard-scan-trace';
 import { ensureFreshSession } from './use-session-refresh';
 import { reflejarEnColaNativa } from './guard-native-outbox';
 import { fijarServerId } from './guard-photo-store';
@@ -154,10 +155,11 @@ function cargar(): OperacionEnCola[] {
   return cola;
 }
 
-function guardar(siguiente: OperacionEnCola[]): void {
+function guardar(siguiente: OperacionEnCola[]): boolean {
   cola = siguiente;
-  escribirJson(CLAVE_COLA, siguiente);
+  const persistida = escribirJson(CLAVE_COLA, siguiente);
   notificar();
+  return persistida;
 }
 
 export function estadoCola(): EstadoCola {
@@ -199,12 +201,20 @@ export function encolar(operacion: {
   patrolId?: string;
   payload: Record<string, unknown>;
 }, apiUrl = urlApi): void {
+  if (cargar().some(item => item.clientId === operacion.clientId)) return;
   const queuedAt = new Date().toISOString();
-  guardar([
+  const persistida = guardar([
     ...cargar(),
     { ...operacion, queuedAt, intentos: 0, estado: 'pendiente' },
   ]);
-  void reflejarEnColaNativa(apiUrl, { ...operacion, queuedAt }).catch(() => undefined);
+  const respaldo = reflejarEnColaNativa(apiUrl, { ...operacion, queuedAt }).catch(() => false);
+  if (persistida === false) {
+    void respaldo.then(guardada => {
+      if (!guardada && cargar().some(p => p.clientId === operacion.clientId && p.estado === 'pendiente')) {
+        incidenciaRonda(apiUrl, 'memoria');
+      }
+    });
+  }
   programar(ESPERA_BASE_MS);
 }
 
@@ -245,6 +255,7 @@ export function iniciarAutoSync(apiUrl: string): () => void {
     void sincronizar(apiUrl);
   };
   const alVolverAlFrente = () => {
+    pasoRonda(document.visibilityState === 'visible' ? 'visible' : 'oculta');
     if (document.visibilityState === 'visible') void sincronizar(apiUrl);
   };
 
@@ -303,6 +314,7 @@ async function ejecutarSincronizacion(apiUrl: string): Promise<void> {
   } catch (causa) {
     fallos += 1;
     ultimoFallo = causa instanceof Error ? causa.message : 'fallo_desconocido';
+    incidenciaRonda(apiUrl, 'sin_acuse', Number(/^sync_([0-9]{3})$/.exec(ultimoFallo)?.[1]));
     programar(espera());
   } finally {
     sincronizando = false;
@@ -360,7 +372,28 @@ async function empujar(
   if (!respuesta.ok) throw new Error(`sync_${respuesta.status}`);
 
   const cuerpo = (await respuesta.json()) as { results?: VeredictoSync[] };
-  const veredictos = cuerpo.results ?? [];
+  if (!Array.isArray(cuerpo?.results)) throw new Error('sync_sin_acuses');
+  // Una respuesta tardía nunca puede confirmar operaciones incorporadas durante el envío.
+  const porId = new Map<string, VeredictoSync | null>();
+  for (const item of cuerpo.results) {
+    if (!item || typeof item.clientId !== 'string') continue;
+    porId.set(item.clientId, porId.has(item.clientId) ? null : item);
+  }
+  const veredictos: VeredictoSync[] = [];
+  for (const { clientId } of operaciones) {
+    const item = porId.get(clientId);
+    if (!item) continue;
+    if (item.status === 'rechazado') {
+      veredictos.push({ clientId, status: 'rechazado',
+        ...(typeof item.reason === 'string' ? { reason: item.reason } : {}) });
+    } else if ((item.status === 'aplicado' || item.status === 'duplicado')
+        && typeof item.serverId === 'string' && item.serverId.trim()
+        && (item.checkpointId === undefined || typeof item.checkpointId === 'string')
+        && (item.patrolClosed === undefined || typeof item.patrolClosed === 'boolean')) {
+      veredictos.push(item);
+    }
+  }
+  if (!veredictos.length) throw new Error('sync_sin_acuses');
   const eventos = new Set(operaciones.filter(operacion => operacion.type === 'event').map(operacion => operacion.clientId));
   // Persiste el enlace de las fotos de novedades antes de retirar el evento de la cola.
   await Promise.all(veredictos.map(async ({ clientId, serverId, status }) => {
@@ -368,6 +401,9 @@ async function empujar(
   }));
   ultimoEnvioAt = new Date().toISOString();
   aplicarVeredictos(veredictos);
+  pasoRonda('acuses');
+  if (veredictos.some(v => v.status === 'rechazado')) incidenciaRonda(apiUrl, 'rechazo');
+  if (veredictos.length !== operaciones.length) incidenciaRonda(apiUrl, 'sin_acuse');
 }
 
 function aplicarVeredictos(veredictos: readonly VeredictoSync[]): void {
@@ -454,7 +490,10 @@ export async function enviarEscaneo(
   patrolId: string,
   payload: PayloadEscaneo,
 ): Promise<Envio<RespuestaEscaneo>> {
-  const encolarEste = () => {
+  const encolarEste = (status?: number) => {
+    if (sinRed()) pasoRonda('sin_red');
+    else incidenciaRonda(apiUrl, 'sin_acuse', status);
+    pasoRonda('en_cola');
     encolar({ clientId: payload.clientScanId, type: 'scan', patrolId, payload }, apiUrl);
     return { clase: 'encolado' as const };
   };
@@ -462,6 +501,7 @@ export async function enviarEscaneo(
 
   let respuesta: Response;
   try {
+    pasoRonda('envio');
     respuesta = await pedirApi(apiUrl, `/guard/patrols/${patrolId}/scans`, {
       signal: AbortSignal.timeout(4_000),
       method: 'POST',
@@ -473,20 +513,28 @@ export async function enviarEscaneo(
   }
 
   if (respuesta.ok) {
-    try { return { clase: 'confirmado', respuesta: (await respuesta.json()) as RespuestaEscaneo }; }
-    catch { return encolarEste(); }
+    const dato = await respuesta.json().catch(() => null) as RespuestaEscaneo | null;
+    if (!dato || dato.patrol?.id !== patrolId || typeof dato.patrol.status !== 'string'
+        || typeof dato.checkpoint?.id !== 'string' || !dato.checkpoint.id
+        || typeof dato.checkpoint.name !== 'string' || !Array.isArray(dato.anomalies)
+        || !Array.isArray(dato.progress?.missedCheckpointIds) || !Number.isFinite(dato.progress.pct)
+        || typeof dato.scanId !== 'string' || !dato.scanId) return encolarEste(respuesta.status);
+    pasoRonda('confirmado');
+    return { clase: 'confirmado', respuesta: dato };
   }
-  // Un 404 de la entrada HTTP puede llegar cuando la API pierde su ruta. El
-  // 404 JSON de la API sigue indicando que la etiqueta o la ronda no existen.
-  const tipo = respuesta.headers.get('content-type') ?? '';
-  const rutaNoDisponible = respuesta.status === 404 && /^text\/(html|plain)\b/i.test(tipo);
-  if (rutaNoDisponible || [401, 408, 429].includes(respuesta.status) || respuesta.status >= 500) {
-    return encolarEste();
+  if ([401, 408, 429].includes(respuesta.status) || respuesta.status >= 500) return encolarEste(respuesta.status);
+
+  // Una página de error del proxy no es una decisión de negocio sobre el NFC.
+  const error = await respuesta.json().catch(() => null) as { message?: unknown } | null;
+  if (typeof error?.message === 'string' && error.message.trim()) {
+    incidenciaRonda(apiUrl, 'rechazo', respuesta.status);
+    return { clase: 'rechazado', mensaje: error.message };
   }
-  return {
-    clase: 'rechazado',
-    mensaje: await mensajeDeError(respuesta, 'No pudimos registrar el punto.'),
-  };
+  if (Array.isArray(error?.message) && error.message.length) {
+    incidenciaRonda(apiUrl, 'rechazo', respuesta.status);
+    return { clase: 'rechazado', mensaje: 'La lectura tiene datos inválidos. Vuelve a escanear.' };
+  }
+  return encolarEste(respuesta.status);
 }
 
 export async function enviarNovedad(
@@ -614,10 +662,10 @@ async function subirFoto(
   try {
     const respuesta = await pedirApi(apiUrl, ruta, { method: 'POST', body: cuerpo, signal: AbortSignal.timeout(25_000) });
     if (!respuesta.ok) return { ok: false };
-    // Un cuerpo ilegible no convierte una subida buena en mala: el servidor ya
-    // tiene la foto. Lo que se pierde es el id, y quien lo necesita lo espera.
+    // No soltar el archivo local si el proxy respondió 200 sin el acuse de la foto.
     const cuerpoJson = (await respuesta.json().catch(() => null)) as { id?: string } | null;
-    return cuerpoJson?.id ? { ok: true, photoId: cuerpoJson.id } : { ok: true };
+    return typeof cuerpoJson?.id === 'string' && cuerpoJson.id.trim()
+      ? { ok: true, photoId: cuerpoJson.id } : { ok: false };
   } catch {
     return { ok: false };
   }

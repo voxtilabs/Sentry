@@ -26,6 +26,7 @@ import {
   type Criticidad,
   type PayloadNovedad,
 } from './guard-outbox';
+import { incidenciaRonda, pasoRonda } from './guard-scan-trace';
 import { GuardTareasPunto } from './guard-tareas-punto';
 import { useRecuperarTareasGuardadas } from './guard-tareas-recuperacion';
 import { useTrazaEnVivo } from './use-guard-traza';
@@ -477,9 +478,16 @@ function Ronda({
   useEffect(() => {
     if (plantillaLista) return;
     const retry = () => setReintentoPlantilla(i => i + 1);
+    const visible = () => { if (document.visibilityState === 'visible') retry(); };
+    const timer = errorPlantilla ? window.setTimeout(visible, Math.min(60_000, 5000 * 2 ** reintentoPlantilla)) : undefined;
     window.addEventListener('online', retry);
-    return () => window.removeEventListener('online', retry);
-  }, [plantillaLista]);
+    document.addEventListener('visibilitychange', visible);
+    return () => {
+      window.clearTimeout(timer);
+      window.removeEventListener('online', retry);
+      document.removeEventListener('visibilitychange', visible);
+    };
+  }, [plantillaLista, errorPlantilla, reintentoPlantilla]);
 
   // Al montar (o al reabrir tras cerrar el WebView), rehidrata las fotos que
   // quedaron sin subir: las que ya tienen id de servidor se reintentan ahora, y
@@ -705,6 +713,7 @@ function Ronda({
     const esQr = metodo === 'qr';
 
     setErrorEscaneo(undefined);
+    pasoRonda('lector');
     setFase(esQr ? 'escaneando-qr' : 'escaneando');
     setAnuncio(
       esQr
@@ -721,7 +730,10 @@ function Ronda({
       setFase('inactivo');
       const detalle = describirFalloDeEscaneo(causa);
       setAnuncio(detalle ?? 'Escaneo cancelado.');
-      if (detalle !== undefined) setErrorEscaneo(detalle);
+      if (detalle !== undefined) {
+        incidenciaRonda(apiUrl, 'lector_error');
+        setErrorEscaneo(detalle);
+      }
       return;
     }
 
@@ -736,6 +748,7 @@ function Ronda({
       return;
     }
 
+    pasoRonda('leido');
     setFase('enviando');
     setAnuncio('Registrando el punto…');
 
@@ -752,8 +765,9 @@ function Ronda({
       ...(lectura.accuracyM === undefined ? {} : { accuracyM: lectura.accuracyM }),
       ...(lectura.deviceId === undefined ? {} : { deviceId: lectura.deviceId }),
       ...(lectura.signature === undefined ? {} : { signature: lectura.signature }),
-    });
-    setFase('inactivo');
+    }).catch(() => ({
+      clase: 'rechazado' as const, mensaje: 'No se pudo guardar la lectura. Vuelve a escanear.',
+    })).finally(() => setFase('inactivo'));
 
     if (envio.clase === 'rechazado') {
       setErrorEscaneo(envio.mensaje);
@@ -788,8 +802,8 @@ function Ronda({
         return registrarCierre(conPunto, cierreProvisional(conPunto, puntos, clientScanId));
       });
       const guardadoSinSenal =
-        `Punto ${destino.name} guardado sin señal${esQr ? ' por QR' : ''}.`;
-      setAnuncio(`${guardadoSinSenal} Se sube solo cuando vuelva.`);
+        `Punto ${destino.name} guardado en el teléfono${esQr ? ' por QR' : ''}.`;
+      setAnuncio(`${guardadoSinSenal} El envío es automático.`);
       // Las tareas de este punto también se ofrecen sin señal: se responden, se
       // guardan y suben solas. Se deja pedido ANTES del early return de la foto,
       // así el panel aparece apenas la foto del acceso se resuelva.

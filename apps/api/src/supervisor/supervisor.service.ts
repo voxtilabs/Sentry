@@ -326,6 +326,7 @@ export class SupervisorService {
         id: string;
         name: string;
         branch_name: string;
+        created_by_me: boolean;
         // NOT NULL en la migracion 1722524400000-CreateDemoDomain.
         address: string;
         timezone: string;
@@ -333,7 +334,9 @@ export class SupervisorService {
         longitude: string | null;
       }>
     >(
-      `SELECT s.id, s.name, s.branch_name, s.address, s.timezone, s.latitude, s.longitude
+      `SELECT s.id, s.name, s.branch_name, s.address, s.timezone, s.latitude, s.longitude,
+         EXISTS (SELECT 1 FROM audit_log a WHERE a.tenant_id=s.tenant_id AND a.entity_id=s.id
+           AND a.actor_id=$1 AND a.entity_type='site' AND a.action='recinto.creado') AS created_by_me
        FROM supervisor_sites ss
        JOIN sites s ON s.tenant_id = ss.tenant_id AND s.id = ss.site_id
        WHERE ss.supervisor_id = $1 AND s.is_active
@@ -345,6 +348,7 @@ export class SupervisorService {
       name: f.name,
       branchName: f.branch_name,
       address: f.address,
+      createdByMe: f.created_by_me,
       timezone: f.timezone,
       // numeric llega como texto desde el driver; el mapa necesita numeros.
       latitude: f.latitude === null ? null : Number(f.latitude),

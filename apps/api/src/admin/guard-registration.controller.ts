@@ -1,5 +1,5 @@
 import { Transform } from 'class-transformer';
-import { Body,Controller,Param,ParseUUIDPipe,Patch,Post,Req } from '@nestjs/common';
+import { Body,Controller,Delete,Param,ParseUUIDPipe,Patch,Post,Req } from '@nestjs/common';
 import { IsString,IsUUID,Length } from 'class-validator';
 import { randomBytes,randomUUID } from 'node:crypto';
 import type { Request } from 'express';
@@ -23,10 +23,12 @@ export class GuardRegistrationController{
  constructor(private readonly admin:AdminService,private readonly ops:OperationsService,private readonly personal:GuardPersonalService,private readonly audit:AuditService){}
  @Post('sites') @Permissions('shifts:manage')
  async createSite(@Body() input: CreateSiteDto, @Req() req: Request & { user: AuthenticatedUser }) {
-  const result = await this.admin.createSite(input, req.user.sub);
-  await this.audit.record({ actorId: req.user.sub, actorLabel: req.user.role,
-    action: 'recinto.creado', entityType: 'site', entityId: result.id, summary: 'Recinto creado y asignado al supervisor' });
-  return result;
+  return this.admin.createSite(input, req.user.sub);
+ }
+ @Delete('sites/:id') @Permissions('shifts:manage')
+ async deleteSite(@Param('id', ParseUUIDPipe) id: string, @Req() req: Request & { user: AuthenticatedUser }) {
+  await this.ops.site(id, req.user);
+  return this.admin.deleteSite(id, { actorId: req.user.sub, supervisorId: req.user.sub });
  }
  @Patch('sites/:id') @Permissions('shifts:manage')
  async updateSite(@Param('id', ParseUUIDPipe) id: string, @Body() input: UpdateSiteDto,

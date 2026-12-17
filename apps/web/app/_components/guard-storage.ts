@@ -25,12 +25,13 @@ export function leerJson<T>(clave: string, porDefecto: T): T {
   }
 }
 
-export function escribirJson(clave: string, valor: unknown): void {
-  if (typeof window === 'undefined') return;
+export function escribirJson(clave: string, valor: unknown): boolean {
+  if (typeof window === 'undefined') return false;
   try {
     window.localStorage.setItem(clave, JSON.stringify(valor));
+    return true;
   } catch {
-    // Cuota llena o almacenamiento bloqueado: se continúa sin persistencia.
+    return false;
   }
 }
 

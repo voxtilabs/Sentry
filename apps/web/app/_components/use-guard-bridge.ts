@@ -11,6 +11,7 @@ import type {
   Permiso,
   ResultadoPermisoPayload,
 } from '../_lib/bridge/protocol';
+import { equipoDeRonda } from './guard-scan-trace';
 import { conectarLector } from './guard-conexion-lector';
 import { crearClientePuente } from '../_lib/bridge/web-client';
 import {
@@ -251,6 +252,7 @@ export function useGuardBridge(apiUrl?: string): PuenteGuardia {
       setSoportaRutaOffline(estado.info.protocolo.minor >= 1);
       setSoportaVisitas(estado.info.protocolo.minor >= 6);
       const { dispositivo } = estado.info;
+      equipoDeRonda(estado.info.app.version, dispositivo.nivelApiAndroid);
 
       /*
        * Las capacidades se publican ANTES de mirar la antena. Antes de #227 un

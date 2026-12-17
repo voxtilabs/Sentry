@@ -14,7 +14,13 @@ async function clienteNativo() {
       ? conexion
       : undefined)
     .catch(() => undefined);
-  return preparada;
+  const cliente = await preparada;
+  if (!cliente) {
+    // La primera inyección de WebView puede llegar tarde. No memorizar un fallo.
+    conexion.desconectar();
+    preparada = undefined;
+  }
+  return cliente;
 }
 
 /**

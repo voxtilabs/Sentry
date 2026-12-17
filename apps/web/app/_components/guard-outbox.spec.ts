@@ -19,7 +19,7 @@ function idsEnviados(init?: RequestInit): string[] {
 }
 
 const aceptados = (ids: string[]) => new Response(JSON.stringify({ results: ids
-  .map(clientId => ({ clientId, status: 'aplicado' })) }), { status: 201 });
+  .map(clientId => ({ clientId, status: 'aplicado', serverId: clientId })) }), { status: 201 });
 
 beforeEach(async () => {
   jest.resetModules();
@@ -170,4 +170,44 @@ it('el plazo de una marca incluye la espera de otra renovación de sesión', asy
     desbloquear(true);
     timeout.mockRestore();
   }
+});
+
+it.each([200, 400, 403])('guarda el mismo identificador si HTTP %i carece de una respuesta de la API', async status => {
+  const marca = { method: 'nfc' as const, uid: 'tag', clientScanId: id(0) };
+  for (let i = 0; i < 2; i++) {
+    fetchApi.mockResolvedValueOnce(new Response(status === 200 ? '{}' : '<html/>', { status }));
+    expect(await cola.enviarEscaneo('/api', id(7000), marca)).toEqual({ clase: 'encolado' });
+  }
+  expect(cola.estadoCola().pendientes).toBe(1);
+  fetchApi.mockResolvedValueOnce(aceptados([id(0)]));
+  await cola.sincronizar('/api');
+  expect(idsEnviados(fetchApi.mock.calls[2]?.[1])).toEqual([id(0)]);
+});
+
+it('nunca retira una marca por respuesta desconocida, contradictoria, incompleta o de otro lote', async () => {
+  encolarEscaneos(4);
+  fetchApi.mockImplementationOnce(async () => {
+    cola.encolar({ clientId: id(5), type: 'scan', patrolId: id(7000), payload: {} });
+    return Response.json({ results: [
+      { clientId: id(0), status: 'esperando', serverId: id(9) },
+      { clientId: id(1), status: 'aplicado' },
+      { clientId: id(2), status: 'aplicado', serverId: id(8) },
+      { clientId: id(2), status: 'rechazado' },
+      { clientId: id(3), status: 'duplicado', serverId: id(7) },
+      { clientId: id(5), status: 'aplicado', serverId: id(6) },
+    ] });
+  });
+  await cola.sincronizar('/api');
+  expect(cola.estadoCola()).toMatchObject({ pendientes: 4, rechazadas: [] });
+  fetchApi.mockResolvedValueOnce(aceptados([0, 1, 2, 5].map(id)));
+  await cola.sincronizar('/api');
+  expect(idsEnviados(fetchApi.mock.calls[1]?.[1])).toEqual([0, 1, 2, 5].map(id));
+});
+
+it('una respuesta HTML 200 no autoriza borrar la evidencia local', async () => {
+  const foto = new File(['datos'], 'prueba.jpg');
+  fetchApi.mockResolvedValueOnce(new Response('<html>portal</html>'));
+  expect(await cola.subirFotoPunto('/api', id(1), foto, new Date().toISOString())).toBe(false);
+  fetchApi.mockResolvedValueOnce(Response.json({ id: id(2) }));
+  expect(await cola.subirFotoPunto('/api', id(1), foto, new Date().toISOString())).toBe(true);
 });

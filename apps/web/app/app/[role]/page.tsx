@@ -416,6 +416,7 @@ export default async function RoleDashboard({
         {workspace && !workspace.isRoot && <Link className="secondary-button" href="/app/admin?vista=clientes"
           prefetch={false}>Volver a clientes</Link>}
         <SiteManagement
+          focusId={siteId}
           workspace={workspace}
           clients={directory?.clients}
           sites={sites}

@@ -1,6 +1,6 @@
 'use client';
 
-import { FormEvent, useMemo, useState, useTransition } from 'react';
+import { FormEvent, useEffect, useMemo, useState, useTransition } from 'react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { IconPlus, IconX } from '@tabler/icons-react';
@@ -8,6 +8,7 @@ import { IconPlus, IconX } from '@tabler/icons-react';
 import { openStaffCompany } from './company-navigation';
 import { operationError, operationRequest } from './operations-client';
 import type { ClientCompany, ContractorScope } from './trial-company-form';
+import { DeleteSite } from './delete-site';
 import { InstallationTeam } from './installation-team';
 import { HorarioHabilPanel } from './horario-habil-panel';
 import type { TenantSite } from './role-management';
@@ -41,7 +42,8 @@ type Coordinates = [number | null, number | null];
 
 
 export function SiteManagement({
-  sites,
+  sites: initialSites,
+  focusId,
   apiUrl,
   mapTileUrl,
   mapAttribution,
@@ -49,6 +51,7 @@ export function SiteManagement({
   clients = [],
 }: {
   sites: TenantSite[];
+  focusId?: string | undefined;
   apiUrl: string;
   mapTileUrl: string | null;
   mapAttribution: string;
@@ -56,12 +59,16 @@ export function SiteManagement({
   clients?: ClientCompany[];
 }) {
   const router = useRouter();
+  const [removed, setRemoved] = useState<string[]>([]);
+  const sites = useMemo(() => initialSites.filter(site => !removed.includes(site.id)), [initialSites, removed]);
+  const [focus, setFocus] = useState(focusId);
   const { codes, codeError } = useSiteGuardCodes(apiUrl, sites.filter(site => site.isActive).map(site => site.id).join('/'));
   const [pending, startTransition] = useTransition();
   const [message, setMessage] = useState<string | null>(null);
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [checkpoints, setCheckpoints] = useState<Checkpoint[]>([]);
   const [loadingDetail, setLoadingDetail] = useState(false);
+  const [revision, setRevision] = useState(0);
   const [siteCoordinates, setSiteCoordinates] = useState<Coordinates>([null, null]);
   const [siteEditCoordinates, setSiteEditCoordinates] = useState<Coordinates>([null, null]);
   const [checkpointCoordinates, setCheckpointCoordinates] = useState<Coordinates>([null, null]);
@@ -69,7 +76,7 @@ export function SiteManagement({
   const [creating, setCreating] = useState(false);
   const [savingSite, setSavingSite] = useState(false);
   const [siteError, setSiteError] = useState('');
-  const [destination, setDestination] = useState<{ id: string; name: string; slug: string }>();
+  const [destination, setDestination] = useState<{ id: string; name: string; slug: string; siteId: string }>();
   const [opening, setOpening] = useState(false);
   const siteTargets = workspace ? [
     { id: workspace.rootId, name: workspace.rootName, slug: workspace.rootSlug },
@@ -85,6 +92,12 @@ export function SiteManagement({
       `${site.name} ${site.branchName} ${site.address}`.toLocaleLowerCase('es').includes(query)));
   }, [visibleSites, search]);
   const located = visibleSites.filter(site => site.latitude !== null && site.longitude !== null);
+
+  useEffect(() => {
+    if (!focus || !visibleSites.some(site => site.id === focus)) return;
+    document.getElementById('installation-' + focus)?.focus();
+    setFocus(undefined);
+  }, [focus, visibleSites]);
 
   async function createSite(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -105,7 +118,7 @@ export function SiteManagement({
     }
     setSavingSite(true);
     try {
-      await operationRequest(`${apiUrl}/admin/sites${company ? '/contractor' : ''}`, 'POST', {
+      const created = await operationRequest<{ id: string }>(`${apiUrl}/admin/sites${company ? '/contractor' : ''}`, 'POST', {
         ...(company ? { companyId: company.id } : {}),
         branchName: String(data.get('branchName') ?? '').trim() || 'General',
         name: data.get('name'),
@@ -117,9 +130,11 @@ export function SiteManagement({
       form.reset();
       setSiteCoordinates([null, null]);
       setCreating(false);
+      setSearch('');
+      if (!company || company.id === workspace?.currentId) setFocus(created.id);
       if (workspace && company) {
         setMessage(`Instalación creada en ${company.name}.`);
-        if (company.id !== workspace.currentId) setDestination(company);
+        if (company.id !== workspace.currentId) setDestination({ ...company, siteId: created.id });
       } else {
         setMessage('Recinto creado. Ya puedes cargar sus puntos y horarios.');
       }
@@ -138,34 +153,44 @@ export function SiteManagement({
     try {
       await openStaffCompany(apiUrl, {
         tenantId: destination.id, tenantSlug: destination.slug, tenantName: destination.name, role: 'ADMIN', sites: [],
-      }, workspace?.currentId ?? null);
+      }, workspace?.currentId ?? null, 'recintos', destination.siteId);
     } catch (cause) {
       setSiteError(operationError(cause));
       setOpening(false);
     }
   }
 
-  async function selectSite(site: TenantSite) {
+  function selectSite(site: TenantSite) {
+    setDestination(undefined);
+    if (selectedId !== site.id) setCsv(null);
     setSelectedId(site.id);
     setLoadingDetail(true);
+    setRevision(n => n + 1);
     setMessage(null);
-    setCheckpointCoordinates(
-      [site.latitude, site.longitude],
-    );
-    setSiteEditCoordinates(
-      [site.latitude, site.longitude],
-    );
-    const [pointResponse] = await Promise.all([
-      fetch(`${apiUrl}/admin/sites/${site.id}/checkpoints`, requestOptions()),
-    ]);
-    if (!pointResponse.ok) {
-      setMessage('No pudimos cargar todos los datos del recinto. Revisa tus permisos e intenta nuevamente.');
-      setLoadingDetail(false);
-      return;
-    }
-    setCheckpoints((await pointResponse.json()) as Checkpoint[]);
-    setLoadingDetail(false);
+    setCheckpointCoordinates([site.latitude, site.longitude]);
+    setSiteEditCoordinates([site.latitude, site.longitude]);
   }
+
+  // Al cambiar o eliminar la instalación, una solicitud anterior nunca debe
+  // repoblar el catálogo con puntos o etiquetas de otro recinto.
+  useEffect(() => {
+    if (!selectedId) return;
+    const controller = new AbortController();
+    setLoadingDetail(true);
+    setCheckpoints([]);
+    void operationRequest<Checkpoint[]>(
+      `${apiUrl}/admin/sites/${selectedId}/checkpoints`, 'GET', undefined, controller.signal,
+    ).then(rows => {
+      if (!controller.signal.aborted) setCheckpoints(rows);
+    }).catch(() => {
+      if (controller.signal.aborted) return;
+      setSelectedId(null);
+      setMessage('No pudimos cargar los datos del recinto. Revisa tu conexión y tus permisos.');
+    }).finally(() => {
+      if (!controller.signal.aborted) setLoadingDetail(false);
+    });
+    return () => controller.abort();
+  }, [apiUrl, selectedId, revision]);
 
   async function updateSite(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -196,27 +221,20 @@ export function SiteManagement({
     startTransition(() => router.refresh());
   }
 
-  /*
-   * Eliminar un recinto, no solo darlo de baja.
-   *
-   * Pedido de terreno: se creo uno por error y quedaba para siempre en la lista
-   * de todos. El servidor solo lo deja si NO tiene rondas ni novedades —eso es
-   * evidencia del trabajo de un guardia y no se borra desde un boton—, asi que
-   * aca no se decide nada: se pregunta, se manda, y si el servidor dice que no,
-   * se muestra su motivo, que ya viene con el numero y con la alternativa.
-   */
-  async function deleteSite(site: TenantSite) {
-    const seguro = window.confirm(
-      `¿Eliminar definitivamente el recinto "${site.name}"?\n\n` +
-        'Se borran sus puntos, rutas, horarios y capturas de ronda patrón. Sus etiquetas quedan disponibles para reutilizarlas. No se puede deshacer.\n\n' +
-        'Para conservar rondas operativas, novedades o visitas registradas, usa Dar de baja.',
-    );
-    if (!seguro) return;
-    const response = await jsonRequest(`${apiUrl}/admin/sites/${site.id}`, 'DELETE');
-    if (!response.ok) return setMessage(await responseMessage(response));
-    if (selectedId === site.id) setSelectedId(null);
-    setMessage(`Recinto "${site.name}" eliminado.`);
-    startTransition(() => router.refresh());
+  function siteDeleted(site: TenantSite) {
+    setRemoved(ids => [...ids, site.id]);
+    if (selectedId === site.id) {
+      setSelectedId(null);
+      setCheckpoints([]);
+      setCsv(null);
+    }
+    setDestination(undefined);
+    setSiteError('');
+    setMessage(`Recinto «${site.name}» eliminado definitivamente.`);
+    startTransition(() => {
+      if (focusId === site.id) router.replace('?vista=recintos', { scroll: false });
+      router.refresh();
+    });
   }
 
   async function createCheckpoint(event: FormEvent<HTMLFormElement>) {
@@ -245,9 +263,11 @@ export function SiteManagement({
       body,
     );
     if (!response.ok) return setMessage(await responseMessage(response));
+    if (!form.isConnected) return;
     form.reset();
-    setMessage('Punto creado y etiqueta vinculada.');
-    await selectSite(selected);
+    setCheckpointCoordinates([selected.latitude, selected.longitude]);
+    setMessage(body.tagUid ? 'Punto creado y etiqueta vinculada.' : 'Punto creado.');
+    setRevision(n => n + 1);
   }
 
   async function updateCheckpoint(event: FormEvent<HTMLFormElement>, checkpoint: Checkpoint) {
@@ -264,7 +284,7 @@ export function SiteManagement({
     });
     if (!response.ok) return setMessage(await responseMessage(response));
     setMessage('Punto actualizado.');
-    if (selected) await selectSite(selected);
+    if (selected) setRevision(n => n + 1);
   }
 
   async function toggleCheckpoint(checkpoint: Checkpoint) {
@@ -274,7 +294,7 @@ export function SiteManagement({
       { isActive: !checkpoint.isActive },
     );
     if (!response.ok) return setMessage(await responseMessage(response));
-    if (selected) await selectSite(selected);
+    if (selected) setRevision(n => n + 1);
   }
 
   async function bindTag(event: FormEvent<HTMLFormElement>, checkpoint: Checkpoint) {
@@ -303,12 +323,16 @@ export function SiteManagement({
     const result = (await response.json()) as { imported: number };
     setCsv(null);
     setMessage(`${result.imported} puntos importados correctamente.`);
-    await selectSite(selected);
+    setRevision(n => n + 1);
   }
 
   return (
     <section className="sites-management" id="recintos">
-      {message ? <p className="management-message sticky-message" role="status">{message}</p> : null}
+      {message && <div className="management-message row-actions">
+        <span role="status">{message}</span>
+        <button type="button" aria-label="Cerrar aviso" className="secondary-button" disabled={opening}
+          onClick={() => { setMessage(null); setDestination(undefined); setSiteError(''); }}><IconX size={16} aria-hidden="true" /></button>
+      </div>}
       {destination && <div className="row-actions">
         <button type="button" className="secondary-button" disabled={opening}
           onClick={() => void openDestination()}>Abrir instalaciones de {destination.name}</button>
@@ -376,19 +400,17 @@ export function SiteManagement({
             <section className="branch-group" key={branch}>
               <h4>{branch}<span>{branchSites.length}</span></h4>
               {branchSites.map((site) => (
-                <article className={`management-row${selectedId === site.id ? ' selected-row' : ''}`} key={site.id}>
+                <article id={'installation-' + site.id} tabIndex={-1} className={`management-row${selectedId === site.id ? ' selected-row' : ''}`} key={site.id}>
                   <div>
                     <strong>{site.name}</strong><small>{site.address}</small><small>{site.checkpointCount} puntos · {site.timezone}</small>
                     {site.isActive && <SiteGuardCode code={codes.get(site.id)} />}
                   </div>
                   <span className={`state-chip ${site.isActive ? 'active' : 'suspended'}`}>{site.isActive ? 'Activo' : 'Inactivo'}</span>
                   <div className="row-actions">
-                    <button className="secondary-button" onClick={() => void selectSite(site)}>Administrar</button>
+                    <button className="secondary-button" onClick={() => selectSite(site)}>Administrar</button>
                     <button className="secondary-button" onClick={() => void toggleSite(site)}>{site.isActive ? 'Dar de baja' : 'Reactivar'}</button>
-                    {/* Eliminar va al final y en ultimo lugar visual: dar de
-                        baja es lo que resuelve casi todos los casos, y esto
-                        solo funciona en recintos sin historia. */}
-                    <button className="danger-button" onClick={() => void deleteSite(site)}>Eliminar definitivamente</button>
+                    <DeleteSite apiUrl={apiUrl} site={site} disabled={pending || savingSite || opening}
+                      onDeleted={() => siteDeleted(site)} />
                   </div>
                 </article>
               ))}
@@ -511,7 +533,6 @@ function CheckpointList({ checkpoints, onUpdate, onToggle, onBind }: { checkpoin
 function groupByBranch(sites: TenantSite[]): Array<[string, TenantSite[]]> { const groups = new Map<string, TenantSite[]>(); for (const site of sites) groups.set(site.branchName, [...(groups.get(site.branchName) ?? []), site]); return [...groups.entries()].sort(([a], [b]) => a.localeCompare(b, 'es')); }
 function roundCoordinate(value: number) { return Math.round(value * 1_000_000) / 1_000_000; }
 function coordinatesComplete(value: Coordinates) { return (value[0] === null) === (value[1] === null); }
-function requestOptions(): RequestInit { return { credentials: 'include', cache: 'no-store' }; }
 // El cuerpo es opcional: un DELETE con `body: "undefined"` es un 400 antes de
 // llegar a mirar que recinto se queria borrar.
 function jsonRequest(url: string, method: string, body?: object) {
