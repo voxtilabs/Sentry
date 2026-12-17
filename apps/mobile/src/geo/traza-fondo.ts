@@ -29,6 +29,23 @@ const TAREA = 'sentrycore-traza-en-segundo-plano';
  * tambien detiene el servicio, asi que no hay estado que sobreviva sin destino.
  */
 let destino: { patrolId: string; apiBaseUrl: string } | null = null;
+let generacion = 0;
+let cambios = Promise.resolve();
+
+// Android tiene una única tarea compartida. Una baja en curso debe terminar
+// antes del siguiente inicio, incluso si cambia la ronda mientras se espera.
+function cambiarServicio(operacion: () => Promise<void>): Promise<void> {
+  cambios = cambios.then(operacion).catch(() => {
+    console.warn('[traza-fondo] Android no confirmó el cambio de servicio');
+  });
+  return cambios;
+}
+
+async function apagarServicio(): Promise<void> {
+  if (await Location.hasStartedLocationUpdatesAsync(TAREA).catch(() => true)) {
+    await Location.stopLocationUpdatesAsync(TAREA);
+  }
+}
 
 /**
  * La tarea puede fallar en cada tick. Se reporta UNA vez por corrida del
@@ -66,7 +83,12 @@ if (!TaskManager.isTaskDefined(TAREA)) {
       }
       return;
     }
-    if (!destino) return;
+    const sesion = destino;
+    if (!sesion) {
+      // Una tarea restaurada tras perder el proceso no tiene ronda autorizada.
+      if (generacion === 0) await detenerTrazaEnSegundoPlano();
+      return;
+    }
     const posiciones = (data as { locations?: Location.LocationObject[] } | null)?.locations ?? [];
     if (posiciones.length === 0) return;
 
@@ -80,7 +102,7 @@ if (!TaskManager.isTaskDefined(TAREA)) {
     }));
 
     try {
-      const respuesta = await fetch(`${destino.apiBaseUrl}/geo/patrols/${destino.patrolId}/track`, {
+      const respuesta = await fetch(`${sesion.apiBaseUrl}/geo/patrols/${sesion.patrolId}/track`, {
         method: 'POST',
         credentials: 'include',
         headers: {
@@ -92,45 +114,20 @@ if (!TaskManager.isTaskDefined(TAREA)) {
            * puerta de cliente nativo. Se declara el origen del portal, que es
            * de donde salen estas posiciones.
            */
-          Origin: new URL(destino.apiBaseUrl).origin,
+          Origin: new URL(sesion.apiBaseUrl).origin,
           'X-SentryCore-Request': 'web',
         },
         body: JSON.stringify({ points }),
       });
 
-      /*
-       * EL SERVIDOR ES QUIEN SABE SI LA RONDA SIGUE VIVA.
-       *
-       * Un 4xx aqui significa que esta ronda ya no acepta posiciones: se
-       * cerro, se pauso, o el guardia retiro el consentimiento. Cuando eso
-       * pasa, el servicio en primer plano tiene que MORIR — si no, el telefono
-       * sigue despertando el GPS y mostrando "Ronda en curso" cuando no hay
-       * ninguna. Visto en el telefono de prueba: ronda cerrada, notificacion
-       * puesta y la tarea disparando cada pocos segundos.
-       *
-       * El portal manda `track.stop` al cerrar, y eso sigue siendo el camino
-       * normal. Esto es la red debajo: el muestreo lo registra ANDROID y
-       * sobrevive a que el portal se recargue, se quede sin WebView o muera el
-       * proceso, asi que no puede depender solo de que alguien se acuerde de
-       * apagarlo. La regla es la misma que ya rige en el servidor: fuera de la
-       * ronda no se registra nada.
-       *
-       * Los 5xx NO cuentan: ahi el servidor esta caido, no cerrando la ronda, y
-       * apagar la traza por un error pasajero perderia el recorrido de verdad.
-       */
-      if (!respuesta.ok && respuesta.status >= 400 && respuesta.status < 500) {
-        destino = null;
+      // La misma ronda puede pausarse y reanudarse con el mismo id. Solo
+      // responde por esta sesión quien conserva el mismo objeto de destino.
+      // Un timeout, un límite de peticiones o un 5xx no confirman un cierre.
+      if (destino === sesion && [401, 403, 404, 409, 410].includes(respuesta.status)) {
         await detenerTrazaEnSegundoPlano();
-        return;
       }
-    } catch (fallo) {
-      console.warn('[traza-fondo] fallo la subida:', String(fallo));
-      /*
-       * Una posicion perdida es un hueco en el mapa, no un error que valga
-       * despertar a nadie: el proximo tick reintenta y el servidor deduplica
-       * por `recordedAt`. Reintentar aca, dentro de una tarea del sistema con
-       * tiempo contado, arriesga que Android mate el servicio entero.
-       */
+    } catch {
+      // Una pérdida de señal no detiene el siguiente muestreo.
     }
   });
 }
@@ -140,6 +137,10 @@ export async function iniciarTrazaEnSegundoPlano(
   intervalSeconds: number,
   aDonde: { patrolId?: string; apiBaseUrl?: string },
 ): Promise<void> {
+  const inicio = ++generacion;
+  destino = null;
+  await cambiarServicio(apagarServicio);
+  if (inicio !== generacion) return;
   if (!aDonde.patrolId || !aDonde.apiBaseUrl) {
     // Diagnostico util en terreno: si la traza de fondo no arranca, esto dice
     // por que sin tener que adivinar entre permiso, destino o servicio.
@@ -150,7 +151,8 @@ export async function iniciarTrazaEnSegundoPlano(
   // El permiso de segundo plano se pide aparte del de primer plano. Si no
   // esta, no se insiste con un dialogo: se sigue con el muestreo de pantalla
   // encendida, que es lo que habia antes de esto.
-  const permiso = await Location.getBackgroundPermissionsAsync();
+  const permiso = await Location.getBackgroundPermissionsAsync().catch(() => undefined);
+  if (inicio !== generacion || !permiso) return;
   if (permiso.status !== 'granted') {
     console.warn('[traza-fondo] sin permiso de segundo plano:', permiso.status);
     return;
@@ -171,29 +173,34 @@ export async function iniciarTrazaEnSegundoPlano(
     return;
   }
 
-  destino = { patrolId: aDonde.patrolId, apiBaseUrl: base };
-  await detenerTrazaEnSegundoPlano();
-  await Location.startLocationUpdatesAsync(TAREA, {
-    accuracy: Location.Accuracy.High,
-    timeInterval: Math.max(intervalSeconds, 15) * 1000,
-    // Por reloj y no por movimiento: un guardia parado en un acceso tiene que
-    // seguir apareciendo en el mapa.
-    distanceInterval: 0,
-    pausesUpdatesAutomatically: false,
-    foregroundService: {
-      notificationTitle: 'Ronda en curso',
-      notificationBody: 'Se registra tu recorrido mientras dure la ronda.',
-      notificationColor: '#2f4bff',
-    },
+  const sesion = { patrolId: aDonde.patrolId, apiBaseUrl: base };
+  await cambiarServicio(async () => {
+    if (inicio !== generacion) return;
+    destino = sesion;
+    try {
+      await Location.startLocationUpdatesAsync(TAREA, {
+        accuracy: Location.Accuracy.High,
+        timeInterval: Math.max(intervalSeconds, 15) * 1000,
+        // Por reloj y no por movimiento: un guardia parado en un acceso tiene que
+        // seguir apareciendo en el mapa.
+        distanceInterval: 0,
+        pausesUpdatesAutomatically: false,
+        foregroundService: {
+          notificationTitle: 'Ronda en curso',
+          notificationBody: 'Se registra tu recorrido mientras dure la ronda.',
+          notificationColor: '#2f4bff',
+        },
+      });
+    } catch (error) {
+      if (destino === sesion) destino = null;
+      throw error;
+    }
   });
 }
 
 export async function detenerTrazaEnSegundoPlano(): Promise<void> {
-  try {
-    if (await Location.hasStartedLocationUpdatesAsync(TAREA)) {
-      await Location.stopLocationUpdatesAsync(TAREA);
-    }
-  } catch {
-    // Detener algo que no corria no es un fallo.
-  }
+  // Invalidar también las consultas de permiso y los callbacks en tránsito.
+  generacion++;
+  destino = null;
+  await cambiarServicio(apagarServicio);
 }
