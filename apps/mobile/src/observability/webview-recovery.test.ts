@@ -44,3 +44,72 @@ test('salir a la cámara y volver solo consulta la conexión, sin recrear WebVie
   listener('active');assert.equal(consultas,1);assert.equal(recreaciones,0);
   listener('background');listener('active');assert.equal(consultas,2);assert.equal(recreaciones,0);assert.equal(cancelacionesNfc,2);
 });
+
+function evaluar(nombre: string, entorno: Record<string, unknown>) {
+  let codigo = '';
+  function buscar(n: ts.Node) {
+    if (ts.isJsxAttribute(n) && n.name.getText(source) === nombre &&
+        n.initializer && ts.isJsxExpression(n.initializer)) {
+      codigo = n.initializer.expression?.getText(source) ?? '';
+    }
+    if (ts.isCallExpression(n) && n.expression.getText(source) === 'useEffect' &&
+        nombre === 'recuperar' && n.arguments[0]?.getText(source).includes('falloTransitorio.current')) {
+      codigo = n.arguments[0].getText(source);
+    }
+    ts.forEachChild(n, buscar);
+  }
+  buscar(source);
+  assert.ok(codigo, nombre);
+  return new Function(...Object.keys(entorno), `return (${codigo})`)(...Object.values(entorno));
+}
+
+test('HTTP 502 seguido de onPageFinished no se confunde con una carga sana', () => {
+  let fallo = false;
+  const entorno = {
+    cargadoInicialmente: { current: false }, falloDeCarga: { current: false },
+    falloHttpDocumento: { current: false }, puente: { cerrarLecturaDocumento() {} },
+    portal: { origin: 'https://example.test' }, esErrorHttpFatalPortal: () => true,
+    setFailed: (value: boolean) => { fallo = value; },
+    setLoading() {}, setMotivoFallo() {}, mostrarFallo: () => { fallo = true; },
+  };
+  const cargar = evaluar('onLoad', entorno);
+  evaluar('onHttpError', entorno)({ nativeEvent: { url: 'https://example.test/', statusCode: 502 } });
+  cargar();
+  assert.equal(fallo, true);
+  assert.equal(entorno.cargadoInicialmente.current, false);
+  evaluar('onLoadStart', entorno)();
+  cargar();
+  assert.equal(fallo, false);
+  assert.equal(entorno.cargadoInicialmente.current, true);
+});
+
+test('el fallo transitorio reintenta con señal sin otro evento, sin bucles ni recargas tardías', async () => {
+  let ejecutar: (() => void) | undefined;
+  let recargas = 0;
+  const control = {
+    failed: true, falloDeCarga: { current: true }, falloTransitorio: { current: true },
+    reintentado: { current: false }, AppState: { currentState: 'active' },
+    Network: { getNetworkStateAsync: async () => ({ isConnected: true, isInternetReachable: true }) },
+    setTimeout: (fn: () => void) => { ejecutar = fn; }, clearTimeout() {},
+    reabrir: (automatico: boolean) => { control.reintentado.current = automatico; recargas++; },
+  };
+  const recuperar = evaluar('recuperar', control);
+  recuperar();
+  ejecutar!();
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(recargas, 1);
+  ejecutar = undefined;
+  recuperar();
+  assert.equal(ejecutar, undefined);
+  control.reintentado.current = false;
+  const cancelar = recuperar();
+  (ejecutar as unknown as () => void)();
+  cancelar();
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(recargas, 1);
+  control.AppState.currentState = 'background';
+  recuperar();
+  (ejecutar as unknown as () => void)();
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(recargas, 1);
+});
