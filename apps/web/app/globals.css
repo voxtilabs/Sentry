@@ -1645,6 +1645,25 @@ html:has(.guardia-nav-inferior) { scroll-padding-bottom: calc(7.5rem + env(safe-
 @media (max-width: 768px) {
   .dashboard-shell[data-role="GUARDIA"] .guard-points-page .guard-checkpoints li { grid-template-columns: 2rem minmax(0, 1fr); row-gap: .2rem; }
   .dashboard-shell[data-role="GUARDIA"] .guard-points-page .guard-checkpoints small { grid-column: 2; font-size: .78rem; }
-  .dashboard-shell[data-role="GUARDIA"] .topbar { display: flex; flex-wrap: wrap; }
+  .dashboard-shell[data-role="GUARDIA"] .topbar { display: flex; flex-flow: row wrap; }
+  .dashboard-shell[data-role="GUARDIA"] .topbar-actions { width: auto; }
+  .dashboard-shell[data-role="GUARDIA"] .dashboard-content:has(.guardia-cabecera, .guard-entrance) .topbar:not(:has([role="alert"])) {
+    display: grid;
+    grid-template-columns: minmax(0,1fr) auto;
+  }
+  .dashboard-shell[data-role="GUARDIA"] .empty-assignment h2.guard-site { font-size: 1.06rem; }
+  .dashboard-shell[data-role="GUARDIA"] .guardia-boton-escanear { padding-inline: .55rem; font-size: 1.06rem; }
+  .dashboard-shell[data-role="GUARDIA"] .guardia-tareas-punto h2 { font-size: 1.14rem; line-height: 1.2; }
+  .dashboard-shell[data-role="GUARDIA"] .topbar h1 { font-size: 1.08rem; line-height: 1.14; }
   .dashboard-shell[data-role="GUARDIA"] .topbar-actions { margin-inline-start: auto; }
+}
+/* El lector de pantalla conserva la indicación que ya figura en el botón. */
+.guardia-ronda .guardia-anuncio[data-lectura="true"] {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  margin: 0;
+  min-height: 0;
+  clip-path: inset(50%);
+  overflow: hidden;
 }
