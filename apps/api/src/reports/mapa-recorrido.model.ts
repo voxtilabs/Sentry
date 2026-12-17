@@ -86,11 +86,11 @@ const ALCANCE_ESCANEO_DESVIADO = 5;
 const ALCANCE_PUNTO_LEJANO = 10;
 
 /**
- * Las dos marcas que hablan de la POSICION del escaneo. Las otras
+ * Las marcas que hablan de la POSICION del escaneo. Las otras
  * (reloj_desfasado, dispositivo_duplicado, velocidad_imposible) son senales
  * validas pero no se dibujan en el mapa: no dicen donde estaba el telefono.
  */
-export const ANOMALIAS_GPS: readonly ScanAnomaly[] = ['fuera_de_radio_gps', 'sin_fix_gps'];
+export const ANOMALIAS_GPS: readonly ScanAnomaly[] = ['fuera_de_radio_gps', 'gps_impreciso', 'sin_fix_gps'];
 
 // --------------------------------------------------------------- filas crudas
 
@@ -103,6 +103,7 @@ export interface CoordenadaPuntoRow {
 
 /** patrol_tracks. latitude/longitude son NOT NULL; accuracy_m puede faltar. */
 export interface TrazaRow {
+  guard_id?: string;
   recorded_at_device: Date;
   latitude: string;
   longitude: string;
@@ -112,6 +113,10 @@ export interface TrazaRow {
 /** scans. Un escaneo sin fix GPS guarda las coordenadas en NULL. */
 export interface EscaneoGpsRow {
   checkpoint_id: string;
+  scanned_at_device?: Date | null;
+  guard_id?: string;
+  device_id?: string | null;
+  signed?: boolean;
   scanned_at_server: Date;
   latitude: string | null;
   longitude: string | null;
@@ -206,6 +211,12 @@ export interface MapaRecorrido {
   readonly escaneosFueraDelPlano: readonly MarcaEscaneoMapa[];
   /** Escaneos con anomalia de GPS que ni siquiera dejaron posicion (sin_fix_gps). */
   readonly escaneosGpsSinPosicion: number;
+  /** No se proyectan como desviaciones ni alteran los límites del plano. */
+  readonly escaneosGpsImprecisos?: number;
+  /** Lectura posterior del recorrido. No reemplaza al GPS del escaneo. */
+  readonly contextoGpsInicial?: {
+    numero: number; segundos: number; distanciaM: number; precisionM: number;
+  };
   /** Posiciones descartadas del dibujo por error GPS sobre el maximo del tenant. */
   readonly trazaDescartadaPorError: number;
   /** true cuando se dibuja una de cada N posiciones por el tope configurado. */
@@ -287,7 +298,7 @@ export function construirMapaRecorrido(entrada: EntradaMapa): MapaRecorrido {
   // entrego con un error mayor al que el tenant acepta. Una posicion con 2 km
   // de error no es un dato malo, es ruido: dibujarla estira el encuadre y
   // aplasta el recorrido real hasta volverlo ilegible.
-  const rawSamples = traza.map(fila => ({ recordedAt: fila.recorded_at_device,
+  const rawSamples = traza.map(fila => ({ recordedAt: fila.recorded_at_device, guardId: fila.guard_id,
     latitude: Number(fila.latitude), longitude: Number(fila.longitude), accuracyM: aNumero(fila.accuracy_m) }));
   const maxGapSeconds = entrada.maxGapSeconds ?? DEFAULT_PATROL_RULES.gpsTrackGapMinSeconds;
   const segments = splitTrack(rawSamples, { maxAccuracyM: maxErrorTrazaM, maxGapSeconds,
@@ -309,13 +320,42 @@ export function construirMapaRecorrido(entrada: EntradaMapa): MapaRecorrido {
     desviacionM: number | null;
   }> = [];
   let escaneosGpsSinPosicion = 0;
+  let escaneosGpsImprecisos = 0;
   const numeroPorPunto = new Map(puntos.map((fila) => [fila.checkpointId, fila.numero]));
+  // Solo la primera lectura utilizable del recorrido. No buscar la más
+  // cercana al punto ni asociar una muestra tomada después de otro NFC.
+  const primero = escaneos[0];
+  const inicio = segments[0]?.[0];
+  let contextoGpsInicial: MapaRecorrido['contextoGpsInicial'];
+  if (trazaActivada && primero?.signed && primero.device_id && primero.scanned_at_device &&
+    primero.anomalies?.length === 1 && primero.anomalies[0] === 'sin_fix_gps' &&
+    primero.latitude === null && primero.longitude === null && inicio?.guardId &&
+    inicio.guardId === primero.guard_id && inicio.accuracyM != null && inicio.accuracyM > 0) {
+    const tiempo = inicio.recordedAt.getTime();
+    const ms = tiempo - primero.scanned_at_device.getTime();
+    const numero = numeroPorPunto.get(primero.checkpoint_id);
+    const punto = coordPorPunto.get(primero.checkpoint_id);
+    // 15 s es la antigüedad máxima de una posición en el muestreador nativo.
+    if (numero && punto && ms > 0 && ms <= 15_000 && escaneos.slice(1).every(otro =>
+      otro.guard_id === primero.guard_id && otro.device_id === primero.device_id &&
+      otro.scanned_at_device && otro.scanned_at_device.getTime() > tiempo)) {
+      contextoGpsInicial = {
+        numero, segundos: Math.round(ms / 100) / 10,
+        distanciaM: Math.round(haversineM(punto.lat, punto.lng, inicio.latitude, inicio.longitude)),
+        precisionM: Math.ceil(inicio.accuracyM),
+      };
+    }
+  }
   for (const escaneo of escaneos) {
     const anomalias = (escaneo.anomalies ?? []).filter((marca) => ANOMALIAS_GPS.includes(marca));
     if (anomalias.length === 0) continue;
     const coord = aCoordenada(escaneo.latitude, escaneo.longitude);
     if (!coord) {
       escaneosGpsSinPosicion += 1;
+      continue;
+    }
+    if (anomalias.includes('gps_impreciso') && !anomalias.includes('fuera_de_radio_gps')) {
+      escaneosGpsImprecisos += 1;
       continue;
     }
     const puntoCoord = coordPorPunto.get(escaneo.checkpoint_id);
@@ -356,6 +396,7 @@ export function construirMapaRecorrido(entrada: EntradaMapa): MapaRecorrido {
       escaneosDesviados: [],
       escaneosFueraDelPlano: [],
       escaneosGpsSinPosicion,
+      escaneosGpsImprecisos,
       trazaDescartadaPorError,
       trazaSubmuestreada: false,
       trazaTotalRegistrada: traza.length,
@@ -428,6 +469,8 @@ export function construirMapaRecorrido(entrada: EntradaMapa): MapaRecorrido {
     escaneosDesviados: dentro,
     escaneosFueraDelPlano: fuera,
     escaneosGpsSinPosicion,
+    escaneosGpsImprecisos,
+    ...(contextoGpsInicial ? { contextoGpsInicial } : {}),
     trazaDescartadaPorError,
     trazaSubmuestreada:
       trazaDibujable.length < trazaSinSaltos.length || trazaFueraDelPlano > 0 || trazaDescartadaPorSalto > 0,

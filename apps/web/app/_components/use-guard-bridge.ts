@@ -43,8 +43,18 @@ export type {
 const SIN_PUENTE =
   'Esta pantalla escanea solo desde la app SentryCore instalada en el teléfono.';
 const NFC_APAGADO = 'El NFC está apagado. Actívalo en los ajustes del teléfono para escanear.';
+const VERIFICANDO_NFC = 'Estamos verificando el lector NFC del teléfono.';
 const SIN_RESPUESTA =
-  'La app del teléfono no respondió. Ciérrala y vuelve a abrirla antes de seguir la ronda.';
+  'El teléfono no respondió. Ve a la pantalla de inicio y vuelve a SentryCore para reintentar.';
+
+// Android acota a tres segundos cada paso del saludo (inicio, soporte y estado).
+const PLAZO_SALUDO_MS = 10_000;
+const REINTENTOS_SALUDO_MS = [2_000, 8_000];
+
+function puenteInyectado() {
+  return (window as Window & { __sentrycorePuente?: { reconsultaNfcSegura?: boolean } }).__sentrycorePuente;
+}
+
 /**
  * Solo cuando el permiso quedó negado EN FIRME (el sistema ya no vuelve a
  * preguntar): la única salida es Ajustes. Para el resto de los casos el diálogo
@@ -177,7 +187,6 @@ export function useGuardBridge(apiUrl?: string): PuenteGuardia {
   // `useState` y no `useMemo`: la identidad del cliente tiene que sobrevivir a
   // cualquier re-render, y useMemo no lo garantiza por contrato.
   const [cliente] = useState(crearClientePuente);
-  const [intentoPuente, setIntentoPuente] = useState(0);
   const [fase, setFase] = useState<FasePuente>('conectando');
   const [aviso, setAviso] = useState<string>();
   const [puedeEscanear, setPuedeEscanear] = useState(false);
@@ -206,63 +215,83 @@ export function useGuardBridge(apiUrl?: string): PuenteGuardia {
 
   useEffect(() => {
     let cancelado = false;
-    // La inyección puede llegar después de la espera inicial del WebView.
-    // Los navegadores normales nunca emiten este evento. No sondeamos en bucle.
+    let listo = false;
     let esperandoPuente = false;
+    let reintentos = 0;
+    let temporizador: ReturnType<typeof setTimeout> | undefined;
+    let ultimoReintento = -Infinity;
+
+    // Al volver de Ajustes pueden llegar focus y visibilitychange juntos.
+    // Reutilizar el cliente conserva las peticiones y los oyentes de la traza.
     const reconectar = () => {
-      if (cancelado || !esperandoPuente) return;
-      esperandoPuente = false;
-      setFase('conectando');
-      setAviso(undefined);
-      setIntentoPuente(n => n + 1);
-    };
-    const alVolver = () => {
-      if (document.visibilityState === 'visible' && '__sentrycorePuente' in window) reconectar();
+      if (cancelado || !esperandoPuente || document.hidden || !puenteInyectado()) return;
+      const ahora = performance.now();
+      if (ahora - ultimoReintento < 1_000) return;
+      ultimoReintento = ahora;
+      clearTimeout(temporizador);
+      void conectar();
     };
     window.addEventListener('sentrycore:puente:listo', reconectar);
-    document.addEventListener('visibilitychange', alVolver);
+    window.addEventListener('focus', reconectar);
+    document.addEventListener('visibilitychange', reconectar);
     let registrarAlConectar: (() => void) | undefined;
 
     const bajaConexion = cliente.alCambiarConexion((estado) => {
       if (!cancelado) setConexion(estado);
     });
 
-    void (async () => {
-      const estado = await conectarLector(cliente.conectar, () => !cancelado);
+    async function conectar() {
+      esperandoPuente = false;
+      const saludar = () => cliente.conectar({ timeoutMs: PLAZO_SALUDO_MS });
+      // Los shells anteriores dejan de atender comandos al recibir otro hello.
+      // En ellos ambos intentos deben terminar antes de habilitar el QR.
+      const estado = puenteInyectado()?.reconsultaNfcSegura === true
+        ? await saludar().catch(() => undefined)
+        : await conectarLector(saludar, () => !cancelado);
       if (cancelado) return;
 
-      if (!estado) {
-        esperandoPuente = true;
-        setFase('sin-puente');
-        setAviso(SIN_RESPUESTA);
-        return;
-      }
-      if (estado.clase === 'sin-puente') {
-        esperandoPuente = true;
-        setFase('sin-puente');
-        setAviso(SIN_PUENTE);
-        return;
-      }
-      if (estado.clase === 'incompatible') {
+      if (estado?.clase === 'incompatible') {
         setFase('incompatible');
         setAviso(estado.info.mensaje);
         return;
       }
 
+      const seguro = puenteInyectado()?.reconsultaNfcSegura === true;
+      esperandoPuente = !estado || estado.clase === 'sin-puente' ||
+        (seguro && !estado.info.dispositivo.tieneNfc);
+      // Al agotar los dos reintentos solo se consulta al volver a la app.
+      const espera = esperandoPuente && seguro && estado?.clase !== 'sin-puente'
+        ? REINTENTOS_SALUDO_MS[reintentos] : undefined;
+      if (espera !== undefined) {
+        reintentos++;
+        temporizador = setTimeout(reconectar, espera);
+      }
+      // Mientras Android comprueba el lector, no afirmar que el equipo carece de antena.
+      const verificando = espera === undefined ? undefined : VERIFICANDO_NFC;
+      if (!estado || estado.clase === 'sin-puente') {
+        if (listo) {
+          setAviso(verificando);
+        } else {
+          setFase('sin-puente');
+          setAviso(verificando ?? (estado ? SIN_PUENTE : SIN_RESPUESTA));
+        }
+        return;
+      }
+
+      // Con NFC apagado se deja intentar para que el shell informe cómo activarlo.
+      // La reconsulta solo actualiza el lector. La firma y los permisos ya se iniciaron.
+      const { dispositivo } = estado.info;
+      setSinAntenaNfc(!dispositivo.tieneNfc);
+      setPuedeEscanear(dispositivo.tieneNfc);
+      setAviso(dispositivo.tieneNfc && !dispositivo.nfcActivado ? NFC_APAGADO : verificando);
+      if (listo) return;
+      listo = true;
       setFase('listo');
       setSoportaRutaOffline(estado.info.protocolo.minor >= 1);
       setSoportaVisitas(estado.info.protocolo.minor >= 6);
-      const { dispositivo } = estado.info;
       equipoDeRonda(estado.info.app.version, dispositivo.nivelApiAndroid);
 
-      /*
-       * Las capacidades se publican ANTES de mirar la antena. Antes de #227 un
-       * teléfono sin NFC salía por un `return` acá mismo: se quedaba sin firma
-       * de dispositivo, sin el estado de conexión que empuja el shell y —lo
-       * peor— sin ningún camino para marcar un punto, mirando un botón que no
-       * respondía.
-       */
-      setSinAntenaNfc(!dispositivo.tieneNfc);
+      // El QR, la firma y la traza también funcionan en teléfonos sin antena.
       setPuedeEscanearQr(estado.info.protocolo.minor >= MINOR_CON_QR && dispositivo.tieneCamara);
       setSoportaTraza(estado.info.protocolo.minor >= MINOR_CON_TRAZA);
 
@@ -332,28 +361,22 @@ export function useGuardBridge(apiUrl?: string): PuenteGuardia {
           setDivulgacionPendiente(true);
         })();
       }
-      // Con la antena apagada se deja intentar igual: el shell responde
-      // 'nfc-desactivado' y ese mensaje es más útil que un botón muerto. Sin
-      // antena no hay aviso acá: el texto depende de si la empresa permite el
-      // respaldo por QR, y eso lo redacta `guard-escaneo-modelo.ts`.
-      if (dispositivo.tieneNfc) {
-        setAviso(dispositivo.nfcActivado ? undefined : NFC_APAGADO);
-        setPuedeEscanear(true);
-      }
-
       const conectividad = await cliente.estadoConexion().catch(() => undefined);
       if (conectividad && !cancelado) setConexion(conectividad);
-    })();
+    }
+    void conectar();
 
     return () => {
       cancelado = true;
+      clearTimeout(temporizador);
       window.removeEventListener('sentrycore:puente:listo', reconectar);
-      document.removeEventListener('visibilitychange', alVolver);
+      window.removeEventListener('focus', reconectar);
+      document.removeEventListener('visibilitychange', reconectar);
       if (registrarAlConectar) window.removeEventListener('online', registrarAlConectar);
       bajaConexion();
       cliente.desconectar();
     };
-  }, [apiUrl, cliente, intentoPuente]);
+  }, [apiUrl, cliente]);
 
   /*
    * La otra mitad de #275: cuando el guardia ACABA de aceptar el aviso de

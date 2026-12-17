@@ -3,6 +3,7 @@ import { BadRequestException, ConflictException, ForbiddenException, Injectable,
 import type { AuthenticatedUser } from '../auth/auth.guard';
 import { TenantContextService } from '../database/tenant-context/tenant-context.service';
 import { RulesService } from '../rules/rules.service';
+import { enPlazoDeEvidencia, SQL_EVIDENCIA_EN_CURSO } from '../reports/evidencia-en-curso';
 import { MailSettingsDto, OperationsQuery } from './operations.dto';
 type Actor = Pick<AuthenticatedUser, 'sub' | 'role'>;
 @Injectable()
@@ -31,7 +32,11 @@ export class OperationsService {
         const limit = query.limit ?? 50, offset = query.offset ?? 0;
         const rows = await this.ctx.manager.query<Array<{
             id: string;
+            siteId: string;
+            closedAt: Date | null;
+            reportPending: boolean;
         }>>(`SELECT p.id,p.site_id AS "siteId",s.name AS "siteName",s.branch_name AS "branchName",s.timezone,
+    ${SQL_EVIDENCIA_EN_CURSO} AS "reportPending",
     r.name AS "routeName",trim(u.given_name||' '||u.family_name) AS "guardName",p.status,p.scheduled_start_at AS "scheduledStartAt",p.started_at AS "startedAt",p.closed_at AS "closedAt",p.compliance_pct::float AS "compliancePct"
    FROM patrols p JOIN sites s ON s.id=p.site_id JOIN routes r ON r.id=p.route_id JOIN users u ON u.id=p.guard_id
    LEFT JOIN shift_assignments a ON a.tenant_id=p.tenant_id AND a.id=p.shift_assignment_id
@@ -45,7 +50,17 @@ export class OperationsService {
       WHEN 'programada' THEN p.status='pendiente' AND p.scheduled_start_at>now()
       ELSE $8::text IS NULL OR p.status=$8 END
    ORDER BY p.scheduled_start_at DESC,p.id DESC LIMIT $6 OFFSET $7`, [actor.role === 'ADMIN', actor.sub, query.siteId ?? null, query.from ?? null, query.to ?? null, limit + 1, offset, query.status ?? null, query.operationalDay === 'true']);
-        return { patrols: rows.slice(0, limit), hasMore: rows.length > limit, nextOffset: offset + limit };
+        const patrols = rows.slice(0, limit);
+        const plazos = new Map<string, number>();
+        for (const ronda of patrols) {
+            if (!ronda.reportPending) continue;
+            if (!plazos.has(ronda.siteId)) {
+                const reglas = await this.rules.effective({ siteId: ronda.siteId });
+                plazos.set(ronda.siteId, reglas.reportEvidenceGraceSeconds);
+            }
+            ronda.reportPending = enPlazoDeEvidencia(ronda.closedAt, plazos.get(ronda.siteId)!);
+        }
+        return { patrols, hasMore: rows.length > limit, nextOffset: offset + limit };
     }
     async recipients(siteId: string, actor: Actor) { await this.site(siteId, actor); const rules = await this.rules.effective({ siteId }); return this.mailSettings(siteId, rules); }
     private mailSettings(siteId: string, rules: PatrolRules) { return { siteId, recipients: rules.reportRecipients, onlyBelowThreshold: rules.reportOnlyBelowThreshold,

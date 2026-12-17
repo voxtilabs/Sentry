@@ -321,8 +321,8 @@ export class EnvioInformeService {
     const tareasPendientes = numeroCierre !== undefined && modelo.tareas.some((t) =>
       t.numeroPunto === numeroCierre && (t.estado === 'pendiente' || t.faltaFoto));
     const cerradoEn = modelo.ejecucion.cierre?.getTime();
-    if ((fotoPendiente || tareasPendientes) && cerradoEn !== undefined &&
-      Date.now() - cerradoEn < reglas.reportEvidenceGraceSeconds * 1000) {
+    if (modelo.evidenciaEnCurso || ((fotoPendiente || tareasPendientes) && cerradoEn !== undefined &&
+      Date.now() - cerradoEn < reglas.reportEvidenceGraceSeconds * 1000)) {
       return omitir(patrolId, 'evidencia_pendiente', suprimidos.length);
     }
     const maxBytes = reglas.reportMailMaxAttachmentMB * 1024 * 1024;

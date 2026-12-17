@@ -34,14 +34,21 @@ export const CLAVE_SALTADOS = 'sentrycore.guard.saltados.v1';
 
 /** Textos en español de las marcas de `scanAnomalySchema`. El sistema marca, no rechaza. */
 const ETIQUETAS_ANOMALIA: Record<ScanAnomaly, string> = {
-  fuera_de_radio_gps: 'Fuera del radio GPS del punto',
-  sin_fix_gps: 'Sin señal de GPS al escanear',
+  fuera_de_radio_gps: 'GPS fuera del radio del punto',
+  gps_impreciso: 'Precisión GPS limitada',
+  sin_fix_gps: 'GPS sin posición al escanear',
   velocidad_imposible: 'Tiempo imposible entre dos puntos',
   reloj_desfasado: 'Reloj del teléfono desfasado',
   dispositivo_duplicado: 'Otro dispositivo escaneó en tu nombre',
   firma_dispositivo_ausente: 'Escaneo de una versión antigua sin firma del dispositivo',
   fuera_de_turno: 'Escaneado fuera del horario del turno',
 };
+
+/** El NFC quedó registrado aunque el teléfono todavía esté localizándose. */
+export function soloGpsIncierto(anomalias: readonly string[]): boolean {
+  return anomalias.length === 1 &&
+    (anomalias[0] === 'sin_fix_gps' || anomalias[0] === 'gps_impreciso');
+}
 
 /**
  * Una versión más nueva del servidor puede mandar una marca que este build no
@@ -77,6 +84,7 @@ export interface PuntoRuta {
    * era la única memoria de la ronda.
    */
   scannedAt?: string | null;
+  scanAnomalies?: readonly string[] | null;
 }
 
 /**
@@ -212,6 +220,38 @@ export function guardarEstadoRonda(estado: EstadoRonda): void {
   escribirJson(`${CLAVE_RONDA}:${estado.patrolId}`, estado);
 }
 
+/** Una respuesta antigua puede omitir marcas que otro acuse de esa lectura ya confirmó. */
+function conAlertas(
+  registro: RegistroPunto,
+  alertas?: readonly string[] | null,
+  scannedAt?: string,
+): RegistroPunto {
+  if (!alertas?.length) return registro;
+  // La API puede devolver otro huso horario. Un segundo escaneo del mismo punto es otra evidencia.
+  if (scannedAt !== undefined && Date.parse(scannedAt) !== Date.parse(registro.scannedAt)) return registro;
+  return { ...registro, estado: 'con_anomalia', anomalias: [...new Set([...registro.anomalias, ...alertas])] };
+}
+
+function lecturaDeInicio(punto: PuntoRuta, scannedAt: string, local?: RegistroPunto): RegistroPunto {
+  // El id sintético nunca colisiona con un UUID ni recibe la foto de una marca en cola.
+  const registro: RegistroPunto = local ?? {
+    estado: 'escaneado', confirmado: true, anomalias: [], scannedAt,
+    clientScanId: `desde-servidor:${punto.id}`,
+  };
+  return conAlertas(registro, punto.scanAnomalies, scannedAt);
+}
+
+/** La copia puede completar el estado local, pero nunca invalidar trabajo posterior o desplazar la cola. */
+export function recuperarEstadoSinConexion(estado: EstadoRonda, copia: readonly PuntoRuta[]): EstadoRonda {
+  const puntos = { ...estado.puntos };
+  for (const punto of copia) {
+    const local = puntos[punto.id];
+    if (!punto.scannedAt || (local && !local.confirmado)) continue;
+    puntos[punto.id] = lecturaDeInicio(punto, punto.scannedAt, local);
+  }
+  return { ...estado, puntos };
+}
+
 /**
  * Cruza lo que recuerda el TELÉFONO con lo que confirma el SERVIDOR.
  *
@@ -255,19 +295,10 @@ export function reconciliarConServidor(
       if (local && !local.confirmado) {
         desplazados[local.clientScanId] = { checkpointId: punto.id, registro: local };
       }
-      puntos[punto.id] = local?.confirmado
-        ? local.scanId && local.fotoRequerida === undefined
-          ? { ...local, fotoRequerida: puntoExigeFoto(punto, politicaFoto) }
-          : local
-        : {
-            estado: 'escaneado',
-            confirmado: true,
-            anomalias: [],
-            scannedAt: punto.scannedAt,
-            // Sintético y reconocible: nunca colisiona con un clientScanId real
-            // (los reales son UUID), así que ninguna foto en cola se le cuelga.
-            clientScanId: `desde-servidor:${punto.id}`,
-          };
+      const registro = lecturaDeInicio(punto, punto.scannedAt, local?.confirmado ? local : undefined);
+      puntos[punto.id] = registro.scanId && registro.fotoRequerida === undefined
+        ? { ...registro, fotoRequerida: puntoExigeFoto(punto, politicaFoto) }
+        : registro;
     } else if (local && (!local.confirmado || mismaPantalla)) {
       // La primera carga depuró los fantasmas. Después, una respuesta iniciada
       // antes del POST no puede deshacer lo que ya confirmó la API en esta ronda.
@@ -444,6 +475,13 @@ export function aplicarVeredictos(
       };
     }
     const movido = entrada && veredicto.checkpointId && entrada.checkpointId !== veredicto.checkpointId;
+    if (entrada?.registro.confirmado && confirmado && !movido && veredicto.serverId) {
+      // Otro acuse de este mismo lote pudo restituir la primera lectura del punto.
+      const vigente = puntos[entrada.checkpointId];
+      if (vigente?.clientScanId === veredicto.clientId && vigente.scanId === veredicto.serverId) {
+        puntos[entrada.checkpointId] = conAlertas(vigente, veredicto.anomalies, veredicto.lectura?.scannedAt);
+      }
+    }
     if (entrada && !entrada.registro.confirmado) {
       const { checkpointId, registro } = entrada;
       const destino = veredicto.checkpointId ?? checkpointId;
@@ -453,18 +491,20 @@ export function aplicarVeredictos(
       delete desplazados[veredicto.clientId];
       const ocupado = puntos[destino];
       const primeraMarca = !movido && repetidoPor && ocupado?.clientScanId === repetidoPor && !ocupado.fotoSubida;
-      if (confirmado && (!ocupado?.confirmado || ocupado.clientScanId === `desde-servidor:${destino}` || primeraMarca)) {
+      const sintetico = ocupado?.clientScanId === `desde-servidor:${destino}`;
+      if (confirmado && (!ocupado?.confirmado || sintetico || primeraMarca)) {
         if (ocupado && !ocupado.confirmado) {
           desplazados[ocupado.clientScanId] = { checkpointId: destino, registro: ocupado };
         }
-        puntos[destino] = {
+        const conAcuse = conAlertas({
           ...registro,
           confirmado: true,
           ...(veredicto.serverId ? { scanId: veredicto.serverId } : {}),
           ...(movido ? {
             fotoRequerida: exigeFoto?.(destino), fotoSubida: undefined,
           } : {}),
-        };
+        }, veredicto.anomalies, veredicto.lectura?.scannedAt);
+        puntos[destino] = sintetico ? conAlertas(conAcuse, ocupado.anomalias, ocupado.scannedAt) : conAcuse;
       }
     }
     if (entrada || cierre?.clientScanId === veredicto.clientId) {

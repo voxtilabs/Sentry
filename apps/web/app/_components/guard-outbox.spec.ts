@@ -351,6 +351,39 @@ describe('relevo de guardia en un mismo teléfono', () => {
     });
     return lotes;
   }
+  it.each(['aplicado', 'duplicado'])('recupera alertas mixtas de un acuse %s tras reiniciar sin red', async status => {
+    const patrolId = id(7000), checkpointId = id(4000);
+    const anomalies = ['sin_fix_gps', 'fuera_de_turno'];
+    expect(await cola.enviarEscaneo('/api', patrolId, marca, scope)).toEqual({ clase: 'encolado' });
+    expect(fetchApi).not.toHaveBeenCalled();
+
+    // Solo queda la cola persistida. Al reabrir, el mismo guardia recupera su sesión.
+    jest.resetModules();
+    cola = await import('./guard-outbox');
+    const detener = cola.iniciarAutoSync('/api', scope);
+    try {
+      expect(cola.estadoCola().pendientes).toBe(1);
+      const recibir = jest.fn();
+      cola.suscribirVeredictos(recibir);
+      offline(false);
+      fetchApi.mockResolvedValueOnce(Response.json({ user: { id: guardia, tenantId: empresa, role: 'GUARDIA' } }))
+        .mockResolvedValueOnce(Response.json({ results: [{
+          clientId: marca.clientScanId, status, checkpointId, serverId: id(6000), anomalies,
+        }] }));
+      await cola.sincronizar('/api');
+      expect(cola.estadoCola().pendientes).toBe(0);
+      expect(recibir).toHaveBeenCalledWith([expect.objectContaining({ status, anomalies, checkpointId })]);
+    } finally {
+      detener();
+    }
+
+    jest.resetModules();
+    const { cargarEstadoRonda } = await import('./guard-shift-state');
+    expect(cargarEstadoRonda(patrolId).puntos[checkpointId]).toMatchObject({
+      confirmado: true, estado: 'con_anomalia', anomalias: anomalies, clientScanId: marca.clientScanId,
+      scannedAt: marca.scannedAt, metodo: 'nfc', scanId: id(6000),
+    });
+  });
   it('incluye empresa y guardia en ambas copias de la cola, sin mutar lo enviado directo', async () => {
     const { reflejarEnColaNativa } = await import('./guard-native-outbox');
     offline(false);

@@ -38,10 +38,62 @@ function entorno() {
 
 afterEach(() => {
   mockDesmontar?.();
+  jest.useRealTimers();
   mockDesmontar = undefined;
   mockReferencias.length = 0;
   globalThis.fetch = fetchAnterior;
   Reflect.deleteProperty(globalThis, 'window');
+});
+
+it('recupera la política tras un 503 sin depender del evento online', async () => {
+  jest.useFakeTimers({ doNotFake: ['setImmediate'] });
+  const { policy, puente, montar } = entorno();
+  policy.mockResolvedValueOnce(new Response(null, { status: 503 }));
+  await montar('primera');
+  expect(puente.iniciarTraza).not.toHaveBeenCalled();
+  await jest.advanceTimersByTimeAsync(2000);
+  expect(puente.iniciarTraza).toHaveBeenCalledTimes(1);
+  window.dispatchEvent(new Event('online'));
+  await turno();
+  expect(policy).toHaveBeenCalledTimes(3);
+  expect(puente.iniciarTraza).toHaveBeenCalledTimes(1);
+});
+
+it('cancela el reintento al cerrar y no inicia un rastreo pendiente', async () => {
+  jest.useFakeTimers({ doNotFake: ['setImmediate'] });
+  const { policy, puente, montar } = entorno();
+  policy.mockRejectedValueOnce(new Error('sin red'));
+  await montar('ronda');
+  await montar('ronda', false);
+  await jest.advanceTimersByTimeAsync(60_000);
+  expect(policy).toHaveBeenCalledTimes(1);
+  expect(puente.iniciarTraza).not.toHaveBeenCalled();
+});
+
+it('detiene el receptor al revocar la política y no reintenta sin autorización', async () => {
+  const { policy, puente, montar, punto, track } = entorno();
+  await montar('ronda');
+  policy.mockResolvedValueOnce(Response.json({ tracksLocation: false }));
+  window.dispatchEvent(new Event('online'));
+  await turno();
+  punto(1);
+  window.dispatchEvent(new Event('online'));
+  await turno();
+  expect(policy).toHaveBeenCalledTimes(2);
+  expect(puente.detenerTraza).toHaveBeenCalledTimes(1);
+  expect(track).not.toHaveBeenCalled();
+});
+
+it.each([401, 408, 429, 503])('un %s conserva y reenvía el lote al reconectar, incluso sin otro punto', async status => {
+  const { montar, track, punto } = entorno();
+  track.mockResolvedValueOnce(new Response(null, { status })).mockResolvedValue(Response.json({}));
+  await montar('ronda');
+  punto(1);
+  await turno();
+  window.dispatchEvent(new Event('online'));
+  await turno();
+  expect(track).toHaveBeenCalledTimes(2);
+  expect(JSON.parse(String(track.mock.calls[1]![1].body))).toEqual({points:[posicion(1)]});
 });
 
 it('al cerrar desde supervisión detiene el GPS una sola vez y no revive al recuperar señal', async () => {

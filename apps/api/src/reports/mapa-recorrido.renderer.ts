@@ -767,10 +767,16 @@ export function armarNotas(mapa: MapaRecorrido, fondo: FondoCartografico | null 
   }
 
   if (mapa.escaneosGpsSinPosicion > 0) {
-    notas.push(
-      `${mapa.escaneosGpsSinPosicion} escaneo(s) quedaron marcados sin señal de GPS: ` +
-        'no tienen posición que dibujar y aparecen solo en la tabla de puntos.',
-    );
+    notas.push(`Escaneos registrados sin posición GPS al marcar: ${mapa.escaneosGpsSinPosicion}.`);
+    const contexto = mapa.contextoGpsInicial;
+    if (contexto) {
+      const tiempo = contexto.segundos < 1 ? 'menos de 1' : contexto.segundos.toLocaleString('es-CL');
+      notas.push(`Punto ${contexto.numero}. La primera posición del recorrido se midió ${tiempo} s después ` +
+        `del escaneo, a ${contexto.distanciaM} m del punto, con precisión estimada de ${contexto.precisionM} m.`);
+    }
+  }
+  if (mapa.escaneosGpsImprecisos) {
+    notas.push(`Escaneos con GPS impreciso: ${mapa.escaneosGpsImprecisos}. El margen de error alcanza el radio del punto. Se conservan para revisión.`);
   }
 
   if (mapa.escaneosFueraDelPlano.length > 0) {

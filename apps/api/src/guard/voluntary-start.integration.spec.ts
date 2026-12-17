@@ -80,7 +80,12 @@ conPostgres('inicio voluntario concurrente con el rol de la aplicación', () => 
       await b.query(`INSERT INTO scans(tenant_id,patrol_id,checkpoint_id,method,client_scan_id)
         VALUES($1,$2,$3,'nfc',gen_random_uuid())`, [tenant, primera.id, p1]);
       expect(await iniciar(b)).toEqual(primera);
-      expect(await b.query(CONSULTA_HOME, [guardia, sitio])).toMatchObject([{ id: primera.id, completed_checkpoint_count: 1 }]);
+      // En marcas heredadas faltan el guard_id y la hora del equipo. No
+      // volver a pedir un escaneo que la misma consulta ya está contando.
+      expect(await b.query(CONSULTA_HOME, [guardia, sitio])).toMatchObject([{
+        id: primera.id, completed_checkpoint_count: 1,
+        checkpoints: expect.arrayContaining([expect.objectContaining({ id: p1, scannedAt: expect.any(String) })]),
+      }]);
       await b.query("UPDATE patrols SET status='pausada' WHERE guard_id=$1", [guardia]);
       await expect(iniciar(b)).rejects.toThrow(/ya tienes una ronda abierta/i);
     } finally {

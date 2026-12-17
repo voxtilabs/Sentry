@@ -8,6 +8,7 @@ import { TenantContextService } from '../database/tenant-context/tenant-context.
 import { EscalationService } from '../escalation/escalation.service';
 import { EvidenceService } from '../evidence/evidence.service';
 import { GpsPolicyService } from '../geo/gps-policy.service';
+import { haversineM } from '../geo/haversine';
 import { MailQueueService } from '../mail/mail-queue.service';
 import { EnvioInformeService } from '../reports/envio-informe.service';
 import { PatrolReportService } from '../reports/patrol-report.service';
@@ -60,6 +61,7 @@ interface PatrolRow {
     tagUids: string[];
     /** Primer escaneo aceptado del punto en esta ronda; null = pendiente. */
     scannedAt: string | null;
+    scanAnomalies?: ScanAnomaly[] | null;
   }>;
 }
 
@@ -147,13 +149,8 @@ export const CONSULTA_HOME = `
                 -- o null si sigue pendiente. Es lo que le permite al portal
                 -- reconstruir la ronda tras una recarga sin fiarse solo del
                 -- almacenamiento local del telefono.
-                'scannedAt', (
-                  SELECT min(sc.scanned_at_device)
-                  FROM scans sc
-                  WHERE sc.tenant_id = p.tenant_id
-                    AND sc.patrol_id = p.id
-                    AND sc.checkpoint_id = c.id
-                )
+                'scannedAt', primera.fecha,
+                'scanAnomalies', primera.anomalies
               )
               ORDER BY rc.position
             ) FILTER (WHERE c.id IS NOT NULL),
@@ -168,6 +165,14 @@ export const CONSULTA_HOME = `
           ON rc.tenant_id = p.tenant_id AND rc.route_id = p.route_id
         LEFT JOIN checkpoints c
           ON c.tenant_id = rc.tenant_id AND c.id = rc.checkpoint_id
+        LEFT JOIN LATERAL (
+          SELECT COALESCE(sc.scanned_at_device, sc.scanned_at_server) AS fecha, sc.anomalies
+          FROM scans sc
+          WHERE sc.tenant_id = p.tenant_id AND sc.patrol_id = p.id
+            AND sc.checkpoint_id = c.id AND (sc.guard_id = p.guard_id OR sc.guard_id IS NULL)
+          ORDER BY sc.scanned_at_server, sc.id
+          LIMIT 1
+        ) primera ON true
         WHERE p.guard_id = $1
           -- El estado pausada cuenta como ABIERTA (#231): sin el, la ronda
           -- desaparece de la pantalla y el guardia cree que no tiene ninguna.
@@ -873,21 +878,30 @@ export class GuardService {
       throw new ConflictException('El punto escaneado no pertenece a esta ronda. Revisa el recinto y la ruta que iniciaste.');
     }
 
-    // Reglas efectivas del RECINTO (#16), resueltas una sola vez al entrar al
-    // escaneo. Antes aca habia un `effective()` sin contexto de sitio: un
-    // recinto con su propio radio GPS o su propia tolerancia de reloj no las
-    // veia — la cascada quedaba cortada en el tenant.
+    // La ronda usa las reglas del recinto. Solo el radio puede variar entre
+    // puntos y el id válido lo determina la etiqueta, nunca el cliente.
     const rules = reglasDelRecinto;
     const anomalies: ScanAnomaly[] = [];
     if (estadoFirma === 'legacy') anomalies.push('firma_dispositivo_ausente');
-    if (input.latitude === undefined || input.longitude === undefined) {
+    if (input.latitude == null || input.longitude == null) {
       if (rules.gpsSharingMandatory) anomalies.push('sin_fix_gps');
     } else if (target.latitude !== null && target.longitude !== null) {
       const distanceM = haversineM(
         input.latitude, input.longitude,
         Number(target.latitude), Number(target.longitude),
       );
-      if (distanceM > rules.gpsValidationRadiusM) anomalies.push('fuera_de_radio_gps');
+      const { gpsValidationRadiusM } = await this.rules.effective({
+        siteId: patrol.site_id, checkpointId: target.checkpoint_id,
+      });
+      if (distanceM > gpsValidationRadiusM) {
+        // La precisión de Android es una estimación. Si el círculo toca el
+        // radio autorizado queda igualmente marcado para revisar. Conservar
+        // la posición original y nunca sustituirla por la del checkpoint.
+        const accuracy = input.accuracyM;
+        const impreciso = accuracy != null && Number.isFinite(accuracy) && accuracy > 0 &&
+          distanceM - accuracy <= gpsValidationRadiusM;
+        anomalies.push(impreciso ? 'gps_impreciso' : 'fuera_de_radio_gps');
+      }
     }
     if (input.scannedAt) {
       // La tolerancia sale de la regla, no de un numero escrito aca. Estaba
@@ -1765,16 +1779,4 @@ export class GuardService {
     }
   }
 
-}
-
-/** Distancia en metros entre dos coordenadas (formula de haversine). */
-function haversineM(lat1: number, lng1: number, lat2: number, lng2: number): number {
-  const R = 6_371_000;
-  const rad = (v: number) => (v * Math.PI) / 180;
-  const dLat = rad(lat2 - lat1);
-  const dLng = rad(lng2 - lng1);
-  const a =
-    Math.sin(dLat / 2) ** 2 +
-    Math.cos(rad(lat1)) * Math.cos(rad(lat2)) * Math.sin(dLng / 2) ** 2;
-  return 2 * R * Math.asin(Math.sqrt(a));
 }
