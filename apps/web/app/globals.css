@@ -1647,6 +1647,26 @@ html:has(.guardia-nav-inferior) { scroll-padding-bottom: calc(7.5rem + env(safe-
   .dashboard-shell[data-role="GUARDIA"] .dashboard-content {
     padding-bottom: 72px;
   }
+  /* Ayuda comparte la última fila con el acceso flotante al menú. */
+  .dashboard-shell[data-role="GUARDIA"] .guard-help {
+    justify-content: flex-start;
+    padding-inline-end: 60px;
+    margin-top: .65rem;
+  }
+  .dashboard-shell[data-role="GUARDIA"] .guard-help .help-button {
+    min-width: 0;
+    max-width: 100%;
+    height: auto;
+    padding: .35rem .45rem;
+    white-space: normal;
+    overflow-wrap: anywhere;
+    line-height: 1.25;
+    font-size: .8rem;
+    background: transparent;
+    border-color: transparent;
+    text-decoration: underline;
+    text-underline-offset: .16em;
+  }
   .dashboard-shell[data-role="GUARDIA"] .guardia-nav-inferior {
     bottom: 10px;
     right: 10px;
