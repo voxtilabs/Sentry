@@ -1693,15 +1693,40 @@ html:has(.guardia-nav-inferior) { scroll-padding-bottom: calc(7.5rem + env(safe-
   .dashboard-shell[data-role="GUARDIA"] .guardia-tareas-punto h2 { font-size: 1.14rem; line-height: 1.2; }
   .dashboard-shell[data-role="GUARDIA"] .guardia-resumen { padding: clamp(12px, 4vw, 20px); margin-top: .5rem; }
   .dashboard-shell[data-role="GUARDIA"] .guardia-resumen h2 { font-size: 1.16rem; line-height: 1.16; }
-  /* El menú del turno mantiene su sitio sin tapar el cierre con letra grande. */
-  .dashboard-shell[data-role="GUARDIA"]:has(.guardia-nav-inferior) .guardia-resumen > button {
+  /* El menú ocupa los últimos 58 px. Reservar el espacio restante en las
+     acciones, según la sangría de cada tarjeta, incluso a mitad del scroll. */
+  .dashboard-shell[data-role="GUARDIA"]:has(.guardia-nav-inferior) :is(.guardia-ronda, .guardia-resumen) > button {
     max-width: calc(100% - 44px);
     text-wrap: balance;
+  }
+  .dashboard-shell[data-role="GUARDIA"]:has(.guardia-nav-inferior) .guardia-ronda > button {
+    padding-inline: .35rem;
+  }
+  .dashboard-shell[data-role="GUARDIA"]:has(.guardia-nav-inferior) :is(
+    .pausar-ronda-boton, .terminar-ronda-boton, .guardia-tarea .guardia-foto,
+    .guardia-tarea .guardia-ok-falla, .guardia-tarea .guardia-boton-enviar
+  ) {
+    max-width: calc(100% - 54px);
+    white-space: normal;
+    text-wrap: balance;
+  }
+  .dashboard-shell[data-role="GUARDIA"]:has(.guardia-nav-inferior) .guardia-resumen > button {
     font-size: 1rem;
   }
   .dashboard-shell[data-role="GUARDIA"] .guardia-resumen-conteo { font-size: 1rem; }
   .dashboard-shell[data-role="GUARDIA"] .topbar h1 { font-size: 1.08rem; line-height: 1.14; }
   .dashboard-shell[data-role="GUARDIA"] .topbar-actions { margin-inline-start: auto; }
+}
+@media (max-width: 355px) {
+  .dashboard-shell[data-role="GUARDIA"]:has(.guardia-nav-inferior) .guardia-ronda > .guardia-boton-escanear {
+    font-size: .94rem;
+  }
+}
+@media (min-width: 769px) {
+  .dashboard-shell[data-role="GUARDIA"]:has(.guardia-nav-inferior) .dashboard-content {
+    padding-inline-end: max(82px, calc(66px + env(safe-area-inset-right)));
+    overflow-wrap: anywhere;
+  }
 }
 /* El lector de pantalla conserva la indicación que ya figura en el botón. */
 .guardia-ronda .guardia-anuncio[data-lectura="true"] {
