@@ -149,7 +149,7 @@ export function GuardCheckpointList({
           disabled={ocupado || !opciones.nfc}
         >
           {fase === 'escaneando'
-            ? 'Acerca el teléfono a la etiqueta'
+            ? 'Acerca la etiqueta'
             : fase === 'enviando'
               ? 'Registrando…'
               : 'Escanear punto'}
@@ -200,7 +200,7 @@ export function GuardCheckpointList({
           mismo texto ya está en la caja de error de abajo, acá no se repite:
           el mismo mensaje dos veces en pantalla se vio en un teléfono real y
           lee como si fueran dos errores distintos. */}
-      <p className="guardia-anuncio" role="status" aria-live="polite">
+      <p className="guardia-anuncio" data-lectura={fase === 'escaneando' || fase === 'escaneando-qr'} role="status" aria-live="polite">
         {anuncio === error ? '' : anuncio}
       </p>
       {aviso ? <p className="guardia-aviso">{aviso}</p> : null}
