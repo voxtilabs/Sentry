@@ -3,7 +3,7 @@ import { ConfigService } from '@nestjs/config';
 import { createHash } from 'node:crypto';
 import type Redis from 'ioredis';
 
-import { AUTH_REDIS } from '../auth/redis.provider';
+import { AUTH_REDIS, esperarRedisAuth } from '../auth/redis.provider';
 import { MailQueueService } from '../mail/mail-queue.service';
 import type { FeedbackDto } from './feedback.dto';
 
@@ -27,7 +27,7 @@ export class FeedbackService {
   async submit(input: FeedbackDto, sourceIp: string) {
     const receipt = `SC-${input.submissionId}`;
     try {
-      if (this.redis.status === 'wait') await this.redis.connect();
+      await esperarRedisAuth(this.redis);
       const ipHash = createHash('sha256').update(sourceIp).digest('hex');
       const attempts = await this.redis.eval(RATE_LIMIT, 1, `feedback:rate:${ipHash}`, WINDOW_SECONDS);
       if (Number(attempts) > MAX_SUBMISSIONS) {

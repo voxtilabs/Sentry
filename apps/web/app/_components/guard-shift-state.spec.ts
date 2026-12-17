@@ -19,6 +19,7 @@ import {
   siguientePunto,
   hayPendientesDeSubir,
   marcarFotoPuntoSubida,
+  reconciliarConServidor,
   puntoExigeFoto,
   puntosSinFoto,
   registrarEscaneo,
@@ -237,6 +238,88 @@ describe('aplicarVeredictos y la foto del escaneo encolado', () => {
 
   it('mientras el escaneo no sincroniza, sigue siendo trabajo por subir', () => {
     expect(hayPendientesDeSubir(encolado)).toBe(true);
+  });
+
+  const confirmado = marcarFotoPuntoSubida(aplicarVeredictos(encolado, [
+    { clientId: 'cli-1', status: 'aplicado', checkpointId: 'cp-1', serverId: 'scan-1' },
+  ]), 'cli-1', true);
+
+  it('el replay de la misma lectura conserva la foto confirmada aunque alreadyScanned sea falso', () => {
+    const repetido = registrarEscaneo(confirmado, {
+      checkpointId: 'cp-1', clientScanId: 'cli-1', scanId: 'scan-1', anomalias: [],
+      confirmado: true, scannedAt: '2026-08-05T03:02:00.000Z', metodo: 'nfc', fotoRequerida: true,
+      yaMarcado: false,
+    });
+    expect(repetido.puntos).toEqual(confirmado.puntos);
+  });
+
+  it('un resultado provisional tardío no vuelve a pedir el punto que la cola acaba de confirmar', () => {
+    const tardio = registrarEscaneo(confirmado, {
+      checkpointId: 'cp-1', clientScanId: 'cli-2', anomalias: [], confirmado: false,
+      scannedAt: '2026-08-05T03:02:00.000Z', metodo: 'nfc',
+    });
+    expect(tardio.puntos).toEqual(confirmado.puntos);
+    const rechazado = aplicarVeredictos(tardio, [{ clientId: 'cli-2', status: 'rechazado' }]);
+    expect(rechazado.puntos).toEqual(confirmado.puntos);
+  });
+
+  it('una actualización iniciada antes del acuse no deshace una marca confirmada en esta pantalla', () => {
+    const ruta = [punto({ scannedAt: null })];
+    const obsoleto = reconciliarConServidor(confirmado, ruta, undefined, true);
+    expect(obsoleto.puntos).toEqual(confirmado.puntos);
+    // Al volver a abrir se conserva la verificación de registros fantasma.
+    expect(reconciliarConServidor(confirmado, ruta).puntos).toEqual({});
+  });
+
+  it('dos actualizaciones fuera de orden tampoco deshacen lo confirmado por guard/home', () => {
+    const estado = reconciliarConServidor(estadoInicial('patrol-1'), [
+      punto({ scannedAt: '2026-08-05T03:02:00.000Z' }),
+    ]);
+    const anterior = reconciliarConServidor(estado, [punto({ scannedAt: null })], undefined, true);
+    expect(anterior.puntos).toEqual(estado.puntos);
+    expect(siguientePunto([punto()], anterior.puntos)).toBeUndefined();
+  });
+
+  it('conserva la primera evidencia al confirmar una lectura previa a una repetición directa', () => {
+    const repetida = registrarEscaneo(encolado, {
+      checkpointId: 'cp-1', clientScanId: 'cli-2', scanId: 'scan-2', anomalias: [], confirmado: true,
+      scannedAt: '2026-08-05T03:02:00.000Z', metodo: 'qr', yaMarcado: true,
+    });
+    const fotoConfirmada = marcarFotoPuntoSubida(repetida, 'cli-1', true);
+    const resuelta = aplicarVeredictos(fotoConfirmada, [
+      { clientId: 'cli-1', status: 'duplicado', serverId: 'scan-1', checkpointId: 'cp-1' },
+    ]);
+    expect(resuelta.puntos).toEqual(confirmado.puntos);
+    expect(hayPendientesDeSubir(resuelta)).toBe(false);
+    const rechazada = aplicarVeredictos(repetida, [{ clientId: 'cli-1', status: 'rechazado' }]);
+    expect(rechazada.puntos['cp-1']).toMatchObject({ confirmado: true, scanId: 'scan-2', fotoSubida: false });
+    const distinta = aplicarVeredictos(fotoConfirmada, [
+      { clientId: 'cli-1', status: 'aplicado', serverId: 'scan-1', checkpointId: 'cp-2' },
+    ]);
+    expect(distinta.puntos['cp-1']).toMatchObject({ confirmado: true, scanId: 'scan-2', fotoSubida: false });
+    expect(distinta.puntos['cp-2']?.fotoSubida).toBeUndefined();
+  });
+
+  it('una confirmación de foto no retrocede al llegar un fallo tardío de otra subida', () => {
+    expect(marcarFotoPuntoSubida(confirmado, 'cli-1', false).puntos).toEqual(confirmado.puntos);
+  });
+
+  it('si otro escaneo cierra antes, conserva el cierre aunque la última marca local llegara primero', () => {
+    const dos = registrarEscaneo(encolado, {
+      checkpointId: 'cp-2', clientScanId: 'cli-2', anomalias: [], confirmado: false,
+      scannedAt: '2026-08-05T03:02:00.000Z', metodo: 'nfc',
+    });
+    const cierre = { clientScanId: 'cli-2', confirmado: false, cerradaAt: '2026-08-05T03:02:00.000Z',
+      scanned: 2, expected: 2, faltantes: [], alertaEnviada: false };
+    const primero = aplicarVeredictos({ ...dos, cierre }, [
+      { clientId: 'cli-2', status: 'aplicado', serverId: 'scan-2', patrolClosed: false },
+    ]);
+    expect(primero.cierre?.confirmado).toBe(false);
+    const ultimo = aplicarVeredictos(primero, [
+      { clientId: 'cli-1', status: 'duplicado', serverId: 'scan-1', patrolClosed: true },
+    ]);
+    expect(ultimo.cierre).toMatchObject({ confirmado: true });
+    expect(hayPendientesDeSubir(ultimo)).toBe(false);
   });
 });
 

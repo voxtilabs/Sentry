@@ -1,8 +1,13 @@
 'use client';
 
 import { DEFAULT_PATROL_RULES } from '@sentrycore/shared';
+import { useEffect } from 'react';
+
+import { autorDeCola, identidadDeCola, OTRA_SESION, rechazoDeSesion } from './guard-outbox-scope';
+import { forgetOfflineRound } from './guard-offline-session';
 
 import { escribirJson, leerJson } from './guard-storage';
+import { hayConexion } from './guard-connectivity';
 import { incidenciaRonda, pasoRonda } from './guard-scan-trace';
 import { ensureFreshSession } from './use-session-refresh';
 import { reflejarEnColaNativa } from './guard-native-outbox';
@@ -19,7 +24,7 @@ import { aplicarVeredictos as conciliarRonda, cargarEstadoRonda, guardarEstadoRo
  *
  * Cómo se decide entre mandar y encolar:
  *
- *   navigator.onLine === false   -> se encola sin intentar (el intento colgaría
+ *   sin conexión                 -> se encola sin intentar (el intento colgaría
  *                                   el botón 30 segundos por nada).
  *   la red falla (TypeError)     -> se encola: reintentar sirve.
  *   el servidor responde 401     -> se conserva para la próxima sesión válida.
@@ -56,10 +61,14 @@ export interface VeredictoSync {
   serverId?: string;
   patrolClosed?: boolean;
   checkpointId?: string;
+  /** Contexto local del lote enviado. Nunca se acepta desde la respuesta de la API. */
+  lectura?: { patrolId: string; metodo: 'nfc' | 'qr'; scannedAt: string };
 }
 
 export interface EstadoCola {
   pendientes: number;
+  /** Sin respaldo web ni nativo. Requieren mantener abierta la aplicación. */
+  soloEnMemoria?: number;
   rechazadas: OperacionEnCola[];
   sincronizando: boolean;
   ultimoEnvioAt?: string;
@@ -133,14 +142,14 @@ export interface RespuestaNovedad {
 
 export type Envio<T> =
   | { clase: 'confirmado'; respuesta: T }
-  | { clase: 'encolado' }
+  | { clase: 'encolado'; sinRespaldo?: true }
   | { clase: 'rechazado'; mensaje: string; conservarEvidencia?: boolean };
 
 // --------------------------------------------------------------- estado local
 
 let cola: OperacionEnCola[] | null = null;
-let sincronizando = false;
-let sincronizacionActiva: Promise<void> | undefined;
+const sinRespaldoWeb = new Map<string, 'esperando' | 'fallo'>();
+const sincronizaciones = new Map<string | undefined, Promise<void>>();
 let ultimoEnvioAt: string | undefined;
 let ultimoFallo: string | undefined;
 let fallos = 0;
@@ -150,24 +159,79 @@ let autoSyncActivo = false;
 const oyentesCola = new Set<(estado: EstadoCola) => void>();
 const oyentesVeredicto = new Set<(veredictos: readonly VeredictoSync[]) => void>();
 
+// El almacenamiento es compartido. Cambiar de guardia cambia la vista de la cola,
+// nunca el autor de las operaciones ya guardadas ni sus claves de idempotencia.
+let alcanceActivo: string | undefined;
+const pantallas = new Map<symbol, string | undefined>();
+const rondasVerificadas = new Set<string>();
+const nuevasSinAlcance = new Set<string>();
+
+function vincularPantalla(alcance?: string) {
+  const clave = Symbol();
+  const actualizar = () => {
+    const actual = [...pantallas.values()].at(-1);
+    if (alcanceActivo === actual) return;
+    alcanceActivo = actual;
+    rondasVerificadas.clear();
+    nuevasSinAlcance.clear();
+    ultimoEnvioAt = ultimoFallo = undefined;
+    fallos = 0;
+    notificar();
+  };
+  pantallas.set(clave, identidadDeCola(alcance) ? alcance : undefined);
+  actualizar();
+  return () => {
+    pantallas.delete(clave);
+    actualizar();
+  };
+}
+
+export function useGuardOutboxScope(recoveryScope?: string) {
+  useEffect(() => vincularPantalla(recoveryScope), [recoveryScope]);
+}
+
+/** Una pantalla que espera su cierre debe detenerse en cuanto cambie el guardia. */
+export function esSesionDeCola(recoveryScope: string): boolean {
+  return alcanceActivo === recoveryScope;
+}
+
+function deEstaSesion(operacion: OperacionEnCola): boolean {
+  const autor = autorDeCola(operacion);
+  if (autor !== undefined) return autor === alcanceActivo;
+  if (!operacion.patrolId) return false;
+  return rondasVerificadas.has(operacion.patrolId) || nuevasSinAlcance.has(operacion.clientId);
+}
+
 function cargar(): OperacionEnCola[] {
-  cola ??= leerJson<OperacionEnCola[]>(CLAVE_COLA, []);
+  cola ??= leerJson<OperacionEnCola[]>(CLAVE_COLA, []).map(operacion => {
+    if (operacion.estado !== 'rechazada' || !rechazoDeSesion(operacion, operacion.motivo)) return operacion;
+    const pendiente = { ...operacion, estado: 'pendiente' as const };
+    delete pendiente.motivo;
+    return pendiente;
+  });
   return cola;
 }
 
 function guardar(siguiente: OperacionEnCola[]): boolean {
   cola = siguiente;
   const persistida = escribirJson(CLAVE_COLA, siguiente);
+  // Se guarda la cola completa. Otro escaneo puede haber respaldado los anteriores.
+  if (persistida) sinRespaldoWeb.clear();
+  else if (sinRespaldoWeb.size) {
+    const pendientes = new Set(siguiente.filter(o => o.estado === 'pendiente').map(o => o.clientId));
+    for (const id of sinRespaldoWeb.keys()) if (!pendientes.has(id)) sinRespaldoWeb.delete(id);
+  }
   notificar();
   return persistida;
 }
 
 export function estadoCola(): EstadoCola {
-  const actual = cargar();
+  const actual = cargar().filter(deEstaSesion);
   return {
     pendientes: actual.filter((operacion) => operacion.estado === 'pendiente').length,
+    soloEnMemoria: actual.filter(op => sinRespaldoWeb.get(op.clientId) === 'fallo').length,
     rechazadas: actual.filter((operacion) => operacion.estado === 'rechazada'),
-    sincronizando,
+    sincronizando: sincronizaciones.has(alcanceActivo),
     ...(ultimoEnvioAt ? { ultimoEnvioAt } : {}),
     ...(ultimoFallo ? { ultimoFallo } : {}),
   };
@@ -200,9 +264,13 @@ export function encolar(operacion: {
   type: TipoOperacion;
   patrolId?: string;
   payload: Record<string, unknown>;
-}, apiUrl = urlApi): void {
+}, apiUrl = urlApi, recoveryScope?: string): void {
   if (cargar().some(item => item.clientId === operacion.clientId)) return;
+  const identidad = identidadDeCola(recoveryScope);
+  if (identidad) operacion = { ...operacion, payload: { ...operacion.payload, ...identidad } };
+  else if (!alcanceActivo && operacion.patrolId) nuevasSinAlcance.add(operacion.clientId);
   const queuedAt = new Date().toISOString();
+  sinRespaldoWeb.set(operacion.clientId, 'esperando');
   const persistida = guardar([
     ...cargar(),
     { ...operacion, queuedAt, intentos: 0, estado: 'pendiente' },
@@ -210,7 +278,11 @@ export function encolar(operacion: {
   const respaldo = reflejarEnColaNativa(apiUrl, { ...operacion, queuedAt }).catch(() => false);
   if (persistida === false) {
     void respaldo.then(guardada => {
-      if (!guardada && cargar().some(p => p.clientId === operacion.clientId && p.estado === 'pendiente')) {
+      if (!sinRespaldoWeb.has(operacion.clientId)) return;
+      if (guardada) sinRespaldoWeb.delete(operacion.clientId);
+      else {
+        sinRespaldoWeb.set(operacion.clientId, 'fallo');
+        notificar();
         incidenciaRonda(apiUrl, 'memoria');
       }
     });
@@ -220,7 +292,7 @@ export function encolar(operacion: {
 
 /** Quita los avisos de operaciones rechazadas una vez que el guardia los leyó. */
 export function descartarRechazadas(): void {
-  guardar(cargar().filter((operacion) => operacion.estado !== 'rechazada'));
+  guardar(cargar().filter(op => op.estado !== 'rechazada' || !deEstaSesion(op)));
 }
 
 // ------------------------------------------------------------------ sincronía
@@ -245,10 +317,11 @@ function espera(): number {
  * Un WebView en segundo plano no ejecuta timers, así que `visibilitychange` es
  * el disparador que de verdad funciona cuando el guardia vuelve a mirar.
  */
-export function iniciarAutoSync(apiUrl: string): () => void {
+export function iniciarAutoSync(apiUrl: string, recoveryScope?: string): () => void {
   urlApi = apiUrl;
   if (typeof window === 'undefined' || autoSyncActivo) return () => undefined;
   autoSyncActivo = true;
+  const liberar = vincularPantalla(recoveryScope);
 
   const alVolverLaRed = () => {
     fallos = 0;
@@ -265,23 +338,36 @@ export function iniciarAutoSync(apiUrl: string): () => void {
 
   return () => {
     autoSyncActivo = false;
+    liberar();
     window.removeEventListener('online', alVolverLaRed);
     document.removeEventListener('visibilitychange', alVolverAlFrente);
   };
 }
 
 export function sincronizar(apiUrl: string): Promise<void> {
-  sincronizacionActiva ??= Promise.resolve().then(() => ejecutarSincronizacion(apiUrl)).finally(() => {
-    sincronizacionActiva = undefined;
+  const alcance = alcanceActivo;
+  const enCurso = sincronizaciones.get(alcance);
+  if (enCurso) return enCurso;
+  if (!hayConexion()) return Promise.resolve();
+  // Un relevo no debe depender del tiempo de respuesta de la sesión anterior.
+  const envio = Promise.resolve().then(() => {
+    if (alcance === alcanceActivo) return ejecutarSincronizacion(apiUrl, alcance);
+  }).finally(() => {
+    sincronizaciones.delete(alcance);
+    if (alcance === alcanceActivo) notificar();
   });
-  return sincronizacionActiva;
+  sincronizaciones.set(alcance, envio);
+  return envio;
+}
+
+export function hayEscaneosPendientes(patrolId: string): boolean {
+  return cargar().some(operacion =>
+    operacion.patrolId === patrolId && operacion.type === 'scan' && operacion.estado === 'pendiente');
 }
 
 /** Un cierre puede dejar fotos pendientes, pero su porcentaje depende de los escaneos. */
 export async function esperarEscaneosDeRonda(apiUrl: string, patrolId: string): Promise<void> {
-  const pendientes = () => cargar().some(operacion =>
-    operacion.patrolId === patrolId && operacion.type === 'scan' && operacion.estado === 'pendiente');
-  if (!pendientes()) return;
+  if (!hayEscaneosPendientes(patrolId)) return;
 
   let timer: ReturnType<typeof setTimeout> | undefined;
   try {
@@ -292,33 +378,66 @@ export async function esperarEscaneosDeRonda(apiUrl: string, patrolId: string): 
   } finally {
     if (timer !== undefined) clearTimeout(timer);
   }
-  if (pendientes()) {
+  if (hayEscaneosPendientes(patrolId)) {
     throw new Error('Tus puntos siguen guardados. Espera a que se sincronicen y vuelve a terminar la ronda.');
   }
 }
 
-async function ejecutarSincronizacion(apiUrl: string): Promise<void> {
-  const pendientes = cargar().filter((operacion) => operacion.estado === 'pendiente');
-  if (!pendientes.length || sinRed()) return;
+async function verificarSesion(apiUrl: string, alcance: string) {
+  const respuesta = await pedirApi(apiUrl, '/auth/session', { signal: AbortSignal.timeout(8_000) });
+  if (!respuesta.ok) throw new Error('sync_sesion');
+  const { user } = await respuesta.json() as { user?: { id: string; tenantId: string; role: string } };
+  if (!user?.id || !user.tenantId) throw new Error('sync_sesion');
+  if (user.role !== 'GUARDIA' || user.tenantId + ':' + user.id !== alcance || alcance !== alcanceActivo) {
+    throw new Error('sync_otra_sesion');
+  }
+}
 
-  sincronizando = true;
+async function enviarLotes(apiUrl: string, pendientes: OperacionEnCola[]) {
+  const limite = DEFAULT_PATROL_RULES.syncMaxBatchSize;
+  for (let offset = 0; offset < pendientes.length; offset += limite) {
+    await empujar(apiUrl, pendientes.slice(offset, offset + limite));
+  }
+}
+
+async function ejecutarSincronizacion(apiUrl: string, alcance?: string): Promise<void> {
+  if (!hayConexion()) return;
+  const actuales = cargar();
+  const pendientes = actuales.filter(op => op.estado === 'pendiente');
+  const anteriores = new Set<string>();
+  if (alcance) for (const op of actuales) {
+    if (op.patrolId && autorDeCola(op) === undefined && !rondasVerificadas.has(op.patrolId)) anteriores.add(op.patrolId);
+  }
+  // Una marca antigua puede preceder al punto de cierre. Se respeta ese orden
+  // sin demorar las alertas y las demás rondas durante la consulta de autoría.
+  const esperar = (op: OperacionEnCola) => !!op.patrolId && anteriores.has(op.patrolId)
+    && (op.type === 'scan' || autorDeCola(op) === undefined);
+  const directas = pendientes.filter(op => !esperar(op) && deEstaSesion(op));
+  if (!anteriores.size && !directas.length) return;
+
   ultimoFallo = undefined;
   notificar();
   try {
-    const limite = DEFAULT_PATROL_RULES.syncMaxBatchSize;
-    for (let offset = 0; offset < pendientes.length; offset += limite) {
-      await empujar(apiUrl, pendientes.slice(offset, offset + limite));
+    if (alcance) await verificarSesion(apiUrl, alcance);
+    if (alcance !== alcanceActivo) return;
+    await enviarLotes(apiUrl, directas);
+    if (alcance !== alcanceActivo) return;
+    if (anteriores.size) {
+      const { filtrarRondasParaRecuperar } = await import('./guard-tareas-recuperacion');
+      const propias = await filtrarRondasParaRecuperar(apiUrl, [...anteriores]);
+      if (alcance !== alcanceActivo) return;
+      for (const id of propias) if (anteriores.has(id)) rondasVerificadas.add(id);
+      await enviarLotes(apiUrl, pendientes.filter(op => esperar(op) && deEstaSesion(op)));
+      if (alcance !== alcanceActivo) return;
     }
     fallos = 0;
-    if (cargar().some(operacion => operacion.estado === 'pendiente')) programar(ESPERA_BASE_MS);
+    if (cargar().some(op => op.estado === 'pendiente' && deEstaSesion(op))) programar(ESPERA_BASE_MS);
   } catch (causa) {
+    if (alcance !== alcanceActivo) return;
     fallos += 1;
     ultimoFallo = causa instanceof Error ? causa.message : 'fallo_desconocido';
     incidenciaRonda(apiUrl, 'sin_acuse', Number(/^sync_([0-9]{3})$/.exec(ultimoFallo)?.[1]));
     programar(espera());
-  } finally {
-    sincronizando = false;
-    notificar();
   }
 }
 
@@ -326,6 +445,8 @@ async function empujar(
   apiUrl: string,
   operaciones: readonly OperacionEnCola[],
 ): Promise<void> {
+  // Revalidar cada mitad de un 413 y cada lote si hubo un relevo entre peticiones.
+  if (!operaciones.every(deEstaSesion)) return;
   const respuesta = await pedirApi(apiUrl, '/sync/push', {
     method: 'POST',
     signal: AbortSignal.timeout(30_000),
@@ -336,7 +457,7 @@ async function empujar(
         type: operacion.type,
         clientId: operacion.clientId,
         ...(operacion.patrolId ? { patrolId: operacion.patrolId } : {}),
-        payload: operacion.payload,
+        payload: { ...operacion.payload, ...identidadDeCola(alcanceActivo) },
         queuedAt: operacion.queuedAt,
       })),
     }),
@@ -380,28 +501,49 @@ async function empujar(
     porId.set(item.clientId, porId.has(item.clientId) ? null : item);
   }
   const veredictos: VeredictoSync[] = [];
-  for (const { clientId } of operaciones) {
+  let otraSesion = false;
+  for (const operacion of operaciones) {
+    const { clientId, type, patrolId, payload } = operacion;
     const item = porId.get(clientId);
     if (!item) continue;
     if (item.status === 'rechazado') {
+      if (item.reason === OTRA_SESION) otraSesion = true;
+      if (rechazoDeSesion(operacion, item.reason)) continue;
       veredictos.push({ clientId, status: 'rechazado',
         ...(typeof item.reason === 'string' ? { reason: item.reason } : {}) });
     } else if ((item.status === 'aplicado' || item.status === 'duplicado')
         && typeof item.serverId === 'string' && item.serverId.trim()
-        && (item.checkpointId === undefined || typeof item.checkpointId === 'string')
+        && (item.checkpointId === undefined || (typeof item.checkpointId === 'string' && item.checkpointId.trim()))
         && (item.patrolClosed === undefined || typeof item.patrolClosed === 'boolean')) {
-      veredictos.push(item);
+      const { method, scannedAt } = payload;
+      veredictos.push({
+        clientId, status: item.status, serverId: item.serverId,
+        ...(item.checkpointId ? { checkpointId: item.checkpointId } : {}),
+        ...(item.patrolClosed === undefined ? {} : { patrolClosed: item.patrolClosed }),
+        ...(type === 'scan' && patrolId && (method === 'nfc' || method === 'qr')
+          && typeof scannedAt === 'string' && Number.isFinite(Date.parse(scannedAt))
+          ? { lectura: { patrolId, metodo: method, scannedAt } } : {}),
+      });
     }
   }
-  if (!veredictos.length) throw new Error('sync_sin_acuses');
+  if (!veredictos.length) throw new Error(otraSesion ? 'sync_otra_sesion' : 'sync_sin_acuses');
   const eventos = new Set(operaciones.filter(operacion => operacion.type === 'event').map(operacion => operacion.clientId));
   // Persiste el enlace de las fotos de novedades antes de retirar el evento de la cola.
+  const sinVinculo = new Set<string>();
   await Promise.all(veredictos.map(async ({ clientId, serverId, status }) => {
-    if (status !== 'rechazado' && serverId && eventos.has(clientId)) await fijarServerId(clientId, serverId);
+    if (status === 'rechazado' || !serverId || !eventos.has(clientId)) return;
+    try { await fijarServerId(clientId, serverId); }
+    catch { sinVinculo.add(clientId); }
   }));
-  ultimoEnvioAt = new Date().toISOString();
-  aplicarVeredictos(veredictos);
-  pasoRonda('acuses');
+  // El fallo de una foto conserva solo esa novedad. Los puntos ya tienen acuse.
+  const resueltos = veredictos.filter(v => !sinVinculo.has(v.clientId));
+  if (resueltos.length) {
+    if (operaciones.some(deEstaSesion)) ultimoEnvioAt = new Date().toISOString();
+    aplicarVeredictos(resueltos);
+    pasoRonda('acuses');
+  }
+  if (otraSesion) throw new Error('sync_otra_sesion');
+  if (sinVinculo.size) throw new Error('sync_vinculo_foto');
   if (veredictos.some(v => v.status === 'rechazado')) incidenciaRonda(apiUrl, 'rechazo');
   if (veredictos.length !== operaciones.length) incidenciaRonda(apiUrl, 'sin_acuse');
 }
@@ -409,6 +551,7 @@ async function empujar(
 function aplicarVeredictos(veredictos: readonly VeredictoSync[]): void {
   const porId = new Map(veredictos.map((veredicto) => [veredicto.clientId, veredicto]));
   const siguiente: OperacionEnCola[] = [];
+  const visibles: VeredictoSync[] = [];
   const porRonda = new Map<string, VeredictoSync[]>();
 
   for (const operacion of cargar()) {
@@ -417,7 +560,11 @@ function aplicarVeredictos(veredictos: readonly VeredictoSync[]): void {
       siguiente.push(operacion);
       continue;
     }
+    if (deEstaSesion(operacion)) visibles.push(veredicto);
     if (operacion.patrolId) {
+      if (operacion.type === 'scan' && veredicto.status !== 'rechazado' && veredicto.patrolClosed) {
+        forgetOfflineRound(operacion.patrolId);
+      }
       const veredictosRonda = porRonda.get(operacion.patrolId) ?? [];
       veredictosRonda.push(veredicto);
       porRonda.set(operacion.patrolId, veredictosRonda);
@@ -439,7 +586,7 @@ function aplicarVeredictos(veredictos: readonly VeredictoSync[]): void {
     guardarEstadoRonda(conciliarRonda(cargarEstadoRonda(patrolId), veredictosRonda));
   }
   guardar(siguiente);
-  for (const oyente of oyentesVeredicto) oyente(veredictos);
+  if (visibles.length) for (const oyente of oyentesVeredicto) oyente(visibles);
 }
 
 // -------------------------------------------------------------- envío directo
@@ -481,23 +628,24 @@ async function mensajeDeError(respuesta: Response, porDefecto: string): Promise<
   return cuerpo?.message ?? porDefecto;
 }
 
-function sinRed(): boolean {
-  return typeof navigator !== 'undefined' && !navigator.onLine;
+function resultadoEnCola(clientId: string) {
+  return { clase: 'encolado' as const, ...(sinRespaldoWeb.has(clientId) ? { sinRespaldo: true as const } : {}) };
 }
 
 export async function enviarEscaneo(
   apiUrl: string,
   patrolId: string,
   payload: PayloadEscaneo,
+  recoveryScope = alcanceActivo,
 ): Promise<Envio<RespuestaEscaneo>> {
   const encolarEste = (status?: number) => {
-    if (sinRed()) pasoRonda('sin_red');
+    if (!hayConexion()) pasoRonda('sin_red');
     else incidenciaRonda(apiUrl, 'sin_acuse', status);
     pasoRonda('en_cola');
-    encolar({ clientId: payload.clientScanId, type: 'scan', patrolId, payload }, apiUrl);
-    return { clase: 'encolado' as const };
+    encolar({ clientId: payload.clientScanId, type: 'scan', patrolId, payload }, apiUrl, recoveryScope);
+    return resultadoEnCola(payload.clientScanId);
   };
-  if (sinRed()) return encolarEste();
+  if (!hayConexion() || (alcanceActivo && recoveryScope !== alcanceActivo)) return encolarEste();
 
   let respuesta: Response;
   try {
@@ -519,6 +667,7 @@ export async function enviarEscaneo(
         || typeof dato.checkpoint.name !== 'string' || !Array.isArray(dato.anomalies)
         || !Array.isArray(dato.progress?.missedCheckpointIds) || !Number.isFinite(dato.progress.pct)
         || typeof dato.scanId !== 'string' || !dato.scanId) return encolarEste(respuesta.status);
+    if (['completada', 'incompleta', 'vencida'].includes(dato.patrol.status)) forgetOfflineRound(patrolId);
     pasoRonda('confirmado');
     return { clase: 'confirmado', respuesta: dato };
   }
@@ -540,24 +689,38 @@ export async function enviarEscaneo(
 export async function enviarNovedad(
   apiUrl: string,
   payload: PayloadNovedad,
+  recoveryScope = alcanceActivo,
 ): Promise<Envio<RespuestaNovedad>> {
-  const encolarEsta = () => {
+  // Una alerta recuperada puede estar ya en la cola del guardia anterior.
+  // Nunca reenviarla directamente con la cookie de otra persona.
+  const anterior = cargar().find(op => op.clientId === payload.clientEventId);
+  if (anterior?.estado === 'pendiente') return resultadoEnCola(anterior.clientId);
+  const identidad = identidadDeCola(recoveryScope);
+  const reintentable = !!payload.patrolId || !!identidad || payload.criticality === 'panico';
+  const encolarEsta = (): Envio<RespuestaNovedad> => {
+    if (!reintentable) return {
+      clase: 'rechazado', conservarEvidencia: true,
+      mensaje: 'No pudimos verificar tu sesión. Vuelve a conectarte antes de enviar la novedad.',
+    };
     encolar({
       clientId: payload.clientEventId,
       type: 'event',
       ...(payload.patrolId ? { patrolId: payload.patrolId } : {}),
       payload,
-    }, apiUrl);
-    return { clase: 'encolado' as const };
+    }, apiUrl, recoveryScope);
+    return resultadoEnCola(payload.clientEventId);
   };
-  if (sinRed()) return encolarEsta();
+  if (!hayConexion() || (alcanceActivo && recoveryScope !== alcanceActivo)) return encolarEsta();
 
   let respuesta: Response;
   try {
     respuesta = await pedirApi(apiUrl, '/guard/events', {
       method: 'POST',
       ...(payload.patrolId ? { signal: AbortSignal.timeout(15_000) } : {}),
-      headers: { 'Content-Type': 'application/json' },
+      headers: {
+        'Content-Type': 'application/json',
+        ...(identidad ? { 'X-SentryCore-Guard-Scope': identidad.expectedTenantId + ':' + identidad.expectedActorId } : {}),
+      },
       body: JSON.stringify(payload),
     });
   } catch {
@@ -565,21 +728,18 @@ export async function enviarNovedad(
   }
 
   if (respuesta.ok) {
-    try { return { clase: 'confirmado', respuesta: (await respuesta.json()) as RespuestaNovedad }; }
-    catch (error) {
-      if (payload.patrolId) return encolarEsta();
-      throw error;
-    }
+    const dato = await respuesta.json().catch(() => null) as RespuestaNovedad | null;
+    if (!dato || typeof dato.id !== 'string' || !dato.id.trim()) return encolarEsta();
+    return { clase: 'confirmado', respuesta: dato };
   }
   if (respuesta.status === 401) {
-    if (payload.patrolId) return encolarEsta();
+    if (reintentable) return encolarEsta();
     return { clase: 'rechazado', mensaje: await mensajeDeError(respuesta, 'Vuelve a iniciar sesión.'), conservarEvidencia: true };
   }
-  if (respuesta.status >= 500) return encolarEsta();
-  return {
-    clase: 'rechazado',
-    mensaje: await mensajeDeError(respuesta, 'No pudimos registrar la novedad.'),
-  };
+  if ([408, 429].includes(respuesta.status) || respuesta.status >= 500) return encolarEsta();
+  const mensaje = await mensajeDeError(respuesta, 'No pudimos registrar la novedad.');
+  if (respuesta.status === 409 && mensaje === OTRA_SESION) return encolarEsta();
+  return { clase: 'rechazado', mensaje };
 }
 
 /**
@@ -651,7 +811,7 @@ async function subirFoto(
   takenAtDevice: string,
   checkpointId?: string,
 ): Promise<SubidaDeFoto> {
-  if (sinRed()) return { ok: false };
+  if (!hayConexion()) return { ok: false };
   const cuerpo = new FormData();
   cuerpo.append('foto', foto);
   // La hora de CAPTURA, que llega desde quien llama. Poner `new Date()` aca
@@ -687,7 +847,7 @@ export async function enviarRespuestasDeTareas(
   patrolId: string,
   responses: readonly { itemId: string; value: string; respondedAtDevice?: string; notes?: string; photoId?: string; photoIds?: string[] }[],
 ): Promise<ResultadoTareaSync[] | undefined> {
-  if (sinRed()) return undefined;
+  if (!hayConexion()) return undefined;
 
   let respuesta: Response;
   try {

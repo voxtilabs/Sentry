@@ -5,6 +5,7 @@ import type { TenantContextService } from '../database/tenant-context/tenant-con
 import type { GuardService } from '../guard/guard.service';
 import type { RulesService } from '../rules/rules.service';
 import type { SupervisorService } from '../supervisor/supervisor.service';
+import { VisitsService } from '../visits/visits.service';
 import type { SyncOperationDto } from './dto/push-batch.dto';
 import { SyncConflictsService } from './sync-conflicts.service';
 import { SyncService } from './sync.service';
@@ -14,6 +15,8 @@ const SITE = '55555555-5555-4555-8555-555555555555';
 const OP1 = '11111111-1111-4111-8111-111111111111';
 const OP2 = '22222222-2222-4222-8222-222222222222';
 const OP3 = '33333333-3333-4333-8333-333333333333';
+const GUARDIA = '66666666-6666-4666-8666-666666666666';
+const EMPRESA = '77777777-7777-4777-8777-777777777777';
 
 /**
  * Reglas del producto + el limite de lote del tenant (#14) + los dos parametros
@@ -32,6 +35,7 @@ const reglas = (syncMaxBatchSize: number) =>
 
 interface Bitacora {
   client_id: string;
+  kind?: SyncOperationDto['type'];
   status: string;
   reason: string | null;
   server_id: string | null;
@@ -47,6 +51,7 @@ interface RondaMock {
 
 interface Escenario {
   bitacora?: Bitacora[];
+  recintoVisitas?: string;
   scanId?: string;
   scanPrevio?: { id: string; checkpoint_id: string };
   ronda?: RondaMock;
@@ -66,6 +71,11 @@ interface Escenario {
 function consultas(escenario: Escenario = {}): jest.Mock {
   return jest.fn(async (sql: string) => {
     if (sql.includes('FROM sync_operations o')) return escenario.bitacora ?? [];
+    if (sql.includes('FROM sites s')) return escenario.recintoVisitas ? [{ id: escenario.recintoVisitas }] : [];
+    if (sql.includes('INSERT INTO visitor_sessions')) return [{ id: OP3 }];
+    if (sql.includes('FROM visitor_sessions WHERE id=')) {
+      return [{ site_id: SITE, entered_at_device: new Date(0), exited_at_device: null }];
+    }
     if (sql.includes('INSERT INTO device_clock_readings')) {
       return escenario.reloj
         ? [
@@ -95,7 +105,7 @@ interface GuardiaMock {
 }
 
 function servicio(query: jest.Mock, guard: Partial<GuardiaMock> = {}, maxLote = 200) {
-  const tenantContext = { manager: { query } } as unknown as TenantContextService;
+  const tenantContext = { manager: { query }, tenantId: EMPRESA } as unknown as TenantContextService;
   const supervisor = {
     ensureAssignedSite: jest.fn().mockResolvedValue(undefined),
   } as unknown as SupervisorService;
@@ -104,6 +114,8 @@ function servicio(query: jest.Mock, guard: Partial<GuardiaMock> = {}, maxLote = 
     guard as unknown as GuardService,
     reglas(maxLote),
     new SyncConflictsService(tenantContext, supervisor),
+    new VisitsService(tenantContext, reglas(maxLote),
+      {} as ConstructorParameters<typeof VisitsService>[2], {} as ConstructorParameters<typeof VisitsService>[3]),
   );
 }
 
@@ -382,6 +394,152 @@ describe('SyncService — sincronizacion en lote (#14)', () => {
       operations: [escaneo(OP1, ESCANEO_VALIDO)],
     })).rejects.toMatchObject({ status: 503 });
     expect(query.mock.calls.some(([sql]) => /INSERT INTO sync_operations/.test(sql))).toBe(false);
+  });
+});
+
+describe('SyncService — visitas pendientes en un teléfono compartido', () => {
+  const otraSesion = 'Este registro pendiente pertenece a otra sesión';
+  const otroRecinto = 'No tienes acceso a este recinto';
+  const operacion = (type: 'visit' | 'visit-exit', clientId = OP1): SyncOperationDto => {
+    const queuedAt = new Date().toISOString();
+    const alcance = { expectedActorId: GUARDIA, expectedTenantId: EMPRESA };
+    return {
+      type, clientId, queuedAt,
+      payload: type === 'visit'
+        ? { ...alcance, clientVisitId: clientId, siteId: SITE, enteredAt: queuedAt, visitorInformed: true,
+            givenNames: 'Nombre', familyNames: 'Apellido', run: '12345678-5', arrivesInVehicle: false }
+        : { ...alcance, visitId: OP3, exitedAt: queuedAt },
+    };
+  };
+
+  it.each(['visit', 'visit-exit'] as const)('rechaza %s del relevo sin fijar un veredicto definitivo', async tipo => {
+    const query = consultas({ recintoVisitas: SITE });
+    const sync = servicio(query);
+    const otroGuardia = operacion(tipo);
+    otroGuardia.payload.expectedActorId = OP2;
+    const otraEmpresa = operacion(tipo, OP2);
+    otraEmpresa.payload.expectedTenantId = OP3;
+    const respuesta = await sync.pushBatch(GUARDIA, { operations: [otroGuardia, otraEmpresa] });
+    expect(respuesta.results.map(r => [r.status, r.reason])).toEqual([
+      ['rechazado', otraSesion], ['rechazado', otraSesion],
+    ]);
+    expect(indiceDe(query, 'visitor_sessions')).toBe(-1);
+    expect(indiceDe(query, 'INSERT INTO sync_operations')).toBe(-1);
+  });
+
+  it.each(['visit', 'visit-exit'] as const)('el reintento de %s vuelve a comprobar el recinto', async tipo => {
+    const query = consultas({ bitacora: [
+      { client_id: OP1, kind: tipo, status: 'rechazado', server_id: null, reason: otraSesion },
+    ] });
+    const { results } = await servicio(query).pushBatch(GUARDIA, { operations: [operacion(tipo)] });
+    expect(results).toEqual([{ clientId: OP1, status: 'rechazado', reason: otroRecinto }]);
+    expect(indiceDe(query, 'INSERT INTO visitor_sessions')).toBe(-1);
+    expect(indiceDe(query, 'UPDATE visitor_sessions')).toBe(-1);
+    expect(indiceDe(query, 'INSERT INTO sync_operations')).toBe(-1);
+  });
+
+  it.each(['visit', 'visit-exit'] as const)('recupera %s del mismo tipo una vez con permiso vigente', async tipo => {
+    const query = consultas({ recintoVisitas: SITE, bitacora: [
+      { client_id: OP1, kind: tipo, status: 'rechazado', reason: otroRecinto, server_id: null },
+    ] });
+    const op = operacion(tipo);
+    const { results } = await servicio(query).pushBatch(GUARDIA, { operations: [op, op] });
+    expect(results).toEqual([
+      { clientId: OP1, status: 'aplicado', serverId: OP3 },
+      { clientId: OP1, status: 'duplicado', serverId: OP3 },
+    ]);
+    const escrituras = query.mock.calls.filter(([sql]) => /(?:INSERT INTO|UPDATE) visitor_sessions/.test(sql));
+    expect(escrituras).toHaveLength(1);
+    const [sql, args] = query.mock.calls.find(([texto]) => texto.includes('INSERT INTO sync_operations'))!;
+    expect(sql).toContain('sync_operations.kind = EXCLUDED.kind');
+    expect(sql).toContain("sync_operations.status = 'rechazado'");
+    expect(sql).toContain('sync_operations.server_id IS NULL');
+    expect(sql).not.toMatch(/(?:synced_at_server|queued_at_device)\s*=/);
+    expect(args).toContainEqual([otraSesion, otroRecinto]);
+  });
+
+  it('mantiene los aplicados, los rechazos de otro tipo y los errores de datos', async () => {
+    const query = consultas({ recintoVisitas: SITE, bitacora: [
+      { client_id: OP1, kind: 'visit', status: 'aplicado', reason: null, server_id: OP3 },
+      { client_id: OP2, kind: 'visit-exit', status: 'rechazado', reason: otroRecinto, server_id: null },
+      { client_id: OP3, kind: 'visit', status: 'rechazado', reason: 'Datos inválidos', server_id: null },
+    ] });
+    const { results } = await servicio(query).pushBatch(GUARDIA, {
+      operations: [operacion('visit'), operacion('visit', OP2), operacion('visit', OP3)],
+    });
+    expect(results).toEqual([
+      { clientId: OP1, status: 'duplicado', serverId: OP3 },
+      { clientId: OP2, status: 'rechazado', reason: otroRecinto },
+      { clientId: OP3, status: 'rechazado', reason: 'Datos inválidos' },
+    ]);
+    expect(indiceDe(query, 'visitor_sessions')).toBe(-1);
+  });
+
+  it('los mismos motivos en marcas y eventos no autorizan un reintento', async () => {
+    const query = consultas({ bitacora: [
+      { client_id: OP1, kind: 'scan', status: 'rechazado', reason: otroRecinto, server_id: null },
+      { client_id: OP2, kind: 'event', status: 'rechazado', reason: otraSesion, server_id: null },
+    ] });
+    const guard = guardiaQueEscanea();
+    const { results } = await servicio(query, guard).pushBatch(GUARDIA, {
+      operations: [
+        escaneo(OP1, ESCANEO_VALIDO),
+        { type: 'event', clientId: OP2, patrolId: PATROL, payload: { criticality: 'alta', text: 'Evento de prueba' },
+          queuedAt: new Date().toISOString() },
+      ],
+    });
+    expect(results.map(r => r.reason)).toEqual([otroRecinto, otraSesion]);
+    expect(guard.registerScan).not.toHaveBeenCalled();
+    expect(guard.reportEvent).not.toHaveBeenCalled();
+  });
+});
+
+describe('SyncService — autor de marcas y novedades encoladas', () => {
+  const autor = { expectedActorId: GUARDIA, expectedTenantId: EMPRESA };
+  const panico: SyncOperationDto = {
+    type: 'event', clientId: OP1, queuedAt: '2026-12-14T15:00:00.000Z',
+    payload: { clientEventId: OP1, criticality: 'panico', reportedAt: '2026-12-14T14:59:59.000Z' },
+  };
+
+  it('entrega el pánico sin ronda y el escaneo del titular con sus ids y horas originales', async () => {
+    const query = consultas();
+    const guard = guardiaQueEscanea();
+    const { results } = await servicio(query, guard).pushBatch(GUARDIA, { operations: [
+      { ...panico, payload: { ...panico.payload, ...autor } },
+      escaneo(OP2, { ...ESCANEO_VALIDO, ...autor }),
+    ] });
+    expect(results.map(r => r.status)).toEqual(['aplicado', 'aplicado']);
+    expect(guard.reportEvent).toHaveBeenCalledWith(GUARDIA, panico.payload);
+    expect(guard.registerScan).toHaveBeenCalledWith(PATROL, GUARDIA, { ...ESCANEO_VALIDO, clientScanId: OP2 });
+    const registro = query.mock.calls.find(([texto]) => texto.includes('INSERT INTO sync_operations'));
+    expect(registro?.[1][6]).toBe(panico.queuedAt);
+  });
+
+  it('el cambio de cookies no autoriza por un acuse del relevo ni agota el clientId', async () => {
+    const query = consultas({ bitacora: [
+      { client_id: OP1, kind: 'event', status: 'aplicado', reason: null, server_id: OP3 },
+    ] });
+    const guard = guardiaQueEscanea();
+    const { results } = await servicio(query, guard).pushBatch(GUARDIA, { operations: [
+      { ...panico, payload: { ...panico.payload, ...autor, expectedActorId: OP2 } },
+      escaneo(OP2, { ...ESCANEO_VALIDO, ...autor, expectedTenantId: OP3 }),
+      escaneo(OP3, { ...ESCANEO_VALIDO, expectedActorId: GUARDIA }),
+    ] });
+    expect(results.map(r => r.status)).toEqual(['rechazado', 'rechazado', 'rechazado']);
+    expect(results.every(r => !r.serverId && r.reason === 'Este registro pendiente pertenece a otra sesión')).toBe(true);
+    expect(guard.reportEvent).not.toHaveBeenCalled();
+    expect(guard.registerScan).not.toHaveBeenCalled();
+    expect(indiceDe(query, 'INSERT INTO sync_operations')).toBe(-1);
+    expect(indiceDe(query, 'UPDATE sync_operations')).toBe(-1);
+  });
+
+  it('una novedad antigua sin ronda ni autor no se puede atribuir al guardia actual', async () => {
+    const query = consultas();
+    const guard = guardiaQueEscanea();
+    const { results } = await servicio(query, guard).pushBatch(GUARDIA, { operations: [panico] });
+    expect(results[0]).toMatchObject({ status: 'rechazado', reason: 'Este registro pendiente pertenece a otra sesión' });
+    expect(guard.reportEvent).not.toHaveBeenCalled();
+    expect(indiceDe(query, 'INSERT INTO sync_operations')).toBe(-1);
   });
 });
 

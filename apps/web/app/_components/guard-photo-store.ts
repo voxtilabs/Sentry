@@ -1,6 +1,6 @@
 'use client';
 
-import type { EstadoTareas } from './guard-tareas-modelo';
+import type { CopiaDeTarea, EstadoTareas, FotoTarea } from './guard-tareas-modelo';
 
 /**
  * Persistencia de las fotos de evidencia que todavía no llegaron al servidor
@@ -67,6 +67,8 @@ export interface FotoPendiente extends VinculoFoto {
 interface RegistroFoto extends FotoPendiente {
   blob: Blob;
   photoId?: string;
+  /** Solo local. La hora añadida a la imagen cambia sus bytes. */
+  huellaOriginal?: string;
 }
 
 export type FotoTareaGuardada = FotoPendiente & { photoId?: string };
@@ -172,7 +174,7 @@ export function guardarFoto(
   serverId: string | null = null,
   destino: DestinoFoto = 'evento',
   patrolId?: string,
-  vinculo?: VinculoFoto,
+  vinculo?: VinculoFoto & { huellaOriginal?: string },
 ): Promise<void> {
   const registro: RegistroFoto = { clientEventId, blob, serverId, takenAtDevice, destino, ...(patrolId ? { patrolId } : {}), ...vinculo };
   return conRespaldo(
@@ -185,12 +187,87 @@ export function guardarFoto(
   );
 }
 
+function leerRegistro(id: string): Promise<RegistroFoto | undefined> {
+  return conRespaldo(
+    () => conAlmacen<RegistroFoto | undefined>('readonly', a => a.get(id)),
+    () => memoria.get(id),
+  );
+}
+
+// Comparar por bloques evita tener dos fotos de cámara completas en RAM.
+const BLOQUE = 512 * 1024;
+async function mismosBytes(a: Blob, b: Blob): Promise<boolean> {
+  if (!a.size || a.size !== b.size) return false;
+  for (let inicio = 0; inicio < a.size; inicio += BLOQUE) {
+    const leer = async (foto: Blob) => new Uint8Array(await foto.slice(inicio, inicio + BLOQUE).arrayBuffer());
+    const [x, y] = await Promise.all([leer(a), leer(b)]);
+    for (let i = 0; i < x.length; i++) if (x[i] !== y[i]) return false;
+  }
+  return true;
+}
+
+async function huellaDeSeleccion(archivo: Blob): Promise<string | undefined> {
+  try {
+    const crypto = globalThis.crypto?.subtle;
+    if (!crypto || !archivo.size) return;
+    const bloques = new Uint8Array(Math.ceil(archivo.size / BLOQUE) * 32);
+    for (let inicio = 0; inicio < archivo.size; inicio += BLOQUE) {
+      const bytes = await archivo.slice(inicio, inicio + BLOQUE).arrayBuffer();
+      bloques.set(new Uint8Array(await crypto.digest('SHA-256', bytes)), (inicio / BLOQUE) * 32);
+    }
+    const hash = new Uint8Array(await crypto.digest('SHA-256', bloques));
+    return Array.from(hash, b => b.toString(16).padStart(2, '0')).join('');
+  } catch {
+    // Un WebView sin Web Crypto aún puede comparar la foto procesada.
+    return;
+  }
+}
+
+/** Solo se consulta el borrador de esta tarea. La imagen original nunca se guarda aparte. */
+export async function prepararFotoDeTarea(archivo: Blob, previas: readonly string[], procesar: () => Promise<Blob>) {
+  const huellaOriginal = await huellaDeSeleccion(archivo);
+  const anteriores: Blob[] = [];
+  for (const id of previas) {
+    const previa = await leerRegistro(id);
+    if (previa?.destino !== 'tarea') continue;
+    if (huellaOriginal && huellaOriginal === previa.huellaOriginal) return;
+    anteriores.push(previa.blob);
+  }
+  const imagen = await procesar();
+  for (const previa of anteriores) if (await mismosBytes(imagen, previa)) return;
+  return { imagen, huellaOriginal };
+}
+
+/** Una coincidencia del archivo original no prueba que la evidencia enviada sea igual.
+ * Aquí se cotejan todos los bytes procesados y el recibo durable de la misma marca. */
+export async function buscarCopiasDeTarea(
+  fotos: readonly FotoTarea[],
+  marca: { patrolId: string; itemId: string; checkpointId: string; clientScanId: string; scanId: string },
+): Promise<CopiaDeTarea[]> {
+  const validas: RegistroFoto[] = [];
+  for (const foto of fotos) {
+    const local = await leerRegistro(foto.clientPhotoId);
+    if (local?.destino !== 'tarea' || local.patrolId !== marca.patrolId || local.itemId !== marca.itemId ||
+        local.checkpointId !== marca.checkpointId || local.clientScanId !== marca.clientScanId ||
+        (local.serverId && local.serverId !== marca.scanId) || (foto.photoId && foto.photoId !== local.photoId)) continue;
+    validas.push(local);
+  }
+  const copias: CopiaDeTarea[] = [];
+  for (const copia of validas) {
+    if (copia.photoId) continue;
+    for (const original of validas) {
+      if (!original.photoId?.trim() || !(await mismosBytes(original.blob, copia.blob))) continue;
+      copias.push({ itemId: marca.itemId, clientScanId: marca.clientScanId, checkpointId: marca.checkpointId,
+        original: original.clientEventId, photoId: original.photoId, copia: copia.clientEventId });
+      break;
+    }
+  }
+  return copias;
+}
+
 /** Fija el id de servidor una vez que la operación sincronizó. */
 export async function fijarServerId(clientEventId: string, serverId: string): Promise<void> {
-  const registro = await conRespaldo(
-    () => conAlmacen<RegistroFoto | undefined>('readonly', (a) => a.get(clientEventId)),
-    () => memoria.get(clientEventId),
-  );
+  const registro = await leerRegistro(clientEventId);
   if (!registro || registro.serverId === serverId) return;
   const actualizado = { ...registro, serverId };
   await conRespaldo(
@@ -232,14 +309,29 @@ export function leerFoto(
 
 /** Recibo duradero: se escribe antes de borrar el blob o enviar la respuesta. */
 export async function anotarReciboFotoTarea(clientPhotoId: string, photoId: string): Promise<void> {
-  const registro = await conRespaldo(
-    () => conAlmacen<RegistroFoto | undefined>('readonly', (a) => a.get(clientPhotoId)),
-    () => memoria.get(clientPhotoId),
-  );
+  const registro = await leerRegistro(clientPhotoId);
   if (!registro) return;
   const siguiente = { ...registro, photoId };
   await conRespaldo(async () => { await conAlmacen('readwrite', (a) => a.put(siguiente)); },
     () => { memoria.set(clientPhotoId, siguiente); });
+}
+
+/** En el caso excepcional de una copia se verifica de nuevo al recibir el acuse.
+ * No borrar un archivo distinto si se reemplazó mientras viajaba la respuesta. */
+export async function borrarFotoDeTareaConfirmada(foto: FotoTarea): Promise<void> {
+  if (!foto.photoId) return;
+  if (!foto.copias?.length) return borrarFoto(foto.clientPhotoId);
+  const original = await leerRegistro(foto.clientPhotoId);
+  if (original?.destino !== 'tarea' || original.photoId !== foto.photoId) return;
+  for (const id of foto.copias) {
+    const copia = await leerRegistro(id);
+    if (copia?.destino !== 'tarea' || copia.photoId || copia.patrolId !== original.patrolId ||
+        copia.itemId !== original.itemId || copia.clientScanId !== original.clientScanId ||
+        copia.checkpointId !== original.checkpointId ||
+        (copia.serverId && original.serverId && copia.serverId !== original.serverId)) continue;
+    if (await mismosBytes(original.blob, copia.blob)) await borrarFoto(id);
+  }
+  await borrarFoto(foto.clientPhotoId);
 }
 
 /** Borra la foto: se llama recién cuando el servidor confirmó la subida. */
@@ -286,14 +378,26 @@ export function conSubidaExclusiva(
 }
 
 /** Metadatos de todas las fotos pendientes, sin cargar los Blobs. */
-export function listarPendientes(): Promise<FotoPendiente[]> {
-  return conRespaldo(
-    async () => {
-      const registros = await conAlmacen<RegistroFoto[]>('readonly', (a) => a.getAll());
-      return registros.filter((r) => !r.photoId).map(metadatos);
-    },
-    () => Array.from(memoria.values()).filter((r) => !r.photoId).map(metadatos),
+export async function listarPendientes(): Promise<FotoPendiente[]> {
+  const registros = await conRespaldo(
+    () => conAlmacen<RegistroFoto[]>('readonly', a => a.getAll()),
+    () => Array.from(memoria.values()),
   );
+  const pendientes = registros.filter(r => !r.photoId);
+  const copias = new Set<string>();
+  // Solo consultar las tareas si hay archivos sin acuse junto a posibles originales.
+  if (pendientes.some(r => r.destino === 'tarea') && registros.some(r => r.destino === 'tarea' && r.photoId)) {
+    const recibos = new Map(registros.map(r => [r.clientEventId, r.photoId]));
+    for (const estado of await leerTareasDurables()) {
+      for (const r of [...estado.cola, ...Object.values(estado.borradores ?? {})]) {
+        for (const f of r.fotos ?? []) {
+          if (!f.photoId || recibos.get(f.clientPhotoId) !== f.photoId) continue;
+          for (const id of f.copias ?? []) copias.add(id);
+        }
+      }
+    }
+  }
+  return pendientes.filter(r => r.destino !== 'tarea' || !copias.has(r.clientEventId)).map(metadatos);
 }
 
 /** Incluye el acuse que pudo guardarse antes que el estado de la respuesta. */

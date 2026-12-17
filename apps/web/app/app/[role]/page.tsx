@@ -13,7 +13,7 @@ import { GuardJourneys } from '../../_components/guard-journeys';
 import { StaffGuide } from '../../_components/staff-guide';
 import { ReferencePatrol } from '../../_components/reference-patrol';
 import { cookies, headers } from 'next/headers';
-import { notFound } from 'next/navigation';
+import { notFound, redirect } from 'next/navigation';
 
 import {
   ConsentimientoAdmin,
@@ -131,6 +131,9 @@ export default async function RoleDashboard({
       guardView === 'sesiones' ? loadSessions() : Promise.resolve([]),
       loadVisitsContext(),
     ]);
+    if (data.temporaryFailure && guardView === 'turno' && peticionDeAppDelGuardia(await headers())) {
+      redirect('/ronda-sin-conexion?reanudar=1');
+    }
     const subtitle = data.hasAssignment && data.patrol
       ? `Tu turno en ${data.patrol.siteName}.`
       : 'Aquí verás tu próxima tarea cuando sea asignada.';
@@ -144,7 +147,7 @@ export default async function RoleDashboard({
     const activeRound = Boolean(data.patrol && data.patrol.status !== 'pendiente');
     const roundControls = activeRound && (guardView === 'turno' || guardView === 'novedades');
     return (
-      <DashboardShell role={content.role} title={copy.title} subtitle={copy.subtitle} streamlined marca={marca}>
+      <DashboardShell role={content.role} title={copy.title} subtitle={copy.subtitle} streamlined marca={marca} recoveryScope={data.recoveryScope}>
         {/* El aviso de geolocalizacion ENVUELVE el contenido del turno (#78):
             mientras la persona no lo haya leido, la puerta no renderiza nada
             mas. Registrar la ubicacion de un trabajador exige informarselo
@@ -162,11 +165,12 @@ export default async function RoleDashboard({
               No se montan las dos juntas a proposito: cada una llama a
               useGuardBridge, que abre su propio cliente del puente nativo, y dos
               handshakes compiten por los mismos mensajes de escaneo. */}
-          {!activeRound && guardView === 'novedades' ? <GuardBook apiUrl={publicApiUrl()} /> : (
+          {!activeRound && guardView === 'novedades' ? <GuardBook apiUrl={publicApiUrl()} recoveryScope={data.recoveryScope} /> : (
             // Cambiar de pantalla no debe desmontar la decisión «Responder más tarde».
             // El contexto de visitas queda fuera de la ronda y aislado por guardia.
             <GuardHomeEntrance
               key={data.recoveryScope}
+              recoveryScope={activeRound ? undefined : data.recoveryScope}
               apiUrl={publicApiUrl()}
               context={activeRound ? null : visitorContext}
               initialSiteId={data.selectedSiteId ?? undefined}
@@ -524,17 +528,18 @@ function publicApiUrl() {
   return process.env.NEXT_PUBLIC_API_URL ?? '/api';
 }
 
-async function loadVisitsContext(): Promise<VisitsContext | null> {
+async function loadVisitsContext(): Promise<VisitsContext | null | undefined> {
   const cookieStore = await cookies();
   const token = cookieStore.get('sentrycore_access');
   if (!token) return null;
   try {
-    const response = await fetch(`${process.env.API_INTERNAL_URL ?? publicApiUrl()}/visits/guard/context`, { headers: { cookie: `sentrycore_access=${token.value}` }, cache: 'no-store' });
+    const response = await fetch(`${process.env.API_INTERNAL_URL ?? publicApiUrl()}/visits/guard/context`, { headers: { cookie: `sentrycore_access=${token.value}` }, cache: 'no-store', signal: AbortSignal.timeout(5000) });
+    if (response.status >= 500 || response.status === 408 || response.status === 429) return undefined;
     return response.ok ? await response.json() as VisitsContext : null;
-  } catch { return null; }
+  } catch { return undefined; }
 }
 
-async function loadGuardHome(siteId?: string): Promise<GuardHomeData> {
+async function loadGuardHome(siteId?: string): Promise<GuardHomeData & { temporaryFailure?: boolean }> {
   const cookieStore = await cookies();
   const accessToken = cookieStore.get('sentrycore_access');
   if (!accessToken) return noAssignment();
@@ -546,8 +551,11 @@ async function loadGuardHome(siteId?: string): Promise<GuardHomeData> {
       : `${internalApiUrl}/guard/home`;
     const response = await fetch(url, {
       headers: { cookie: `sentrycore_access=${accessToken.value}` },
-      cache: 'no-store',
+      cache: 'no-store', signal: AbortSignal.timeout(5000),
     });
+    if (response.status >= 500 || response.status === 408 || response.status === 429) {
+      return {...noAssignment(), temporaryFailure:true};
+    }
     if (!response.ok) return noAssignment();
     const data = (await response.json()) as GuardHomeData;
     const patrol = data.patrol;
@@ -559,7 +567,7 @@ async function loadGuardHome(siteId?: string): Promise<GuardHomeData> {
     return data;
   } catch {
     return {
-      ...noAssignment(),
+      ...noAssignment(), temporaryFailure:true,
       message: 'No pudimos consultar tu ronda. Revisa la conexión e intenta nuevamente.',
     };
   }

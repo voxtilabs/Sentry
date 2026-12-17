@@ -5,7 +5,7 @@ import { DataSource } from 'typeorm';
 
 import { SkipTenantContext } from '../database/tenant-context/skip-tenant-context.decorator';
 import { Public } from '../auth/decorators/public.decorator';
-import { AUTH_REDIS } from '../auth/redis.provider';
+import { AUTH_REDIS, esperarRedisAuth } from '../auth/redis.provider';
 
 /**
  * `/health` responde si el proceso esta vivo. `/ready` responde si puede
@@ -57,7 +57,7 @@ export class HealthController {
 
   private async checkRedis(): Promise<'ok' | 'unavailable'> {
     try {
-      if (this.redis.status === 'wait') await this.redis.connect();
+      await esperarRedisAuth(this.redis);
       return (await this.redis.ping()) === 'PONG' ? 'ok' : 'unavailable';
     } catch {
       return 'unavailable';

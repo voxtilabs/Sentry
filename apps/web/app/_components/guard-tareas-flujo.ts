@@ -2,8 +2,9 @@
 
 import { subirFotoDeTarea, enviarRespuestasDeTareas } from './guard-outbox';
 import { conSubidasAcotadas } from './guard-upload-pool';
-import { anotarReciboFotoTarea, borrarFoto, conSubidaExclusiva, leerFoto } from './guard-photo-store';
+import { anotarReciboFotoTarea, borrarFotoDeTareaConfirmada, buscarCopiasDeTarea, conSubidaExclusiva, leerFoto } from './guard-photo-store';
 import {
+  agruparCopiasDeTarea,
   anotarFotoDeTarea,
   enviarPendientes,
   fotosDeTareaAdoptables,
@@ -11,6 +12,7 @@ import {
   cargarPlantillaTareas,
   modificarEstadoTareas,
   rehidratarTareasDurables,
+  type CopiaDeTarea,
   type EstadoTareas,
 } from './guard-tareas-modelo';
 
@@ -101,7 +103,7 @@ export async function adoptarFotosDeTareas(
    * (`EstadoRonda['puntos']`) y también el mapa que se arma con los veredictos
    * recién llegados: lo único que hace falta de cada uno es ese par.
    */
-  registros: Readonly<Record<string, { clientScanId: string; scanId?: string }>>,
+  registros: Readonly<Record<string, { clientScanId: string; scanId?: string; checkpointId?: string }>>,
 ): Promise<EstadoTareas> {
   let siguiente = estado;
   const puntosPorFoto = new Map<string, string>();
@@ -138,6 +140,25 @@ export function sincronizarTareas(apiUrl: string, estado: EstadoTareas): Promise
 
 const sincronizaciones = new Map<string, Promise<EstadoTareas>>();
 
+async function copiasConRecibo(estado: EstadoTareas, registros: Parameters<typeof adoptarFotosDeTareas>[2]) {
+  const copias: CopiaDeTarea[] = [];
+  const escaneos = new Map(Object.values(registros).map(r => [r.clientScanId, r]));
+  const plantilla = cargarPlantillaTareas(estado.patrolId);
+  const items = plantilla?.hasChecklist ? plantilla.template.items : [];
+  const borradores = Object.entries(estado.borradores ?? {}).map(([itemId, b]) =>
+    ({ ...b, itemId, checkpointId: items.find(t => t.id === itemId)?.checkpointId }));
+  for (const r of [...estado.cola.filter(r => r.estado === 'pendiente'), ...borradores]) {
+    if (!r.clientScanId || !r.checkpointId || !r.fotos || r.fotos.length < 2 || r.fotos.every(f => f.photoId)) continue;
+    const escaneo = escaneos.get(r.clientScanId);
+    if (!escaneo?.scanId || (escaneo.checkpointId && escaneo.checkpointId !== r.checkpointId)) continue;
+    copias.push(...await buscarCopiasDeTarea(r.fotos, {
+      patrolId: estado.patrolId, itemId: r.itemId, checkpointId: r.checkpointId,
+      clientScanId: r.clientScanId, scanId: escaneo.scanId,
+    }));
+  }
+  return copias;
+}
+
 /**
  * Anticipa únicamente las fotos de tareas confirmadas, de dos en dos.
  * La respuesta y el borrado del archivo esperan al cierre. Un recibo queda
@@ -149,12 +170,17 @@ export async function anticiparFotosDeTarea(apiUrl: string, patrolId: string,
   const base = cargarEstadoTareas(patrolId);
   if (base.envioSolicitado !== false) return;
   const paraSubir = { ...base, borradores: {}, cola: base.cola.filter(r => r.estado === 'pendiente') };
-  const fotos = fotosDeTareaAdoptables(paraSubir, registros);
+  let fotos = fotosDeTareaAdoptables(paraSubir, registros);
   if (!fotos.length) return;
   const puntos = new Map(paraSubir.cola.flatMap(r =>
     (r.fotos ?? []).map(f => [f.clientPhotoId, r.checkpointId ?? undefined] as const)));
   const enviar = async () => {
     let actual = base;
+    const copias = await copiasConRecibo(paraSubir, registros);
+    if (copias.length) {
+      actual = await modificarEstadoTareas(patrolId, e => agruparCopiasDeTarea(e, copias));
+      fotos = fotosDeTareaAdoptables({ ...actual, borradores: {}, cola: actual.cola.filter(r => r.estado === 'pendiente') }, registros);
+    }
     // Liberar la vía de cierre en cuanto termine la pareja en curso.
     for (let i = 0; i < fotos.length; i += 2) {
       if (cargarEstadoTareas(patrolId).envioSolicitado !== false) break;
@@ -170,13 +196,26 @@ export async function anticiparFotosDeTarea(apiUrl: string, patrolId: string,
           return reciente;
         });
       }
-      if (recibos.some(r => !r.photoId)) break;
+      if (recibos.some(r => !r.photoId)) {
+        const repetidas = await copiasConRecibo({ ...actual, borradores: {} }, registros);
+        if (repetidas.length) actual = await modificarEstadoTareas(patrolId, e => agruparCopiasDeTarea(e, repetidas));
+        break;
+      }
     }
     return actual;
   };
   const trabajo = enviar().finally(() => sincronizaciones.delete(patrolId));
   sincronizaciones.set(patrolId, trabajo);
   await trabajo;
+}
+
+/** El acuse puede llegar después de la foto. No esperar al temporizador de recuperación.
+ * La sincronización serializa por ronda y decide si ya corresponde enviar las respuestas.
+ */
+export async function alConfirmarMarcas(apiUrl: string, patrolId: string,
+  registros: Parameters<typeof adoptarFotosDeTareas>[2]): Promise<void> {
+  const actual = await sincronizarTareasGuardadas(apiUrl, patrolId, registros);
+  if (actual.envioSolicitado === false) await anticiparFotosDeTarea(apiUrl, patrolId, registros);
 }
 
 /** Un solo envío por ronda. Relee lo capturado durante la red antes de persistir. */
@@ -191,13 +230,16 @@ export function sincronizarTareasGuardadas(apiUrl: string, patrolId: string,
     await rehidratarTareasDurables();
     const base = cargarEstadoTareas(patrolId);
     if (base.envioSolicitado === false) return base;
-    const adoptado = await adoptarFotosDeTareas(apiUrl, base, registros);
+    const copias = await copiasConRecibo(base, registros);
+    const adoptado = await adoptarFotosDeTareas(apiUrl, agruparCopiasDeTarea(base, copias), registros);
+    // Si salieron juntas, el recibo de una pudo llegar después del rechazo de la otra.
+    copias.push(...await copiasConRecibo(adoptado, registros));
     const fotos = [...adoptado.cola.flatMap((r) => r.fotos ??
       (r.clientPhotoId ? [{ clientPhotoId: r.clientPhotoId, photoId: r.photoId }] : [])),
       ...Object.values(adoptado.borradores ?? {}).flatMap((b) => b.fotos)];
     const actual = await modificarEstadoTareas(patrolId, (reciente) => {
       for (const foto of fotos) if (foto.photoId) reciente = anotarFotoDeTarea(reciente, foto.clientPhotoId, foto.photoId);
-      return reciente;
+      return agruparCopiasDeTarea(reciente, copias);
     });
     if (typeof window !== 'undefined') {
       for (const r of [...actual.cola, ...Object.values(actual.borradores ?? {})]) {
@@ -218,8 +260,8 @@ export function sincronizarTareasGuardadas(apiUrl: string, patrolId: string,
       }) };
     });
     await conSubidasAcotadas(actual.cola.filter((r) => siguiente.enviadas.includes(r.itemId))
-      .flatMap((r) => r.fotos ?? (r.clientPhotoId ? [{ clientPhotoId: r.clientPhotoId }] : [])),
-    (f) => borrarFoto(f.clientPhotoId));
+      .flatMap(r => r.fotos ?? (r.clientPhotoId ? [{ clientPhotoId: r.clientPhotoId, photoId: r.photoId }] : [])),
+    borrarFotoDeTareaConfirmada);
     return siguiente;
   })().finally(() => sincronizaciones.delete(patrolId));
   sincronizaciones.set(patrolId, promesa);

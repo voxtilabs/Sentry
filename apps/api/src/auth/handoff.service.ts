@@ -5,7 +5,7 @@ import type Redis from 'ioredis';
 
 import { AuthService } from './auth.service';
 import type { AuthenticatedSession } from './auth.types';
-import { AUTH_REDIS } from './redis.provider';
+import { AUTH_REDIS, esperarRedisAuth } from './redis.provider';
 
 /**
  * El token de traspaso vive lo que tarda el WebView en abrirse, no lo que dura
@@ -45,7 +45,7 @@ export class HandoffService {
    * queda atado a la familia de sesion del llamante y no a su identidad suelta.
    */
   async issue(claims: HandoffClaims): Promise<HandoffTicket> {
-    if (this.redis.status === 'wait') await this.redis.connect();
+    await esperarRedisAuth(this.redis);
     const token = randomBytes(32).toString('base64url');
     const tokenHash = hashHandoffToken(token);
 
@@ -82,7 +82,7 @@ export class HandoffService {
   }
 
   async redeem(token: string): Promise<AuthenticatedSession> {
-    if (this.redis.status === 'wait') await this.redis.connect();
+    await esperarRedisAuth(this.redis);
 
     // GET y DEL en el mismo paso: dos canjes simultaneos no pueden ganar los
     // dos, y el segundo no distingue entre "ya usado" y "nunca existio".

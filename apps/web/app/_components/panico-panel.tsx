@@ -44,6 +44,7 @@ import { usePanicoReglas } from './panico-reglas';
 export function PanicoPanel({
   apiUrl,
   patrolId,
+  recoveryScope,
   siteId,
   zonaHoraria,
   ubicacion,
@@ -53,6 +54,7 @@ export function PanicoPanel({
   apiUrl: string;
   /** Ronda en curso. Sin ella el servidor asocia el evento a la ultima del guardia. */
   patrolId?: string;
+  recoveryScope?: string;
   /** Recinto, para resolver las reglas en su nivel de la cascada. */
   siteId?: string;
   /** Zona horaria del recinto (`sites.timezone`). Sin ella se usa la del telefono. */
@@ -71,12 +73,11 @@ export function PanicoPanel({
   const reglas = usePanicoReglas(apiUrl, siteId);
   const [alertas, setAlertas] = useState<readonly AlertaPanico[]>([]);
 
-  useEffect(() => suscribirPanico(setAlertas), []);
-
-  useEffect(
-    () => iniciarPanico({ apiUrl, segundosReintento: reglas.segundosReintento }),
-    [apiUrl, reglas.segundosReintento],
-  );
+  useEffect(() => {
+    const stop = iniciarPanico({ apiUrl, recoveryScope, patrolId, segundosReintento: reglas.segundosReintento });
+    const unsubscribe = suscribirPanico(setAlertas);
+    return () => { unsubscribe(); stop(); };
+  }, [apiUrl, recoveryScope, patrolId, reglas.segundosReintento]);
 
   useEffect(() => {
     configurarLectorAcuse(leerAcuse);

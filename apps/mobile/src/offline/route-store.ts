@@ -57,7 +57,8 @@ export async function abrirBaseOperativa(): Promise<SQLiteDatabase> {
         next_attempt_at TEXT NOT NULL,
         state TEXT NOT NULL DEFAULT 'pendiente'
           CHECK (state IN ('pendiente', 'rechazada')),
-        rejection_reason TEXT
+        rejection_reason TEXT,
+        retry_on_network INTEGER NOT NULL DEFAULT 0
       );
       CREATE INDEX IF NOT EXISTS sync_queue_pending_order
         ON sync_queue (state, next_attempt_at, queued_at, sequence);
@@ -71,6 +72,19 @@ export async function abrirBaseOperativa(): Promise<SQLiteDatabase> {
         queued_at TEXT NOT NULL
       );
     `);
+    // Ampliación aditiva para teléfonos que ya tienen marcas en la cola.
+    // Una espera antigua puede deberse a un HTTP 429. Conservar su plazo.
+    const tieneIndicador = async () => db.getFirstAsync(
+      "SELECT 1 FROM pragma_table_info('sync_queue') WHERE name='retry_on_network'",
+    );
+    if (!await tieneIndicador()) {
+      try {
+        await db.execAsync('ALTER TABLE sync_queue ADD COLUMN retry_on_network INTEGER NOT NULL DEFAULT 0');
+      } catch (error) {
+        // Un trabajador de Android puede haber abierto la base a la vez.
+        if (!await tieneIndicador()) throw error;
+      }
+    }
     return db;
   })().catch(error => {
     apertura = undefined;

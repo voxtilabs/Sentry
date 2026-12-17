@@ -1,5 +1,6 @@
 'use client';
 
+import { hayConexion } from './guard-connectivity';
 import { PlazosRecuperacion } from './guard-recuperacion-plazos';
 import { useEffect } from 'react';
 import { pedirApi } from './guard-outbox';
@@ -134,7 +135,7 @@ export function useRecuperarTareasGuardadas(apiUrl: string, activePatrolId?: str
     const { signal } = controller;
     let corriendo = false;
     const sincronizar = async () => {
-      if (corriendo || signal.aborted || document.visibilityState === 'hidden' || navigator.onLine === false) return;
+      if (corriendo || signal.aborted || document.visibilityState === 'hidden' || !hayConexion()) return;
       corriendo = true;
       try {
         const durables = await rehidratarTareasDurables();

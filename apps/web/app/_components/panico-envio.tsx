@@ -64,6 +64,8 @@ export interface Ubicacion {
 }
 
 export interface AlertaPanico {
+  /** Solo para el buzón local. Jamás se envía como credencial. */
+  recoveryScope?: string;
   /** Clave de idempotencia del dispositivo. Reenviar la misma no duplica el evento. */
   clientEventId: string;
   /** Hora del telefono al soltar el boton, ISO-8601. */
@@ -115,6 +117,8 @@ export type LectorAcuse = (
 
 let alertas: AlertaPanico[] | null = null;
 let urlApi = '/api';
+let currentScope: string | undefined;
+let currentPatrol: string | undefined;
 let segundosInsistencia = 0;
 let lectorAcuse: LectorAcuse | undefined;
 let activo = false;
@@ -133,7 +137,7 @@ function guardar(siguiente: AlertaPanico[]): void {
   const podada = podar(siguiente);
   alertas = podada;
   escribirJson(CLAVE_PANICOS, podada);
-  for (const oyente of oyentes) oyente(podada);
+  for (const oyente of oyentes) oyente(alertasPanico());
 }
 
 /**
@@ -153,6 +157,7 @@ function sanear(valor: unknown): AlertaPanico[] {
     if (typeof id !== 'string' || typeof disparadaAt !== 'string') continue;
     if (!ESTADOS.includes(estado as EstadoEntrega)) continue;
     salida.push({
+      ...(typeof campo['recoveryScope'] === 'string' ? { recoveryScope: campo['recoveryScope'] } : {}),
       clientEventId: id,
       disparadaAt,
       estado: estado as EstadoEntrega,
@@ -201,18 +206,21 @@ function actualizar(
 /** Avisa de inmediato con lo que hay y devuelve la baja, igual que `suscribirCola`. */
 export function suscribirPanico(fn: (alertas: readonly AlertaPanico[]) => void): () => void {
   oyentes.add(fn);
-  fn(cargar());
+  fn(alertasPanico());
   return () => {
     oyentes.delete(fn);
   };
 }
 
 export function alertasPanico(): readonly AlertaPanico[] {
-  return cargar();
+  // En versiones anteriores solo la patrulla podía identificar al autor.
+  return cargar().filter(a => a.recoveryScope
+    ? a.recoveryScope === currentScope
+    : currentScope ? Boolean(currentPatrol && currentPatrol === a.patrolId) : true);
 }
 
 export function haySinEntregar(): boolean {
-  return cargar().some((alerta) => alerta.estado === 'encolado');
+  return alertasPanico().some((alerta) => alerta.estado === 'encolado');
 }
 
 /** Saca de la lista una alerta ya resuelta. Una sin entregar no se puede borrar. */
@@ -259,6 +267,7 @@ export function dispararPanico(opciones: {
   const disparadaAt = new Date().toISOString();
   const alerta: AlertaPanico = {
     clientEventId,
+    ...(currentScope ? { recoveryScope: currentScope } : {}),
     disparadaAt,
     estado: 'encolado',
     intentos: 0,
@@ -292,7 +301,7 @@ async function entregar(payload: PayloadNovedad): Promise<void> {
     intentos: alerta.intentos + 1,
   }));
 
-  const envio = await enviarNovedad(urlApi, payload);
+  const envio = await enviarNovedad(urlApi, payload, currentScope);
 
   if (envio.clase === 'rechazado') {
     // 4xx: reintentar da el mismo error. El guardia tiene que enterarse AHORA,
@@ -344,7 +353,11 @@ export function reintentarAhora(): void {
  * las dos salen de la cola. Duplicar un intento es barato; perder un panico no.
  */
 async function recuperarPendientes(): Promise<void> {
-  for (const alerta of cargar().filter((item) => item.estado === 'encolado')) {
+  const owner = currentScope;
+  for (const alerta of alertasPanico().filter((item) => item.estado === 'encolado')) {
+    if (!activo || owner !== currentScope) return;
+    // Un dato antiguo sin autor ni ronda no puede atribuirse por turno.
+    if (!alerta.recoveryScope && (!currentPatrol || alerta.patrolId !== currentPatrol)) continue;
     await entregar({
       criticality: 'panico',
       clientEventId: alerta.clientEventId,
@@ -384,7 +397,7 @@ function esperandoAcuse(alerta: AlertaPanico): boolean {
 function programarAcuse(): void {
   if (typeof window === 'undefined' || temporizadorAcuse !== null) return;
   if (lectorAcuse === undefined) return;
-  if (!cargar().some(esperandoAcuse)) return;
+  if (!alertasPanico().some(esperandoAcuse)) return;
 
   temporizadorAcuse = window.setTimeout(() => {
     temporizadorAcuse = null;
@@ -397,7 +410,7 @@ async function consultarAcuses(): Promise<void> {
   if (!leer) return;
   if (typeof navigator !== 'undefined' && !navigator.onLine) return;
 
-  for (const alerta of cargar()) {
+  for (const alerta of alertasPanico()) {
     if (!esperandoAcuse(alerta) || !alerta.eventId) continue;
     const acuse = await leer(alerta.eventId).catch(() => undefined);
     if (!acuse) continue;
@@ -421,15 +434,19 @@ async function consultarAcuses(): Promise<void> {
 export function iniciarPanico(opciones: {
   apiUrl: string;
   segundosReintento: number;
+  recoveryScope?: string;
+  patrolId?: string;
 }): () => void {
   urlApi = opciones.apiUrl;
   segundosInsistencia = opciones.segundosReintento;
   if (typeof window === 'undefined' || activo) return () => undefined;
+  currentScope = opciones.recoveryScope;
+  currentPatrol = opciones.patrolId;
   activo = true;
 
   bajaVeredictos = suscribirVeredictos((veredictos) => {
     for (const veredicto of veredictos) {
-      const alerta = cargar().find((item) => item.clientEventId === veredicto.clientId);
+      const alerta = alertasPanico().find((item) => item.clientEventId === veredicto.clientId);
       if (!alerta || alerta.estado !== 'encolado') continue;
 
       if (veredicto.status === 'rechazado') {
@@ -465,6 +482,8 @@ export function iniciarPanico(opciones: {
 
   return () => {
     activo = false;
+    currentScope = undefined;
+    currentPatrol = undefined;
     window.removeEventListener('online', alVolverLaRed);
     document.removeEventListener('visibilitychange', alVolverAlFrente);
     bajaVeredictos?.();

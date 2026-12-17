@@ -11,9 +11,40 @@ import {
   _reiniciarMemoria,
   clasificarPendientes,
   conSubidaExclusiva,
+  guardarFoto,
+  prepararFotoDeTarea,
   type DestinoFoto,
   type FotoPendiente,
 } from './guard-photo-store';
+
+describe('selección de una foto de tarea', () => {
+  beforeEach(_reiniciarMemoria);
+  it('detecta el archivo original antes de agregarle una hora distinta y permite otra foto del mismo tamaño', async () => {
+    const archivo = new Blob(['original']);
+    const marcada = new Blob(['original con hora']);
+    const primera = await prepararFotoDeTarea(archivo, [], async () => marcada);
+    expect(primera?.huellaOriginal).toBeTruthy();
+    await guardarFoto('uno', marcada, 'hora', null, 'tarea', 'ronda', { huellaOriginal: primera!.huellaOriginal });
+    const procesar = jest.fn(async () => new Blob(['otra marca']));
+    expect(await prepararFotoDeTarea(new Blob(['original']), ['uno'], procesar)).toBeUndefined();
+    expect(procesar).not.toHaveBeenCalled();
+    expect(await prepararFotoDeTarea(new Blob(['originaL']), ['uno'], procesar)).toBeDefined();
+    expect(procesar).toHaveBeenCalledTimes(1);
+  });
+  it('sin crypto sigue permitiendo fotos nuevas y compara todos los bytes de las fotos ya procesadas', async () => {
+    const anterior = Object.getOwnPropertyDescriptor(globalThis, 'crypto');
+    Object.defineProperty(globalThis, 'crypto', { configurable: true, value: undefined });
+    try {
+      const foto = new Blob(['captura']);
+      await guardarFoto('uno', foto, 'hora', null, 'tarea');
+      expect(await prepararFotoDeTarea(foto, ['uno'], async () => new Blob(['captura']))).toBeUndefined();
+      expect(await prepararFotoDeTarea(foto, ['uno'], async () => new Blob(['capturA']))).toBeDefined();
+    } finally {
+      if (anterior) Object.defineProperty(globalThis, 'crypto', anterior);
+      else Reflect.deleteProperty(globalThis, 'crypto');
+    }
+  });
+});
 
 const foto = (
   clientEventId: string,

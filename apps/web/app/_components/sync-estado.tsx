@@ -1,6 +1,8 @@
 'use client';
 
+import { hayConexion } from './guard-connectivity';
 import { RONDA_CERRADA_CONFIRMADA } from './guard-offline-session';
+import { esAppDelGuardia } from '../_lib/app-del-guardia';
 import { useCallback, useEffect, useRef, useState } from 'react';
 
 import type { EstadoConexionPayload } from '../_lib/bridge/protocol';
@@ -174,7 +176,7 @@ function useDesdeSinSubir(pendientes: number): number | null {
 // ------------------------------------------------------------ estado del servidor
 
 async function leerEstadoServidor(apiUrl: string): Promise<EstadoServidor | null> {
-  if (typeof navigator !== 'undefined' && !navigator.onLine) return null;
+  if (typeof navigator !== 'undefined' && !hayConexion()) return null;
   try {
     const respuesta = await pedirApi(apiUrl, '/sync/status');
     if (!respuesta.ok) return null;
@@ -266,7 +268,7 @@ export function SyncEstado({
   // trae el dato y esto queda como respaldo inofensivo.
   useEffect(() => {
     if (typeof window === 'undefined') return undefined;
-    const leer = () => setEnLineaNavegador(navigator.onLine);
+    const leer = () => setEnLineaNavegador(hayConexion());
     leer();
     window.addEventListener('online', leer);
     window.addEventListener('offline', leer);
@@ -353,6 +355,10 @@ export function SyncEstado({
   // (`SyncAvisoCierre`) es el mecanismo principal y esto solo un extra.
   useEffect(() => {
     if (!avisarAlSalir || sinSubir === 0 || typeof window === 'undefined') return undefined;
+    // En la APK un cambio interno de documento también dispara beforeunload.
+    // Android suspende el lector y los reintentos hasta que alguien acepta.
+    // La salida de jornada ya protege la evidencia, sin diálogo del navegador.
+    if (esAppDelGuardia(window.navigator?.userAgent)) return undefined;
     const alCerrar = (evento: BeforeUnloadEvent) => {
       evento.preventDefault();
       evento.returnValue = '';
@@ -371,13 +377,15 @@ export function SyncEstado({
   const anteriores = Boolean(patrolId && cola.rechazadas.length && cola.rechazadas.every(
     item => item.patrolId && item.patrolId !== patrolId,
   ));
-  if (enLinea && !demorado && !cola.rechazadas.length) return null;
+  if (enLinea && !demorado && !cola.rechazadas.length && !cola.soloEnMemoria) return null;
 
   return (
     <div className="guardia-conexion">
-      {!enLinea || demorado ? (
+      {cola.soloEnMemoria ? (
+        <p className="guardia-conexion-linea" role="alert">Hay registros sin respaldo. Mantén la app abierta hasta que se envíen.</p>
+      ) : !enLinea || demorado ? (
         <p className="guardia-conexion-linea" role="status">
-          {enLinea ? 'Envío pendiente. Se reintentará automáticamente.' : 'Sin señal. El envío se reanudará al conectar.'}
+          {enLinea ? 'Envío pendiente' : 'Sin señal'}
         </p>
       ) : null}
       {cola.rechazadas.length ? (

@@ -31,6 +31,7 @@ function crearServicio(query: jest.Mock, redisMock: Partial<Redis> = {}) {
     signAsync: jest.fn().mockResolvedValue('jwt-token-valido'),
   } as unknown as JwtService;
   const redis = {
+    status: 'ready',
     get: jest.fn().mockResolvedValue(null),
     set: jest.fn().mockResolvedValue('OK'),
     del: jest.fn().mockResolvedValue(1),

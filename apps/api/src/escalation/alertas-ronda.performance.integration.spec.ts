@@ -53,7 +53,7 @@ const ENTERO_32_MAX_EXCLUSIVO = 2_147_483_648;
 const CLEANUP_STRATEGY =
   'DELETE acotado por tenant/site/route UUID; cascadas comprobadas contra los 1000 patrol UUID; ' +
   'estructura comprobada por site/route UUID; VACUUM ANALYZE; tabla TEMP eliminada al cerrar ' +
-  'la sesion de voxia_app; conexiones admin/app cerradas antes de emitir el marcador.';
+  'la sesion de sentrycore_app; conexiones admin/app cerradas antes de emitir el marcador.';
 
 type Fase = 'primera' | 'estable' | 'tardia' | 'posterior-tardia';
 
@@ -291,7 +291,7 @@ async function demostrarMismaInstanciaYBase(
         [claveA, claveB],
       )) as Array<{ unlocked: boolean }>;
       if (liberadoApp[0]?.unlocked !== true) {
-        throw new Error('QA222 no pudo liberar el advisory lock adquirido por voxia_app');
+        throw new Error('QA222 no pudo liberar el advisory lock adquirido por sentrycore_app');
       }
       throw new Error(
         'DATABASE_TEST_URL y DATABASE_APP_TEST_URL usan instancias distintas aunque el nombre de base coincida',
@@ -327,7 +327,7 @@ async function demostrarMismaInstanciaYBase(
     advisoryLockContended: true,
     adminLockReleased: true,
     proof:
-      'admin adquirio y libero su advisory lock de sesion aleatorio; voxia_app no lo adquirio porque lo encontro ocupado',
+      'admin adquirio y libero su advisory lock de sesion aleatorio; sentrycore_app no lo adquirio porque lo encontro ocupado',
   };
 }
 
@@ -542,7 +542,7 @@ describePerformance('rendimiento actual de alertas-ronda con ~1000 rondas (#222)
       }>;
       expect(rolApp[0]).toMatchObject({
         database: entorno.database,
-        role: 'voxia_app',
+        role: 'sentrycore_app',
         rolsuper: false,
         rolbypassrls: false,
       });

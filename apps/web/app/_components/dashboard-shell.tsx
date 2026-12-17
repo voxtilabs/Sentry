@@ -31,6 +31,7 @@ export function DashboardShell({
   activeView = 'resumen',
   overviewScope,
   contractorWorkspace,
+  recoveryScope,
   siteId,
 }: {
   role: string;
@@ -42,6 +43,7 @@ export function DashboardShell({
   activeView?: string;
   overviewScope?: string;
   contractorWorkspace?: ContractorScope | null;
+  recoveryScope?: string;
   siteId?: string;
 }) {
   if (role === 'ADMIN' || role === 'SUPERVISOR' || role === 'SUPERADMIN') {
@@ -95,7 +97,7 @@ export function DashboardShell({
           </div>
           <div className="topbar-actions">
             <span className="live-badge">● En línea</span>
-            {role === 'GUARDIA' ? <GuardEndDay /> : <LogoutButton />}
+            {role === 'GUARDIA' ? <GuardEndDay recoveryScope={recoveryScope} /> : <LogoutButton />}
           </div>
         </header>
         {children}

@@ -1,6 +1,7 @@
 import { CommittedConflictException } from '../database/tenant-context/committed-conflict.exception';
 import {
   BadRequestException,
+  ForbiddenException,
   HttpException,
   Injectable,
   Logger,
@@ -25,7 +26,7 @@ import {
   SyncConflictsService,
   type DatosDeAtraso,
 } from './sync-conflicts.service';
-import type { PushBatchDto, SyncOperationDto } from './dto/push-batch.dto';
+import type { PushBatchDto, SyncOperationDto, SyncOperationKind } from './dto/push-batch.dto';
 
 export type SyncOperationStatus = 'aplicado' | 'duplicado' | 'rechazado';
 
@@ -49,6 +50,11 @@ interface Veredicto {
   patrolClosed?: boolean;
 }
 
+interface EntradaBitacora {
+  veredicto: Veredicto;
+  reintentarComo?: SyncOperationKind;
+}
+
 /** Lo que vale para TODO el lote: el reloj del equipo y las reglas del tenant. */
 interface ContextoDeLote {
   readonly medicion: MedicionDeReloj | null;
@@ -59,6 +65,18 @@ interface ContextoDeLote {
 const SAVEPOINT = 'sync_op';
 
 const MAX_REASON = 500;
+
+// Motivos emitidos por VisitsService que también pueden existir en una bitácora
+// anterior a la separación de sesiones en el teléfono compartido.
+const OTRA_SESION = 'Este registro pendiente pertenece a otra sesión';
+const RECHAZOS_DE_SESION = [
+  OTRA_SESION,
+  'No tienes acceso a este recinto',
+];
+
+function rechazoDeSesion(tipo: SyncOperationKind, motivo: string | null | undefined): boolean {
+  return (tipo === 'visit' || tipo === 'visit-exit') && !!motivo && RECHAZOS_DE_SESION.includes(motivo);
+}
 
 @Injectable()
 export class SyncService {
@@ -102,8 +120,8 @@ export class SyncService {
       medicion: await this.medirReloj(guardId, input, rules),
     };
 
-    // Una sola lectura para todo el lote: el reenvio completo de la cola no
-    // vuelve a ejecutar nada, se responde desde la bitacora.
+    // Una sola lectura para todo el lote. Solo los rechazos de sesión antiguos
+    // de visitas del mismo tipo vuelven a pasar por la autorización normal.
     const vistas = await this.leerBitacora(
       guardId,
       input.operations.map((operacion) => operacion.clientId),
@@ -116,18 +134,33 @@ export class SyncService {
     // conexion (TenantContextInterceptor), donde los SAVEPOINT solo tienen
     // sentido en serie; y ademas el orden importa: el escaneo del punto de
     // cierre cierra la ronda con lo que ya quedo escrito.
-    for (const operacion of input.operations) {
+    for (const original of input.operations) {
+      const { expectedActorId, expectedTenantId, ...payload } = original.payload;
+      const conAutor = expectedActorId !== undefined || expectedTenantId !== undefined;
+      // Confirmar el autor incluso antes de reconocer un clientId repetido.
+      // Un evento antiguo sin ronda caería en la última ronda del relevo.
+      // La hora del teléfono no prueba qué guardia lo registró.
+      if ((conAutor && (expectedActorId !== guardId || !expectedTenantId
+          || expectedTenantId !== this.tenantContext.tenantId))
+          || (!conAutor && original.type === 'event' && !original.patrolId && !payload.patrolId)) {
+        resultados.push({ clientId: original.clientId, status: 'rechazado', reason: OTRA_SESION });
+        continue;
+      }
+      // Los DTO de guardia siguen siendo los de envío directo. Las visitas
+      // validan también ambos identificadores en VisitsService.
+      const operacion = original.type === 'scan' || original.type === 'event'
+        ? { ...original, payload } : original;
       const previa = vistas.get(operacion.clientId);
-      if (previa) {
+      if (previa && previa.reintentarComo !== operacion.type) {
         reenviadas.push(operacion.clientId);
-        resultados.push({ clientId: operacion.clientId, ...this.respuestaDeReenvio(previa) });
+        resultados.push({ clientId: operacion.clientId, ...this.respuestaDeReenvio(previa.veredicto) });
         continue;
       }
 
       const veredicto = await this.procesar(guardId, operacion, contexto);
       // Un client_id repetido DENTRO del mismo lote se responde igual que un
       // reenvio: la cola del dispositivo puede traer duplicados propios.
-      vistas.set(operacion.clientId, veredicto);
+      vistas.set(operacion.clientId, { veredicto });
       resultados.push({ clientId: operacion.clientId, ...veredicto });
     }
 
@@ -307,6 +340,12 @@ export class SyncService {
     let veredicto: Veredicto = ejecucion.ok
       ? ejecucion.value
       : { status: 'rechazado', reason: motivo(fallo) };
+
+    // Si las cookies cambiaron durante el envío se mantiene el rechazo, pero
+    // este turno no puede agotar la clave de idempotencia del titular.
+    if (fallo instanceof ForbiddenException && rechazoDeSesion(operacion.type, veredicto.reason)) {
+      return veredicto;
+    }
 
     // La marca que llego con la ronda ya cerrada NO se pierde (#73). Va DESPUES
     // de soltar el savepoint por lo mismo que la bitacora: adentro, el rollback
@@ -547,6 +586,7 @@ export class SyncService {
     const filas = await this.tenantContext.manager.query<
       Array<{
         client_id: string;
+        kind: SyncOperationKind;
         status: SyncOperationStatus;
         reason: string | null;
         server_id: string | null;
@@ -554,7 +594,7 @@ export class SyncService {
         patrol_status: string | null;
       }>
     >(
-      `SELECT o.client_id, o.status, o.reason, o.server_id, s.checkpoint_id, p.status AS patrol_status
+      `SELECT o.client_id, o.kind, o.status, o.reason, o.server_id, s.checkpoint_id, p.status AS patrol_status
        FROM sync_operations o
        LEFT JOIN scans s ON o.kind = 'scan' AND s.tenant_id = o.tenant_id AND s.id = o.server_id
        LEFT JOIN patrols p ON p.tenant_id = s.tenant_id AND p.id = s.patrol_id AND p.guard_id = o.guard_id
@@ -562,16 +602,20 @@ export class SyncService {
       [guardId, [...clientIds]],
     );
 
-    return new Map<string, Veredicto>(
-      filas.map((fila): [string, Veredicto] => [
+    return new Map<string, EntradaBitacora>(
+      filas.map((fila): [string, EntradaBitacora] => [
         fila.client_id,
         {
-          status: fila.status,
-          ...(fila.reason ? { reason: fila.reason } : {}),
-          ...(fila.server_id ? { serverId: fila.server_id } : {}),
-          ...(fila.patrol_status && fila.checkpoint_id ? {
-            checkpointId: fila.checkpoint_id, patrolClosed: esRondaCerrada(fila.patrol_status),
-          } : {}),
+          reintentarComo: fila.status === 'rechazado' && fila.server_id === null && rechazoDeSesion(fila.kind, fila.reason)
+            ? fila.kind : undefined,
+          veredicto: {
+            status: fila.status,
+            ...(fila.reason ? { reason: fila.reason } : {}),
+            ...(fila.server_id ? { serverId: fila.server_id } : {}),
+            ...(fila.patrol_status && fila.checkpoint_id ? {
+              checkpointId: fila.checkpoint_id, patrolClosed: esRondaCerrada(fila.patrol_status),
+            } : {}),
+          },
         },
       ]),
     );
@@ -596,11 +640,20 @@ export class SyncService {
     operacion: SyncOperationDto,
     veredicto: Veredicto,
   ) {
+    // Solo una confirmación real puede sustituir el rechazo de sesión antiguo.
+    // Comprobarlo de nuevo bajo el bloqueo del conflicto evita sobrescribir el
+    // éxito de otro envío concurrente y conserva las dos horas originales.
     await this.tenantContext.manager.query(
       `INSERT INTO sync_operations (
          tenant_id, guard_id, client_id, kind, status, reason, server_id, queued_at_device
        ) VALUES (app_tenant_id(), $1, $2, $3, $4, $5, $6, $7)
-       ON CONFLICT (tenant_id, guard_id, client_id) DO NOTHING`,
+       ON CONFLICT (tenant_id, guard_id, client_id) DO UPDATE
+         SET status = EXCLUDED.status, server_id = EXCLUDED.server_id, reason = NULL,
+             attempts = sync_operations.attempts + 1
+       WHERE sync_operations.kind = EXCLUDED.kind AND sync_operations.kind IN ('visit', 'visit-exit')
+         AND sync_operations.status = 'rechazado' AND sync_operations.server_id IS NULL
+         AND sync_operations.reason = ANY($8::text[])
+         AND EXCLUDED.status IN ('aplicado', 'duplicado') AND EXCLUDED.server_id IS NOT NULL`,
       [
         guardId,
         operacion.clientId,
@@ -609,6 +662,7 @@ export class SyncService {
         veredicto.reason ?? null,
         veredicto.serverId ?? null,
         operacion.queuedAt,
+        RECHAZOS_DE_SESION,
       ],
     );
   }

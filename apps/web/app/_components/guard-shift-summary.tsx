@@ -1,14 +1,13 @@
 'use client';
 
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { listarPendientes } from './guard-photo-store';
 import { cargarEstadoTareas } from './guard-tareas-modelo';
-import { cerrarRondaManualmente } from './guard-round-finish';
+import { cierreDeResumenPendiente, resumenCompleto, solicitarCierreResumen } from './guard-round-finish';
 
 import { GuardChecklist } from './guard-checklist';
 import {
   ETIQUETAS_CRITICIDAD,
-  hayPendientesDeSubir,
   puntosPorQr,
   puntosSinFoto,
   type EstadoRonda,
@@ -22,7 +21,7 @@ import {
  * su porcentaje real y esta pantalla lo muestra. El porcentaje NO se calcula
  * acá — el umbral de cumplimiento es configuración de cada empresa y el teléfono
  * no lo conoce ni tiene por qué. Cuando el cierre viaja en la cola, se muestran
- * los conteos y se dice que el cumplimiento lo confirma el servidor.
+ * los conteos. El porcentaje solo aparece con el acuse del servidor.
  *
  * Las novedades listadas son las de ESTE teléfono: el guardia no tiene permiso
  * para leer la bandeja del recinto (`patrols:monitor` es del supervisor), y está
@@ -40,11 +39,13 @@ export function GuardShiftSummary({
   estado,
   puntos,
   apiUrl,
+  recoveryScope,
   onVolver,
 }: {
   estado: EstadoRonda;
   puntos: readonly PuntoRuta[];
   apiUrl: string;
+  recoveryScope?: string;
   onVolver: () => void;
 }) {
   const [fotosLocales, setFotosLocales] = useState<Set<string>>(() => new Set());
@@ -64,18 +65,52 @@ export function GuardShiftSummary({
     return () => { vivo = false; window.removeEventListener('sentrycore:tareas', refrescar); };
   }, [estado.patrolId]);
   const [closing,setClosing]=useState(false);
+  const finishing = useRef<AbortController | null>(null);
+  const [pendiente, setPendiente] = useState(false);
   const [finishError,setFinishError]=useState('');
-  async function finish() {
+  const completo = resumenCompleto(estado, puntos);
+  // Un nuevo acuse actualiza los datos, sin iniciar otro cierre ni interrumpir el actual.
+  const datos = useRef({ estado, puntos });
+  useEffect(() => { datos.current = { estado, puntos }; }, [estado, puntos]);
+  const finish = useCallback(async (reanudar = false) => {
+    if (finishing.current) return;
+    const controller = new AbortController();
+    finishing.current = controller;
     setClosing(true);setFinishError('');
     try {
-      await cerrarRondaManualmente(apiUrl,estado.patrolId,(path)=>window.location.replace(path));
-    } catch(e) { setFinishError(e instanceof Error?e.message:'Conéctate para confirmar el cierre de la ronda.');setClosing(false); }
-  }
+      await solicitarCierreResumen({ apiUrl, ...datos.current, recoveryScope, signal: controller.signal, reanudar,
+        navegar: path => window.location.replace(path), alEsperar: () => setPendiente(true) });
+    } catch(e) {
+      if (controller.signal.aborted) return;
+      setFinishError(e instanceof Error?e.message:'Conéctate para confirmar el cierre de la ronda.');
+    } finally {
+      if (finishing.current === controller) {
+        finishing.current = null;
+        setPendiente(false);
+        setClosing(false);
+      }
+    }
+  }, [apiUrl, recoveryScope]);
+  useEffect(() => {
+    setClosing(false);
+    setPendiente(false);
+    setFinishError('');
+    let vigente = true;
+    if (completo && cierreDeResumenPendiente(estado.patrolId, recoveryScope)) {
+      // Esperar el montaje del guardia. Strict Mode desmonta el primer efecto
+      // antes de esta microtarea y no alcanza a lanzar una petición duplicada.
+      queueMicrotask(() => { if (vigente) void finish(true); });
+    }
+    return () => {
+      vigente = false;
+      finishing.current?.abort();
+      finishing.current = null;
+    };
+  }, [completo, estado.patrolId, finish, recoveryScope]);
   const cierre = estado.cierre;
   if (!cierre) return null;
 
   const faltantes = puntos.filter((punto) => cierre.faltantes.includes(punto.id));
-  const pendientes = hayPendientesDeSubir(estado);
   const porQr = puntosPorQr(estado);
   // Puntos marcados que debían foto y no la tienen. Se listan uno por uno: un
   // conteo no le dice al guardia a qué puerta tiene que volver.
@@ -85,14 +120,10 @@ export function GuardShiftSummary({
   return (
     <section className="guardia-resumen" aria-labelledby="guardia-resumen-titulo">
       <h2 id="guardia-resumen-titulo">
-        {closing ? 'Cerrando ronda…' : 'TÉRMINO DE RONDA'}
+        Resumen de ronda
       </h2>
 
-      {cierre.pct === undefined ? (
-        <p className="guardia-nota">
-          El cumplimiento lo calcula el servidor cuando esta ronda se suba.
-        </p>
-      ) : (
+      {cierre.pct === undefined ? null : (
         <p className="guardia-cumplimiento">
           <strong>{cierre.pct}%</strong>
           <span>de cumplimiento</span>
@@ -125,9 +156,7 @@ export function GuardShiftSummary({
             ))}
           </ul>
         </div>
-      ) : (
-        <p className="guardia-nota">No quedó ningún punto sin escanear.</p>
-      )}
+      ) : null}
 
       {sinFoto.length ? (
         <div className="guardia-faltantes">
@@ -151,9 +180,9 @@ export function GuardShiftSummary({
         </p>
       ) : null}
 
-      <div className="guardia-novedades-turno">
-        <h3>Novedades de la ronda</h3>
-        {estado.novedades.length ? (
+      {estado.novedades.length > 0 ? (
+        <div className="guardia-novedades-turno">
+          <h3>Novedades de la ronda en este teléfono</h3>
           <ul>
             {estado.novedades.map((novedad) => (
               <li key={novedad.clientEventId}>
@@ -171,11 +200,8 @@ export function GuardShiftSummary({
               </li>
             ))}
           </ul>
-        ) : (
-          <p className="guardia-nota">No registraste novedades en esta ronda.</p>
-        )}
-        <p className="guardia-nota">Se listan las registradas desde este teléfono.</p>
-      </div>
+        </div>
+      ) : <p className="guardia-nota">No registraste novedades en esta ronda.</p>}
 
       <GuardChecklist apiUrl={apiUrl} patrolId={estado.patrolId} />
 
@@ -185,17 +211,18 @@ export function GuardShiftSummary({
         onClick={() => void finish()}
         type="button"
       >
-        {closing ? 'Cerrando ronda…' : 'TÉRMINO DE RONDA'}
+        {pendiente ? 'Esperando confirmación…' : closing ? 'Cerrando ronda…' : 'TÉRMINO DE RONDA'}
       </button>
       {finishError ? <p role="alert">{finishError}</p> : null}
-      <p className="guardia-nota">Puedes terminar aunque falten puntos, fotos o respuestas; quedarán indicados en el informe. Lo capturado se conserva y se sincroniza con conexión. Tu jornada sigue abierta.</p>
-      {pendientes ? (
-        <p className="guardia-aviso">
-          Todavía queda trabajo por subir. Se conserva en el teléfono y se reintenta con conexión.
-        </p>
-      ) : null}
+      <p className="guardia-nota">
+        {faltantes.length || sinFoto.length ? 'Lo que falta quedará en el informe. ' : null}
+        Tu jornada sigue abierta.
+      </p>
 
-      <button className="guardia-boton-secundario ancho" onClick={onVolver} type="button">
+      <button className="guardia-boton-secundario ancho" disabled={closing && !pendiente} onClick={() => {
+        finishing.current?.abort();
+        onVolver();
+      }} type="button">
         Volver a la ronda
       </button>
     </section>

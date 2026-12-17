@@ -4,6 +4,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useRouter } from 'next/navigation';
 
 import { DivulgacionUbicacion } from './divulgacion-ubicacion';
+import { hayConexion } from './guard-connectivity';
 import { puntoDeEtiqueta } from './guard-etiquetas';
 import { GuardCheckpointList, type FaseEscaneo } from './guard-checkpoint-list';
 import {
@@ -30,7 +31,7 @@ import { incidenciaRonda, pasoRonda } from './guard-scan-trace';
 import { GuardTareasPunto } from './guard-tareas-punto';
 import { useRecuperarTareasGuardadas } from './guard-tareas-recuperacion';
 import { useTrazaEnVivo } from './use-guard-traza';
-import { anticiparFotosDeTarea, sincronizarTareasGuardadas } from './guard-tareas-flujo';
+import { alConfirmarMarcas, anticiparFotosDeTarea, sincronizarTareasGuardadas } from './guard-tareas-flujo';
 import {
   cargarEstadoTareas,
   cargarPlantillaTareas,
@@ -60,6 +61,7 @@ import {
   registrarCierre,
   registrarEscaneo,
   registrarNovedad,
+  registroRepetido,
   sePuedeSaltar,
   siguientePunto,
   type CierreRonda,
@@ -77,7 +79,7 @@ import {
 } from './guard-scan-photo-flow';
 import { subirFotoPersistida } from './guard-evidence-upload';
 import { GuardShiftSummary } from './guard-shift-summary';
-import { cerrarRondaManualmente } from './guard-round-finish';
+import { cancelarCierreResumen, cerrarRondaManualmente } from './guard-round-finish';
 import { contarFotosDeRonda, fotosDeRonda } from './guard-round-photos';
 import { procesarFoto } from './guard-photo';
 import {
@@ -170,7 +172,9 @@ export function GuardShift({ data, apiUrl, offlineSnapshot=false, initialBook=fa
   }
   return (
     <Ronda
+      key={data.patrol.id}
       apiUrl={apiUrl}
+      recoveryScope={data.recoveryScope}
       patrol={data.patrol}
       shift={data.shift}
       offlineSnapshot={offlineSnapshot}
@@ -211,6 +215,7 @@ function Ronda({
   shift,
   apiUrl,
   qrPermitido,
+  recoveryScope,
   offlineSnapshot,
   presupuestoFoto,
   politicaFoto,
@@ -220,6 +225,7 @@ function Ronda({
   shift: NonNullable<GuardShiftData['shift']>;
   apiUrl: string;
   qrPermitido: boolean;
+  recoveryScope?: string;
   offlineSnapshot: boolean;
   initialBook: boolean;
   presupuestoFoto?: GuardShiftData['photoBudget'];
@@ -229,6 +235,9 @@ function Ronda({
   const router = useRouter();
   const cierreServidorSolicitado = useRef(false);
   const [estado, setEstado] = useState<EstadoRonda>(() => estadoInicial(patrol.id));
+  const rondaActual = useRef<EstadoRonda | null>(null);
+  const escaneoEnCurso = useRef(false);
+  const anuncioPendiente = useRef<{ clientId: string; texto: string } | null>(null);
   const [vista, setVista] = useState<Vista>(initialBook ? 'novedad' : 'ronda');
   const [bookRevision, setBookRevision] = useState(0);
   const [cerrandoLibre, setCerrandoLibre] = useState(false);
@@ -376,12 +385,15 @@ function Ronda({
   );
 
   const actualizar = useCallback((cambio: (actual: EstadoRonda) => EstadoRonda) => {
-    setEstado((actual) => {
-      const siguiente = cambio(actual);
-      guardarEstadoRonda(siguiente);
-      return siguiente;
-    });
-  }, []);
+    // Un acuse puede llegar mientras el lector sigue abierto y antes del
+    // siguiente render. El resultado de la lectura debe ver ese acuse.
+    const siguiente = cambio(rondaActual.current ?? cargarEstadoRonda(patrol.id));
+    rondaActual.current = siguiente;
+    guardarEstadoRonda(siguiente);
+    setEstado(siguiente);
+  }, [patrol.id]);
+
+  useEffect(() => () => { rondaActual.current = null; }, []);
 
   // Lo local se CRUZA con el servidor, ya no manda a secas. La regla vieja
   // ("lo que quedó en el teléfono manda") era obligada cuando `guard/home`
@@ -391,18 +403,20 @@ function Ronda({
   // por el servidor gana; lo pendiente en cola gana el teléfono.
   // Se lee después de montar para no romper la hidratación.
   useEffect(() => {
-    const reconciliado = offlineSnapshot ? cargarEstadoRonda(patrol.id) : restaurarCierreServidor(
-      reconciliarConServidor(cargarEstadoRonda(patrol.id), puntos, politicaFoto),
+    const local = rondaActual.current ?? cargarEstadoRonda(patrol.id);
+    const reconciliado = offlineSnapshot ? local : restaurarCierreServidor(
+      reconciliarConServidor(local, puntos, politicaFoto, rondaActual.current !== null),
       puntos, { status: patrol.status, closedAt: patrol.closedAt, compliancePct: patrol.compliancePct },
     );
     // Se persiste de inmediato: si el estado viejo tenía un fantasma, dejarlo
     // en el disco es dejarlo listo para reaparecer en la próxima recarga.
+    rondaActual.current = reconciliado;
     guardarEstadoRonda(reconciliado);
     setEstado(reconciliado);
     if (reconciliado.cierre) setVista(current => current === 'novedad' ? current : 'resumen');
   }, [patrol.id, patrol.status, patrol.closedAt, patrol.compliancePct, politicaFoto, puntos, offlineSnapshot]);
 
-  useEffect(() => iniciarAutoSync(apiUrl), [apiUrl]);
+  useEffect(() => iniciarAutoSync(apiUrl, recoveryScope), [apiUrl, recoveryScope]);
 
   // Solo el trabajo de red va en segundo plano. Cada captura ya se guardó
   // localmente y ni la cámara ni la siguiente lectura esperan a la subida.
@@ -411,7 +425,7 @@ function Ronda({
     let vivo = true;
     let ocupado = false;
     const anticipar = async () => {
-      if (!vivo || ocupado || !navigator.onLine) return;
+      if (!vivo || ocupado || !hayConexion()) return;
       ocupado = true;
       try {
         const ronda = cargarEstadoRonda(patrol.id);
@@ -433,14 +447,13 @@ function Ronda({
       finally { ocupado = false; }
     };
     const lanzar = () => { void anticipar(); };
-    const inicio = window.setTimeout(lanzar, 450);
+    lanzar();
     const timer = window.setInterval(lanzar, 20_000);
     window.addEventListener('online', lanzar);
     document.addEventListener('visibilitychange', lanzar);
     return () => {
       vivo = false;
       window.clearInterval(timer);
-      window.clearTimeout(inicio);
       window.removeEventListener('online', lanzar);
       document.removeEventListener('visibilitychange', lanzar);
     };
@@ -457,7 +470,7 @@ function Ronda({
       actualizar((actual) => marcarFotoPuntoSubida(actual, clientScanId, true));
     };
     const sincronizar = () => {
-      if (document.visibilityState === 'hidden' || !navigator.onLine) return;
+      if (document.visibilityState === 'hidden' || !hayConexion()) return;
       void sincronizarTareasGuardadas(apiUrl, patrol.id,cargarEstadoRonda(patrol.id).puntos).catch(() => undefined);
     };
     window.addEventListener('sentrycore:tareas', refrescar);
@@ -584,8 +597,10 @@ function Ronda({
 
   useEffect(
     () =>
-      suscribirVeredictos((veredictos) => {
-        const rondaLocal = cargarEstadoRonda(patrol.id);
+      suscribirVeredictos((resultados) => {
+        const veredictos = resultados.filter(v => !v.lectura || v.lectura.patrolId === patrol.id);
+        if (!veredictos.length) return;
+        const rondaLocal = rondaActual.current ?? cargarEstadoRonda(patrol.id);
         const locales = new Map(Object.entries(rondaLocal.puntos)
           .map(([checkpointId, registro]) => [registro.clientScanId, checkpointId]));
         for (const [id, { checkpointId }] of Object.entries(rondaLocal.puntosDesplazados ?? {})) {
@@ -602,12 +617,29 @@ function Ronda({
           const punto = puntos.find(candidato => candidato.id === checkpointId);
           return punto && puntoExigeFoto(punto, politicaFoto);
         }));
-        const actualizarDesdeServidor = veredictos.some(v => v.status !== 'rechazado' && v.checkpointId &&
+        // Un rechazo definitivo puede llegar mientras se está mostrando la tarea
+        // provisional. No pedir fotos si ese escaneo ya no pertenece al punto.
+        // Conservar borradores y no afectar una segunda lectura correcta.
+        const vigente = (entrada?: FotoDePunto) =>
+          entrada && rondaActual.current?.puntos[entrada.checkpointId]?.clientScanId === entrada.clientScanId
+            ? entrada : undefined;
+        setPuntoConTareas(vigente);
+        setFotoDePunto(vigente);
+        const pendiente = anuncioPendiente.current;
+        const acuse = veredictos.find(v => v.clientId === pendiente?.clientId);
+        if (acuse && pendiente) {
+          anuncioPendiente.current = null;
+          const punto = puntos.find(p => p.id === (acuse.checkpointId ?? locales.get(acuse.clientId)));
+          // Se conserva el aviso de foto o tarea si el guardia ya siguió adelante.
+          const confirmado = acuse.status !== 'rechazado' && punto ? `${nombreDelPunto(punto.name)} registrado.` : '';
+          setAnuncio(actual => actual === pendiente.texto ? confirmado : actual);
+        }
+        const actualizarDesdeServidor = veredictos.some(v => !v.lectura && v.status !== 'rechazado' && v.checkpointId &&
           !locales.has(v.clientId) && !rondaLocal.puntos[v.checkpointId] && puntos.some(p => p.id === v.checkpointId));
         if (patrol.status === 'en_curso' && !cierreServidorSolicitado.current && veredictos.some(veredicto =>
-          veredicto.patrolClosed && veredicto.status !== 'rechazado' && locales.has(veredicto.clientId))) {
+          veredicto.patrolClosed && veredicto.status !== 'rechazado' && (veredicto.lectura || locales.has(veredicto.clientId)))) {
           cierreServidorSolicitado.current = true;
-          router.refresh();
+          if (!offlineSnapshot) router.refresh();
         } else if (actualizarDesdeServidor && !offlineSnapshot) {
           router.refresh();
         }
@@ -657,9 +689,7 @@ function Ronda({
         // sin señal esperaría a que el guardia reabra la app: su respuesta no
         // puede salir de la cola hasta que la foto esté arriba.
         //
-        // Los registros se arman con los veredictos y no con el estado de la
-        // ronda: `actualizar()` persiste dentro del updater de React, que todavía
-        // no corrió cuando esta línea se ejecuta.
+        // Los veredictos incluyen también lecturas desplazadas por otra marca.
         const escaneosConId: Record<string, { clientScanId: string; scanId: string }> = {};
         for (const veredicto of veredictos) {
           if (veredicto.status === 'rechazado' || !veredicto.serverId || !coincideElPunto(veredicto)) continue;
@@ -668,9 +698,11 @@ function Ronda({
             scanId: veredicto.serverId,
           };
         }
-        void (async () => {
-          await sincronizarTareasGuardadas(apiUrl, patrol.id, escaneosConId);
-        })();
+        if (Object.keys(escaneosConId).length > 0) {
+          void alConfirmarMarcas(apiUrl, patrol.id, escaneosConId).catch(() => {
+            // Una interrupción conserva las capturas para el siguiente intento.
+          });
+        }
       }),
     [actualizar, actualizarTareas, apiUrl, idsDeEscaneo, offlineSnapshot, patrol.id, patrol.status, politicaFoto, puntos, refrescarFotosPendientes, router],
   );
@@ -742,9 +774,10 @@ function Ronda({
   const avisoPantalla = puente.aviso ?? opcionesEscaneo.aviso;
 
   const cambiarVista = useCallback((siguienteVista: Vista) => {
+    if (vistaVisible === 'resumen' && siguienteVista !== 'resumen') cancelarCierreResumen(patrol.id, recoveryScope);
     setVista(siguienteVista);
     volverAlInicio({ top: 0, behavior: 'smooth' });
-  }, []);
+  }, [vistaVisible, patrol.id, recoveryScope]);
 
   /**
    * Marca el punto que toca. El MÉTODO no es un detalle de implementación: viaja
@@ -753,9 +786,21 @@ function Ronda({
    * fotografía y se reusa— y el supervisor tiene derecho a distinguirlos (#227).
    */
   async function marcarPunto(metodo: MetodoEscaneo) {
-    if (!plantillaLista || fase !== 'inactivo' || confirmandoCierre || pausando) return;
+    if (escaneoEnCurso.current || !plantillaLista || fase !== 'inactivo' || confirmandoCierre || pausando) return;
     const esperado = siguiente;
     if (esperado === undefined) return;
+    // Un segundo toque puede entrar antes de que React deshabilite los botones.
+    escaneoEnCurso.current = true;
+    anuncioPendiente.current = null;
+    try {
+      await leerYRegistrar(metodo, esperado);
+    } finally {
+      escaneoEnCurso.current = false;
+      setFase('inactivo');
+    }
+  }
+
+  async function leerYRegistrar(metodo: MetodoEscaneo, esperado: PuntoRuta) {
     const esQr = metodo === 'qr';
 
     setErrorEscaneo(undefined);
@@ -773,7 +818,6 @@ function Ronda({
         ? await puente.escanearQr(nombreDelPunto(esperado.name))
         : await puente.escanear(nombreDelPunto(esperado.name));
     } catch (causa) {
-      setFase('inactivo');
       const detalle = describirFalloDeEscaneo(causa);
       setAnuncio(detalle ?? 'Escaneo cancelado.');
       if (detalle !== undefined) {
@@ -788,7 +832,6 @@ function Ronda({
     // marcó, para descubrir horas después que ese punto quedó pendiente.
     const invalido = esQr ? motivoQrInvalido(lectura.uid) : undefined;
     if (invalido !== undefined) {
-      setFase('inactivo');
       setErrorEscaneo(invalido);
       setAnuncio(invalido);
       return;
@@ -811,9 +854,9 @@ function Ronda({
       ...(lectura.accuracyM === undefined ? {} : { accuracyM: lectura.accuracyM }),
       ...(lectura.deviceId === undefined ? {} : { deviceId: lectura.deviceId }),
       ...(lectura.signature === undefined ? {} : { signature: lectura.signature }),
-    }).catch(() => ({
+    }, recoveryScope).catch(() => ({
       clase: 'rechazado' as const, mensaje: 'No se pudo guardar la lectura. Vuelve a escanear.',
-    })).finally(() => setFase('inactivo'));
+    }));
 
     if (envio.clase === 'rechazado') {
       setErrorEscaneo(envio.mensaje);
@@ -821,18 +864,23 @@ function Ronda({
       return;
     }
 
+    const registros = (rondaActual.current ?? estado).puntos;
     if (envio.clase === 'encolado') {
       if (!destino) {
-        setAnuncio('Lectura guardada. Se verificará al recuperar la señal.');
+        const texto = envio.sinRespaldo
+          ? 'Lectura recibida. Falta verificarla con el servidor.'
+          : 'Lectura guardada. Se verificará al recuperar la señal.';
+        anuncioPendiente.current = { clientId: clientScanId, texto };
+        setAnuncio(texto);
         return;
       }
-      if (estado.puntos[destino.id]) {
+      if (registros[destino.id]) {
         setAnuncio(`El punto ${destino.name} ya estaba marcado.`);
         return;
       }
       const exigeFoto = puntoExigeFoto(destino, politicaFoto);
-      const cierraSinConexion = puntosFaltantes(puntos, estado.puntos).every(punto => punto.id === destino.id)
-        && puntos.some(punto => punto.isClosingPoint && (punto.id === destino.id || estado.puntos[punto.id]));
+      const cierraSinConexion = puntosFaltantes(puntos, registros).every(punto => punto.id === destino.id)
+        && puntos.some(punto => punto.isClosingPoint && (punto.id === destino.id || registros[punto.id]));
       actualizar((actual) => {
         const conPunto = registrarEscaneo(actual, {
           checkpointId: destino.id,
@@ -847,9 +895,10 @@ function Ronda({
         if (!tieneCierre || puntosFaltantes(puntos, conPunto.puntos).length > 0) return conPunto;
         return registrarCierre(conPunto, cierreProvisional(conPunto, puntos, clientScanId));
       });
-      const guardadoSinSenal =
-        `${nombreDelPunto(destino.name)} guardado en el teléfono${esQr ? ' por QR' : ''}.`;
-      setAnuncio(`${guardadoSinSenal} El envío es automático.`);
+      const texto = `${nombreDelPunto(destino.name)} ` +
+        `${envio.sinRespaldo ? 'leído' : 'guardado'}${esQr ? ' por QR' : ''}.`;
+      anuncioPendiente.current = { clientId: clientScanId, texto };
+      setAnuncio(texto);
       // Las tareas de este punto también se ofrecen sin señal: se responden, se
       // guardan y suben solas. Se deja pedido ANTES del early return de la foto,
       // así el panel aparece apenas la foto del acceso se resuelva.
@@ -860,7 +909,7 @@ function Ronda({
       if (exigeFoto && !tareaCubreFotoDelPunto(itemsTareas, destino.id)) {
         pedirFotoDelPunto(
           { checkpointId: destino.id, nombre: destino.name, clientScanId },
-          `${guardadoSinSenal} Ahora fotografía el acceso.`,
+          `${texto} Ahora fotografía el acceso.`,
         );
         return;
       }
@@ -879,8 +928,8 @@ function Ronda({
     // ronda de ocho horas cruza el cierre del recinto y la instantánea de
     // `GET /guard/home` queda vieja justo en los puntos del final.
     const puntoEscaneado = puntos.find((punto) => punto.id === respuesta.checkpoint.id) ?? esperado;
-    const anterior = estado.puntos[respuesta.checkpoint.id];
-    const original = respuesta.alreadyScanned && anterior?.confirmado && anterior.scanId ? anterior : undefined;
+    const anterior = registros[respuesta.checkpoint.id];
+    const original = registroRepetido(anterior, clientScanId, respuesta.alreadyScanned);
     const evidencia = {
       checkpointId: respuesta.checkpoint.id,
       nombre: respuesta.checkpoint.name,
@@ -926,12 +975,14 @@ function Ronda({
     setAnuncio(
       respuesta.alreadyScanned
         ? `El punto ${respuesta.checkpoint.name} ya estaba marcado` +
-          `${respuesta.firstScannedAt ? ` a las ${hora.format(new Date(respuesta.firstScannedAt))}` : ''}. ` +
+          `${respuesta.firstScannedAt && Number.isFinite(Date.parse(respuesta.firstScannedAt))
+            ? ` a las ${hora.format(new Date(respuesta.firstScannedAt))}` : ''}. ` +
           'Para el informe vale la primera marca.'
         : `${nombreDelPunto(respuesta.checkpoint.name)} registrado${esQr ? ' por QR' : ''}${conObservacion}. ` +
           `${respuesta.progress.scanned} de ${respuesta.progress.expected}.`,
     );
-    const tieneFoto = original?.fotoSubida || fotosGuardadas.has(evidencia.clientScanId);
+    const tieneFoto = original?.fotoSubida || fotosGuardadas.has(evidencia.clientScanId) ||
+      (respuesta.alreadyScanned && anterior && (anterior.fotoSubida || fotosGuardadas.has(anterior.clientScanId)));
     if (exigeFoto && !tieneFoto && !tareaCubreFotoDelPunto(itemsTareas, respuesta.checkpoint.id)) {
       // El anuncio propio repite "por QR" y la observación a propósito: pisa al
       // de arriba —los dos setAnuncio caen en la misma tanda de React— y sin
@@ -1086,11 +1137,11 @@ function Ronda({
       await refrescarFotosPendientes();
     }
 
-    const envio = await enviarNovedad(apiUrl, payload);
+    const envio = await enviarNovedad(apiUrl, payload, recoveryScope);
     const esPanico = entrada.criticidad === 'panico';
 
     if (envio.clase === 'rechazado') {
-      await borrarFoto(clientEventId);
+      if (!envio.conservarEvidencia) await borrarFoto(clientEventId);
       await refrescarFotosPendientes();
       setMensajeNovedad(envio.mensaje);
       setEnviandoNovedad(false);
@@ -1112,7 +1163,9 @@ function Ronda({
 
     if (envio.clase === 'encolado') {
       setMensajeNovedad(
-        esPanico
+        envio.sinRespaldo
+          ? `Envío pendiente. Mantén la app abierta.${esPanico ? ' Avisa también por radio.' : ''}`
+          : esPanico
           ? 'Sin señal. La alerta quedó guardada y sale sola apenas haya conexión. Avisa también por radio.'
           : 'Sin señal. La novedad quedó guardada y se sube sola.',
       );
@@ -1388,6 +1441,7 @@ function Ronda({
       {vistaVisible === 'novedad' ? (
         <>
           <PanicoPanel
+            recoveryScope={recoveryScope}
             apiUrl={apiUrl}
             {...(patrol?.id ? { patrolId: patrol.id } : {})}
           />
@@ -1404,6 +1458,7 @@ function Ronda({
       {vistaVisible === 'resumen' ? (
         <GuardShiftSummary
           apiUrl={apiUrl}
+          recoveryScope={recoveryScope}
           estado={estado}
           onVolver={() => cambiarVista('ronda')}
           puntos={puntos}

@@ -1,10 +1,21 @@
 import { pedirApi } from './guard-outbox';
+import { nuevoUuid } from './guard-storage';
 import type { PuenteGuardia } from './use-guard-bridge';
 
 type DeliveryBridge = Pick<PuenteGuardia, 'soportaVisitas' | 'encolarSync'> & { conexion: { enLinea: boolean } };
 type VisitOperation =
   | { type: 'visit'; payload: Record<string, unknown> & { clientVisitId: string } }
-  | { type: 'visit-exit'; payload: Record<string, unknown> & { visitId: string } };
+  | { type: 'visit-exit'; clientId?: string; siteId?: string; payload: Record<string, unknown> & { visitId: string } };
+
+// El formato anterior reenvía todo el payload al DTO de salida de la API.
+// Solo la versión que sabe quitar este campo puede usarlo en su copia local.
+function admiteRecintoLocal() {
+  const version = typeof navigator === 'undefined' ? null
+    : /SentryCoreAndroid\/(\d+)\.(\d+)\.(\d+)\b/.exec(navigator.userAgent);
+  if (!version) return false;
+  const [, major, minor, patch] = version.map(Number);
+  return major! > 0 || minor! > 3 || (minor === 3 && patch! >= 10);
+}
 
 export type PendingVisit =
   | { kind: 'visit'; clientVisitId: string }
@@ -48,16 +59,19 @@ export async function deliverVisit(apiUrl: string, operation: VisitOperation, br
   }
   if (!bridge.soportaVisitas) throw new Error('No pudimos confirmar el registro. Revisa la conexión y vuelve a intentar.');
   const portalOrigin = window.location.origin;
-  await bridge.encolarSync({
+  const at = entry ? operation.payload.enteredAt : operation.payload.exitedAt;
+  const inserted = await bridge.encolarSync({
     apiUrl: new URL(apiUrl, portalOrigin).href.replace(/\/$/, ''),
     portalOrigin,
     operation: {
       type: operation.type,
-      clientId: entry ? operation.payload.clientVisitId : crypto.randomUUID(),
-      payload: operation.payload,
-      queuedAt: new Date().toISOString(),
+      clientId: entry ? operation.payload.clientVisitId : operation.clientId ?? nuevoUuid(),
+      payload: !entry && operation.siteId && admiteRecintoLocal()
+        ? { ...operation.payload, _localSiteId:operation.siteId } : operation.payload,
+      queuedAt: typeof at === 'string' ? at : new Date().toISOString(),
     },
   });
+  if (inserted !== true) throw new Error('No se pudo confirmar el registro. Vuelve a intentarlo.');
   return 'queued';
 }
 

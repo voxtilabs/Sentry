@@ -4,6 +4,7 @@ import { readFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import ts from 'typescript';
 import { crearReservaLector } from './reserva-lector';
+import { crearEscuchaLogin } from './login-reader';
 const requireLocal=createRequire(import.meta.url);
 function adapter(stop:()=>Promise<void>=async()=>{}, state = { currentState: 'active' }) {
  const calls:{flags:number[];techs:unknown[];reports:Error[];unregistered:number}={flags:[],techs:[],reports:[],unregistered:0};
@@ -28,6 +29,32 @@ test('actual Android adapter reads UID using physical technologies and skips NDE
 test('actual point adapter waits until login cancellation has finished before starting its request',async()=>{
  let release!:()=>void;const done=new Promise<void>(r=>{release=r});const {port,calls}=adapter(()=>done);
  const read=port.esperarEtiqueta();await new Promise(r=>setImmediate(r));assert.equal(calls.techs.length,0);release();await read;assert.equal(calls.techs.length,1);
+});
+test('pausa, foco y navegación comparten una cancelación del login antes de armar el punto', async () => {
+  let liberar!: () => void;
+  let cancelaciones = 0, pedidosLogin = 0;
+  const limpieza = new Promise<void>(resolve => { liberar = resolve; });
+  const login = crearEscuchaLogin({
+    start: async () => {}, supported: async () => true, enabled: async () => true, reserve: async () => {},
+    request: () => { pedidosLogin++; return new Promise(() => {}); },
+    read: async () => null, confirm() {},
+    cancel: async () => { cancelaciones++; await limpieza; },
+  });
+  const { port, calls } = adapter(login.detener);
+  const anterior = login.iniciar(() => assert.fail());
+  await new Promise(resolve => setImmediate(resolve));
+  const pausa = login.detener();
+  const reanudar = login.iniciar(() => assert.fail());
+  const navegar = login.detener();
+  const punto = port.esperarEtiqueta();
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(calls.techs.length, 0);
+  assert.equal(cancelaciones, 1);
+  liberar();
+  await Promise.all([anterior, pausa, reanudar, navegar, punto]);
+  assert.equal(calls.techs.length, 1);
+  assert.equal(pedidosLogin, 1);
+  assert.equal(cancelaciones, 1);
 });
 test('a recovered native class is reported without tag data and becomes a retryable connection failure',()=>{
  const {port,calls}=adapter();assert.equal(port.clasificarError(new Error('nfc-reader-recovered:SecurityException')),'conexion-perdida');

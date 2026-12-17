@@ -6,7 +6,7 @@ import { randomUUID } from 'node:crypto';
 import type Redis from 'ioredis';
 import { DataSource, QueryFailedError, type EntityManager } from 'typeorm';
 import type { AuthenticatedUser } from '../auth/auth.guard';
-import { AUTH_REDIS } from '../auth/redis.provider';
+import { AUTH_REDIS, esperarRedisAuth } from '../auth/redis.provider';
 import { MailQueueService } from '../mail/mail-queue.service';
 import { BillingConnectorService } from './billing-connector.service';
 import { billingPrice, parseBilling, profileSchema, selectionSchema, type BillingProfile } from './billing-model';
@@ -283,7 +283,7 @@ export class BillingService {
   }
 
   private async lock<T>(user: User, run: () => Promise<T>) {
-    if (this.redis.status === 'wait') await this.redis.connect();
+    await esperarRedisAuth(this.redis);
     const key = 'billing:checkout:' + user.tenant_id;
     const owner = randomUUID();
     if (!await this.redis.set(key, owner, 'PX', 30000, 'NX')) throw new ConflictException('Espera a que termine la operación anterior.');

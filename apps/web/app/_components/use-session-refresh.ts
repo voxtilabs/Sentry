@@ -1,6 +1,8 @@
 'use client';
 
-import { forgetOfflineRound } from './guard-offline-session';
+import { esAppDelGuardia } from '../_lib/app-del-guardia';
+import { hayConexion } from './guard-connectivity';
+import { forgetOfflineSession } from './guard-offline-session';
 import { useCallback, useEffect, useRef, useState } from 'react';
 
 /**
@@ -17,7 +19,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
  * 1. Se renueva ANTES de vencer, nunca a partir del 401. Reaccionar al error
  *    significa que el usuario ya vio una pantalla rota.
  * 2. Un solo refresco en vuelo por pestaña (`inFlight`) y uno solo por
- *    navegador (candado en localStorage). `/auth/refresh` ROTA el token: si dos
+ *    navegador (Web Locks en la app, localStorage como respaldo). `/auth/refresh` ROTA el token: si dos
  *    pestañas mandan la misma cookie a la vez, la segunda llega con un token ya
  *    consumido, el servidor lo lee como reutilización y revoca la familia
  *    completa. La tormenta de refrescos no es ineficiencia: cierra la sesión.
@@ -138,7 +140,9 @@ function sharedRefresh(apiUrl: string): Promise<number | null> {
 
 function lockTaken(): boolean {
   const until = Number(readStorage(LOCK_KEY)?.split(':')[1]);
-  return Number.isFinite(until) && until > Date.now();
+  const remaining = until - Date.now();
+  // Un ajuste del reloj del teléfono no puede prolongar el bloqueo por horas.
+  return remaining > 0 && remaining <= LOCK_MS;
 }
 
 async function acquireLock(): Promise<boolean> {
@@ -155,6 +159,14 @@ function releaseLock(): void {
 
 /** Serialize an explicit staff company change with silent refresh in every tab. */
 export async function withSessionChange<T>(operation:()=>Promise<T>):Promise<T> {
+  // En Android una navegación puede destruir el documento sin ejecutar finally.
+  // El WebView libera su Web Lock al destruirse. El cascarón y el acceso usan
+  // el mismo candado, incluso si la renovación aún no ha recibido respuesta.
+  // El navegador de escritorio comparte las cookies con pestañas de versiones
+  // anteriores del panel y sigue coordinándose a través de localStorage.
+  if (typeof navigator !== 'undefined' && esAppDelGuardia(navigator.userAgent) && navigator.locks?.request) {
+    return navigator.locks.request(LOCK_KEY, { signal: AbortSignal.timeout(LOCK_MS * 2) }, operation);
+  }
   const deadline=Date.now()+LOCK_MS*2;
   while(true) {
     if(inFlight) await inFlight.catch(()=>null);
@@ -167,9 +179,9 @@ export async function withSessionChange<T>(operation:()=>Promise<T>):Promise<T> 
 }
 
 /** Recover a still valid session after the operating system reloads the WebView. */
-export async function restoreSessionFromCookies(apiUrl: string): Promise<string | null> {
+export async function restoreSessionFromCookies(apiUrl: string, signal?: AbortSignal): Promise<string | null> {
   return withSessionChange(async () => {
-    const options: RequestInit = { credentials: 'include', cache: 'no-store', signal: AbortSignal.timeout(10_000) };
+    const options: RequestInit = { credentials: 'include', cache: 'no-store', signal: signal ?? AbortSignal.timeout(10_000) };
     const session = await fetch(`${apiUrl}/auth/session`, options);
     if (session.ok) {
       const data = await session.json() as { user?: { role?: string } };
@@ -178,7 +190,7 @@ export async function restoreSessionFromCookies(apiUrl: string): Promise<string 
     }
     if (session.status !== 401) throw new Error('No se pudo verificar la sesión.');
 
-    const refreshed = await fetch(`${apiUrl}/auth/refresh`, { ...options, method: 'POST', signal: AbortSignal.timeout(10_000) });
+    const refreshed = await fetch(`${apiUrl}/auth/refresh`, { ...options, method: 'POST', signal: signal ?? AbortSignal.timeout(10_000) });
     if (refreshed.status === 401) return null;
     if (!refreshed.ok) throw new Error('No se pudo renovar la sesión.');
     const data = await refreshed.json() as { expiresIn?: number; user?: { role?: string } };
@@ -238,7 +250,7 @@ export function useSessionRefresh(
 
     const giveUp = () => {
       writeStorage(RENEW_AT_KEY, '');
-      forgetOfflineRound();
+      forgetOfflineSession();
       setStatus('expired');
       const handler = expiredHandler.current;
       if (handler) {
@@ -250,7 +262,7 @@ export function useSessionRefresh(
 
     const tick = async (): Promise<void> => {
       if (cancelled) return;
-      if (!navigator.onLine) {
+      if (!hayConexion()) {
         setStatus('offline');
         return;
       }
@@ -261,17 +273,15 @@ export function useSessionRefresh(
         return;
       }
 
-      if (inFlight === null && !(await acquireLock())) {
-        if (cancelled) return;
-        // Otra pestaña renueva; su resultado llega por el evento 'storage'.
-        schedule(LOCK_MS + jitter());
-        return;
-      }
-
       setStatus('refreshing');
       try {
-        const renewed = await sharedRefresh(apiUrl);
-        if (cancelled) return;
+        const renewed = await (inFlight ?? withSessionChange(async () => {
+          if (cancelled) return undefined;
+          // Otra pestaña pudo renovar mientras esperábamos el candado.
+          const ultimo = readNumber(RENEW_AT_KEY);
+          return ultimo !== null && ultimo > Date.now() ? ultimo : sharedRefresh(apiUrl);
+        }));
+        if (cancelled || renewed === undefined) return;
         if (renewed === null) {
           failures.current += 1;
           unauthorized.current += 1;
@@ -290,14 +300,12 @@ export function useSessionRefresh(
       } catch {
         if (cancelled) return;
         failures.current += 1;
-        if (!navigator.onLine) {
+        if (!hayConexion()) {
           setStatus('offline');
           return;
         }
         setStatus('idle');
         schedule(backoff(failures.current));
-      } finally {
-        releaseLock();
       }
     };
 

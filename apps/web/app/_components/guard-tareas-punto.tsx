@@ -3,7 +3,7 @@
 import { useRef, useState } from 'react';
 import { GuardCameraInput, type PedirPermisoCamara } from './guard-camera-input';
 import { procesarFoto } from './guard-photo';
-import { guardarFoto } from './guard-photo-store';
+import { guardarFoto, prepararFotoDeTarea } from './guard-photo-store';
 import { nuevoUuid } from './guard-storage';
 import {
   cargarEstadoTareas, cantidadesDeFotos, modificarEstadoTareas, responderTarea, tareaExigeFoto,
@@ -72,17 +72,22 @@ export function GuardTareasPunto({ nombrePunto, checkpointId, clientScanId, scan
     try {
       const clientPhotoId = nuevoUuid();
       const tomadaAt = new Date().toISOString();
-      const imagen = await procesarFoto(archivo, { sitio: foto.sitio, ruta: foto.ruta,
-        ...(foto.zonaHoraria ? { zonaHoraria: foto.zonaHoraria } : {}),
-        ...(foto.objetivoBytes ? { objetivoBytes: foto.objetivoBytes } : {}) });
-      await guardarFoto(clientPhotoId, imagen, tomadaAt, scanId ?? idDelEscaneo() ?? null, 'tarea', estado.patrolId,
-        { itemId: tarea.id, checkpointId, clientScanId });
+      const captura = await prepararFotoDeTarea(archivo, previas.map(f => f.clientPhotoId), () =>
+        procesarFoto(archivo, { sitio: foto.sitio, ruta: foto.ruta, fecha: new Date(tomadaAt),
+          ...(foto.zonaHoraria ? { zonaHoraria: foto.zonaHoraria } : {}),
+          ...(foto.objetivoBytes ? { objetivoBytes: foto.objetivoBytes } : {}) }));
+      if (!captura) {
+        setAviso('Ya agregaste esta foto. Toma una distinta.');
+        return;
+      }
+      await guardarFoto(clientPhotoId, captura.imagen, tomadaAt, scanId ?? idDelEscaneo() ?? null, 'tarea', estado.patrolId,
+        { itemId: tarea.id, checkpointId, clientScanId, huellaOriginal: captura.huellaOriginal });
       const siguiente = await anotar(tarea, { fotos: [...previas, { clientPhotoId }] });
       const value = siguiente.borradores?.[tarea.id]?.value ?? '';
       if ((tarea.responseType === 'ok_falla' || tarea.responseType === 'si_no') && value) {
         await completar(tarea, value);
       }
-      setAviso('Foto guardada en el teléfono.');
+      setAviso('Foto guardada.');
     } catch {
       setAviso('No pudimos guardar la foto. Vuelve a tomarla antes de continuar.');
     } finally {
@@ -144,6 +149,6 @@ export function TareaPuntoFormulario({ item, borrador, ocupada, onFoto, onTexto,
           onClick={() => onResponder(texto)}>{ocupada ? 'Guardando…' : 'Enviar'}</button>
       </>}
     </> : null}
-    {ocupada ? <p className="guardia-nota" role="status">Guardando en el teléfono…</p> : null}
+    {ocupada ? <p className="guardia-nota" role="status">Guardando…</p> : null}
   </div>;
 }

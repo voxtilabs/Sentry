@@ -1,3 +1,5 @@
+import { hayConexion } from './guard-connectivity';
+
 // Reproducción de estados, sin DOM, etiquetas, capturas, texto de la pantalla ni identificadores.
 type Paso = 'lector' | 'leido' | 'lector_error' | 'en_cola' | 'envio' | 'confirmado'
   | 'rechazo' | 'acuses' | 'sin_acuse' | 'sin_red' | 'oculta' | 'visible' | 'memoria';
@@ -24,7 +26,7 @@ export function pasoRonda(paso: Paso, http?: number) {
 
 export function incidenciaRonda(apiUrl: string, paso: 'lector_error' | 'rechazo' | 'sin_acuse' | 'memoria', http?: number) {
   pasoRonda(paso, http);
-  if (!equipo || Date.now() < proximoEnvio || !navigator.onLine) return;
+  if (!equipo || Date.now() < proximoEnvio || !hayConexion()) return;
   proximoEnvio = Date.now() + 120_000;
   const body = JSON.stringify({
     ...equipo, errorName: 'GuardScan.' + paso, errorMessage: 'décimas/estado ' + pasos.join(' '),

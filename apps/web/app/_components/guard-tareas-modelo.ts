@@ -148,7 +148,12 @@ export function puntoConTareasParaRetomar(items: readonly ItemTarea[], estado: E
   return candidato ? { checkpointId: candidato[0], ...candidato[1] } : undefined;
 }
 
-export interface FotoTarea { clientPhotoId: string; photoId?: string }
+export interface FotoTarea {
+  clientPhotoId: string;
+  photoId?: string;
+  /** Archivos locales idénticos al confirmado. Se limpian solo al aceptar la respuesta. */
+  copias?: string[];
+}
 export interface BorradorTarea { value: string; clientScanId: string; fotos: FotoTarea[] }
 
 // --------------------------------------------------------- la cola de la ronda
@@ -284,6 +289,49 @@ export function anotarFotoDeTarea(
   };
 }
 
+export interface CopiaDeTarea {
+  itemId: string;
+  clientScanId: string;
+  checkpointId: string;
+  original: string;
+  photoId: string;
+  copia: string;
+}
+
+/** Vuelve a comprobar la asociación al guardar por si cambió el borrador durante la lectura. */
+export function agruparCopiasDeTarea(estado: EstadoTareas, copias: readonly CopiaDeTarea[]): EstadoTareas {
+  if (!copias.length) return estado;
+  function agrupar(fotos: FotoTarea[], itemId: string, clientScanId: string, checkpointId?: string) {
+    for (const c of copias) {
+      if (c.itemId !== itemId || c.clientScanId !== clientScanId ||
+          (checkpointId && c.checkpointId !== checkpointId)) continue;
+      const original = fotos.find(f => f.clientPhotoId === c.original);
+      const copia = fotos.find(f => f.clientPhotoId === c.copia);
+      if (!original || !copia || original === copia || copia.photoId || copia.copias?.length ||
+          (original.photoId && original.photoId !== c.photoId)) continue;
+      fotos = fotos.filter(f => f !== copia).map(f => f !== original ? f : {
+        ...f, photoId: c.photoId, copias: [...(f.copias ?? []), c.copia],
+      });
+    }
+    return fotos;
+  }
+  const borradores = { ...estado.borradores };
+  for (const [id, b] of Object.entries(borradores)) {
+    borradores[id] = { ...b, fotos: agrupar(b.fotos, id, b.clientScanId) };
+  }
+  const cola = estado.cola.flatMap(r => {
+    if (!r.fotos || !r.checkpointId || !r.clientScanId || r.estado !== 'pendiente') return [r];
+    const fotos = agrupar(r.fotos, r.itemId, r.clientScanId, r.checkpointId);
+    if (fotos === r.fotos) return [r];
+    if (r.exigeFoto && fotos.length < (r.minFotos ?? 1) && !borradores[r.itemId]) {
+      borradores[r.itemId] = { value: r.value, clientScanId: r.clientScanId, fotos };
+      return [];
+    }
+    return [{ ...r, fotos }];
+  });
+  return { ...estado, cola, borradores };
+}
+
 /**
  * Lo que se puede mandar AHORA.
  *
@@ -295,19 +343,22 @@ export function anotarFotoDeTarea(
 export function loteParaEnviar(estado: EstadoTareas): RespuestaParaEnviar[] {
   return estado.cola
     .filter((respuesta) => respuesta.estado === 'pendiente')
-    .filter((respuesta) => respuesta.fotos
-      ? respuesta.fotos.every((foto) => foto.photoId) &&
-        (!respuesta.exigeFoto || respuesta.fotos.length >= (respuesta.minFotos ?? 1))
-      : !respuesta.exigeFoto || respuesta.photoId !== undefined)
-    .map((respuesta) => ({
-      itemId: respuesta.itemId,
-      value: respuesta.value,
-      ...(Number.isFinite(Date.parse(respuesta.respondidaAt))
-        ? { respondedAtDevice: new Date(respuesta.respondidaAt).toISOString() } : {}),
-      ...(respuesta.notes ? { notes: respuesta.notes } : {}),
-      ...(respuesta.photoId ? { photoId: respuesta.photoId } : {}),
-      ...(respuesta.fotos?.length ? { photoIds: respuesta.fotos.map((foto) => foto.photoId!) } : {}),
-    }));
+    .flatMap((respuesta) => {
+      if (respuesta.fotos?.some(foto => !foto.photoId)) return [];
+      const photoIds = [...new Set(respuesta.fotos?.map(foto => foto.photoId!))];
+      if (respuesta.exigeFoto && (respuesta.fotos
+        ? photoIds.length < (respuesta.minFotos ?? 1)
+        : !respuesta.photoId)) return [];
+      return [{
+        itemId: respuesta.itemId,
+        value: respuesta.value,
+        ...(Number.isFinite(Date.parse(respuesta.respondidaAt))
+          ? { respondedAtDevice: new Date(respuesta.respondidaAt).toISOString() } : {}),
+        ...(respuesta.notes ? { notes: respuesta.notes } : {}),
+        ...(respuesta.photoId ? { photoId: respuesta.photoId } : {}),
+        ...(photoIds.length ? { photoIds } : {}),
+      }];
+    });
 }
 
 /**
@@ -418,8 +469,9 @@ export function recuperarCapturasTareas(estado: EstadoTareas, items: readonly It
   let siguiente = estado;
   const fotosDeTarea = new Map(fotos.filter(f => f.destino === 'tarea').map(f => [f.clientEventId, f]));
   const puntoDeTarea = new Map(items.map(item => [item.id, item.checkpointId]));
-  const usadas = new Set([...estado.cola.flatMap((r) => r.fotos?.map((f) => f.clientPhotoId) ?? (r.clientPhotoId ? [r.clientPhotoId] : [])),
-    ...Object.values(estado.borradores ?? {}).flatMap((b) => b.fotos.map((f) => f.clientPhotoId))]);
+  const archivos = (f: FotoTarea) => [f.clientPhotoId, ...(f.copias ?? [])];
+  const usadas = new Set([...estado.cola.flatMap((r) => r.fotos?.flatMap(archivos) ?? (r.clientPhotoId ? [r.clientPhotoId] : [])),
+    ...Object.values(estado.borradores ?? {}).flatMap((b) => b.fotos.flatMap(archivos))]);
   for (const foto of fotos) {
     // Un recibo huérfano puede pertenecer a una tarea ya enviada.
     if (foto.destino !== 'tarea' || foto.photoId || usadas.has(foto.clientEventId)) continue;

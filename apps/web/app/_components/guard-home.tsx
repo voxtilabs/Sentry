@@ -97,13 +97,6 @@ export interface GuardHomeData {
   synchronization: { pendingItems: number };
 }
 
-const time = new Intl.DateTimeFormat('es-CL', {
-  hour: '2-digit',
-  minute: '2-digit',
-  hourCycle: 'h23',
-  timeZone: 'America/Santiago',
-});
-
 export function GuardHome({ data, apiUrl }: { data: GuardHomeData; apiUrl: string }) {
   useRecuperarTareasGuardadas(apiUrl, data.patrol?.id, data.recoveryScope);
   useEffect(() => {
@@ -273,13 +266,12 @@ export function GuardHome({ data, apiUrl }: { data: GuardHomeData; apiUrl: strin
           </div>
         ) : null}
 
-        {data.synchronization.pendingItems > 0 && <ConnectionStatus pendingItems={data.synchronization.pendingItems} />}
       </section>
       </>
     );
   }
 
-  const { patrol, shift } = data;
+  const { patrol } = data;
   const total = patrol.checkpoints.length;
   const completed = patrol.completedCheckpointCount;
   const pending = patrol.status === 'pendiente';
@@ -354,56 +346,19 @@ export function GuardHome({ data, apiUrl }: { data: GuardHomeData; apiUrl: strin
           {puente.avisoUbicacion}
         </p>
       ) : null}
-      <section className="guard-focus-card" id="operacion">
-        <div className="guard-status-row">
-          <span className={`status-pill ${pending ? 'pending' : 'active'}`}>
-            {pending ? 'Lista para iniciar' : 'Ronda en curso'}
-          </span>
-          <ConnectionStatus pendingItems={data.synchronization.pendingItems} compact />
+      <section className="empty-assignment" id="operacion">
+        <h2 className="guard-site">{patrol.siteName}</h2>
+        <div className="ronda-voluntaria">
+          <p>{patrol.routeName}</p>
+          {total > 0 && <p>{pending && !completed ? `${total} puntos de control` : `${completed} de ${total} puntos`}</p>}
+          {pending && (
+            <button className="primary-button" type="button" onClick={startPatrol} disabled={starting}>
+              {starting ? 'Iniciando…' : 'Iniciar ronda'}
+            </button>
+          )}
+          {error && <p className="guard-action-error" role="alert">{error}</p>}
         </div>
-
-
-
-        <span className="eyebrow">Tu tarea ahora</span>
-        <h2>Ronda en {patrol.siteName}</h2>
-        <p className="guard-site" style={{ fontSize: '1.05rem', fontWeight: 600, color: '#1e293b' }}>
-          {patrol.routeName}
-        </p>
-
-        {pending ? (
-          <button className="guard-primary-action" type="button" onClick={startPatrol} disabled={starting}>
-            {starting ? 'Iniciando…' : `Iniciar ronda en ${patrol.siteName}`}
-          </button>
-        ) : null}
-        {/* No hay boton de escanear aca: con la ronda en curso, la pagina monta
-            GuardShift, que es donde vive el escaneo de verdad. Lo que habia era
-            un <button> sin onClick — se veia igual que uno funcionando y no
-            hacia nada. */}
-        {error ? <p className="guard-action-error" role="alert">{error}</p> : null}
-
-
-        <div className="guard-shift-grid">
-          <span><small>Ronda</small><strong>{time.format(new Date(shift.scheduledStartAt))} — {time.format(new Date(shift.scheduledEndAt))}</strong></span>
-          <span><small>Progreso</small><strong>{completed} de {total} puntos</strong></span>
-          <span><small>Duración estimada</small><strong>{patrol.estimatedDurationMin} min</strong></span>
-        </div>
-
       </section>
     </>
-  );
-}
-
-function ConnectionStatus({
-  pendingItems,
-  compact = false,
-}: {
-  pendingItems: number;
-  compact?: boolean;
-}) {
-  return (
-    <div className={compact ? 'connection-status compact' : 'connection-status'}>
-
-      <span>{pendingItems === 0 ? 'Todo sincronizado' : `${pendingItems} pendientes`}</span>
-    </div>
   );
 }

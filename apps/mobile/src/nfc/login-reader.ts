@@ -18,6 +18,22 @@ interface Session {
   stop: () => void;
   cancelRequest?: Promise<void>;
 }
+
+// Consultas locales del adaptador. Android puede perder el callback al
+// bloquear el teléfono. La espera de una credencial sí puede durar indefinidamente.
+async function consultar(session: Session, respuesta: Promise<boolean>): Promise<boolean> {
+  let limite: ReturnType<typeof setTimeout> | undefined;
+  try {
+    return await Promise.race([
+      respuesta,
+      session.stopSignal.then(() => false),
+      new Promise<boolean>(resolve => { limite = setTimeout(() => resolve(false), 3_000); }),
+    ]);
+  } finally {
+    clearTimeout(limite);
+  }
+}
+
 export function crearEscuchaLogin(port: LoginReaderPort) {
   let current: Session | undefined;
   let generation = 0;
@@ -36,10 +52,10 @@ export function crearEscuchaLogin(port: LoginReaderPort) {
 
   async function run(session: Session, onUid: (uid: string) => void): Promise<void> {
     try {
-      await port.start();
       if (!valid(session)) return;
-      if (!await port.supported() || !valid(session)) return;
-      if (!await port.enabled() || !valid(session)) return;
+      if (!await consultar(session, port.start().then(() => true)) || !valid(session)) return;
+      if (!await consultar(session, port.supported()) || !valid(session)) return;
+      if (!await consultar(session, port.enabled()) || !valid(session)) return;
       await port.reserve();
       if (!valid(session)) return;
 

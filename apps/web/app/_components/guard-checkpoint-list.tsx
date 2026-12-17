@@ -104,7 +104,6 @@ export function GuardCheckpointList({
     }
   }, [fase]);
   const total = puntos.length;
-  const hechos = puntos.filter((punto) => registros[punto.id] !== undefined).length;
   // `esperandoFoto` entra acá y no en cada botón: apagar el camino de marcado
   // mientras falta una evidencia es lo mismo que estar ocupado escaneando, y
   // así ningún camino nuevo se olvida de mirarlo.
@@ -135,9 +134,6 @@ export function GuardCheckpointList({
           </h2>
         </>
       )}
-      {siguiente?.isClosingPoint && hechos === total - 1 ? (
-        <p className="guardia-nota">Este es el último punto. Después de escanearlo, completa sus fotos y respuestas.</p>
-      ) : null}
       {/* Se avisa ANTES de llegar: el guardia tiene que saber que además de
           marcar hay que fotografiar, no enterarse con la etiqueta ya leída. */}
       {siguiente && puntoExigeFoto(siguiente, politicaFoto) ? (
@@ -305,12 +301,9 @@ function Punto({
           {registro?.metodo === 'qr' ? (
             <span className="guardia-chip por-qr">Por {ETIQUETA_METODO.qr}</span>
           ) : null}
-          {registro && !registro.confirmado ? (
-            <span className="guardia-chip sin-subir">Sin subir</span>
-          ) : null}
           {debeFoto ? (
             <span className="guardia-chip foto">
-              {fotoGuardada ? 'Foto guardada · envío al finalizar' : registro ? 'Falta la foto' : 'Pide foto'}
+              {fotoGuardada ? 'Foto guardada' : registro ? 'Falta la foto' : 'Pide foto'}
             </span>
           ) : null}
         </span>

@@ -5,7 +5,7 @@ import { crearManejadoresBase, type ManejadoresBase } from '../bridge/default-ha
 import { resolverCamara } from './camara';
 import { crearLectorNfc, type PuertoNfc } from './nfc-reader';
 import { borrarRutaOffline, guardarRutaOffline } from '../offline/route-store';
-import { borrarColaSync, encolarOperacion, sincronizarCola } from '../offline/sync-queue';
+import { encolarOperacion, revisarSesionCola, sincronizarCola } from '../offline/sync-queue';
 import type { LectorQr } from '../qr/qr-reader';
 import { registrarClaveDispositivo } from '../security/device-signature';
 import { detenerTraza, iniciarTraza } from '../geo/traza';
@@ -43,14 +43,16 @@ export function crearManejadoresNfc(
     escanearQr: ({ timeoutMs, titulo }) => lectorQr.escanear(timeoutMs, titulo),
     cancelarEscaneoQr: lectorQr.cancelar,
     guardarRutaOffline,
-    borrarRutaOffline: async () => {
-      await borrarRutaOffline();
-      await borrarColaSync();
-    },
+    // Cerrar la ruta quita el acceso local. La evidencia aún espera su acuse.
+    borrarRutaOffline,
     encolarSync: encolarOperacion,
     sincronizarCola,
-    registrarFirma: ({ apiUrl, portalOrigin }) =>
-      registrarClaveDispositivo(apiUrl, portalOrigin),
+    registrarFirma: async ({ apiUrl, portalOrigin }) => {
+      const dispositivo = await registrarClaveDispositivo(apiUrl, portalOrigin);
+      // El portal acaba de autenticarse y puede haber vuelto el titular.
+      revisarSesionCola();
+      return dispositivo;
+    },
     // Traza en vivo (#280): el muestreo vive en geo/traza.ts y el puente solo
     // acarrea. Ver alli las reglas (solo con la ronda, sin pedir permisos,
     // primer plano).

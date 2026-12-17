@@ -67,6 +67,7 @@ function guardPara(payload: AuthenticatedUser) {
     query: jest.fn().mockResolvedValue([{ active: true }]),
   } as unknown as DataSource;
   const redis = {
+    status: 'ready',
     exists: jest.fn().mockResolvedValue(0),
     get: jest.fn().mockResolvedValue(null),
     set: jest.fn().mockResolvedValue('OK'),

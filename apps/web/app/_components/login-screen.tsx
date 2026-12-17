@@ -1,6 +1,6 @@
 'use client';
 
-import { forgetOfflineRound, prepareOfflineScreen } from './guard-offline-session';
+import { forgetOfflineSession, prepareOfflineScreen, readEntrance, readOfflineRound } from './guard-offline-session';
 import type { Role } from '@sentrycore/shared';
 import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react';
 
@@ -97,7 +97,7 @@ export function LoginScreen({ initialCompanyLogin = false, restoreSession = fals
       const datos = await response.json() as { expiresIn?: number };
       rememberSessionLifetime(datos.expiresIn ?? 0);
       guardarCodigoEmpresa(current.tenantSlug);
-      forgetOfflineRound();
+      forgetOfflineSession();
       window.location.assign(rutaDelPanel('GUARDIA'));
     } catch (error) {
       setErrorMessage(error instanceof Error ? error.message : 'No pudimos conectar.');
@@ -111,10 +111,6 @@ export function LoginScreen({ initialCompanyLogin = false, restoreSession = fals
     if (!/^[A-Z0-9]{10}$/.test(companyAccessCode)) {
       setErrorMessage('Ingresa los 10 caracteres del código de tu empresa.');
       setStatus('error');
-      return;
-    }
-    if (!navigator.onLine) {
-      setStatus('offline');
       return;
     }
     setStatus('loading');
@@ -151,8 +147,11 @@ export function LoginScreen({ initialCompanyLogin = false, restoreSession = fals
 
   useEffect(() => {
     setCodigoEmpresa(leerCodigoEmpresa());
-    if (esAppDelGuardia(navigator.userAgent)) prepareOfflineScreen();
-  }, []);
+    if (esAppDelGuardia(navigator.userAgent)) {
+      if (!restoreSession) forgetOfflineSession();
+      prepareOfflineScreen();
+    }
+  }, [restoreSession]);
 
   useEffect(() => {
     if (!restoreSession && !restoreCompany) return;
@@ -171,11 +170,11 @@ export function LoginScreen({ initialCompanyLogin = false, restoreSession = fals
           const role = await restoreSessionFromCookies(apiUrl);
           if (!active) return;
           if (role) {
-            if (role !== 'GUARDIA') forgetOfflineRound();
+            if (role !== 'GUARDIA') forgetOfflineSession();
             window.location.replace(rutaDelPanel(role));
             return;
           }
-          forgetOfflineRound();
+          forgetOfflineSession();
         }
         if (restoreCompany) {
           const response = await fetch(`${apiUrl}/auth/company-picker`, {
@@ -183,7 +182,7 @@ export function LoginScreen({ initialCompanyLogin = false, restoreSession = fals
           });
           if (response.ok) {
             const picker = await response.json() as NonNullable<typeof companyPicker>;
-            if (active) { forgetOfflineRound(); setCompanyPicker(picker); }
+            if (active) { forgetOfflineSession(); setCompanyPicker(picker); }
           } else if (response.status !== 401 && response.status !== 403) {
             throw new Error('No se pudo recuperar el acceso de empresa.');
           }
@@ -191,6 +190,11 @@ export function LoginScreen({ initialCompanyLogin = false, restoreSession = fals
         if (active) setRestoration('finished');
       } catch {
         if (!active) return;
+        if (restoreSession && esAppDelGuardia(navigator.userAgent) &&
+            (readOfflineRound() || readEntrance())) {
+          window.location.replace('/ronda-sin-conexion?reanudar=1');
+          return;
+        }
         setRestoration('waiting');
         retry = window.setTimeout(() => setRestorationAttempt(n => n + 1), 10_000);
       }
@@ -253,7 +257,6 @@ export function LoginScreen({ initialCompanyLogin = false, restoreSession = fals
 
   const loginWithNfc = useCallback(async (cardUid: string) => {
     if (!cardUid || cardBusy.current || companyPicker) return;
-    if (!navigator.onLine) { setStatus('offline'); return; }
     cardBusy.current = true;
     setStatus('loading');
     setErrorMessage('');
@@ -311,10 +314,6 @@ export function LoginScreen({ initialCompanyLogin = false, restoreSession = fals
     if (!credenciales.identity || !credenciales.password) {
       setErrorMessage('Completa el usuario y la contraseña para continuar.');
       setStatus('error');
-      return;
-    }
-    if (!navigator.onLine) {
-      setStatus('offline');
       return;
     }
 
@@ -402,7 +401,7 @@ export function LoginScreen({ initialCompanyLogin = false, restoreSession = fals
         return;
       }
 
-      forgetOfflineRound();
+      forgetOfflineSession();
       window.location.assign(rutaDelPanel(result.user.role));
     } catch (error) {
       const expiro = error instanceof DOMException && error.name === 'TimeoutError';
@@ -421,7 +420,6 @@ export function LoginScreen({ initialCompanyLogin = false, restoreSession = fals
       setErrorMessage('Ingresa un correo válido.');
       return setStatus('error');
     }
-    if (!navigator.onLine) return setStatus('offline');
     setStatus('loading');
     try {
       await fetch(`${apiUrl}/auth/password-reset/request`, {
@@ -441,7 +439,6 @@ export function LoginScreen({ initialCompanyLogin = false, restoreSession = fals
       setErrorMessage('La contraseña debe tener 12 caracteres y ambas entradas deben coincidir.');
       return setStatus('error');
     }
-    if (!navigator.onLine) return setStatus('offline');
     setStatus('loading');
     try {
       const endpoint =
