@@ -1,0 +1,18 @@
+.dialog {
+  width: min(30rem, calc(100% - 2rem));
+  max-height: calc(100dvh - 2rem);
+  margin: auto;
+  padding: clamp(1rem, 4vw, 1.5rem);
+  border: 1px solid var(--line);
+  border-radius: 1rem;
+  background: white;
+  color: #182b3a;
+  line-height: 1.5;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.dialog::backdrop { background: rgb(10 24 38 / 55%); }
+.dialog h3 { margin: 0; font-size: 1.125rem; }
+.dialog p { margin: .75rem 0; }
+.dialog [role=alert] { color: #a93744; }
+.dialog > div { display: flex; flex-wrap: wrap; gap: .5rem; justify-content: flex-end; }

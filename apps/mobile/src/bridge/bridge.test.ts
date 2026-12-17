@@ -24,7 +24,7 @@ function esperarMensajes() {
 
 const CODIGO_QR = 'VXQ-ABCDEFGHIJKLMNOPQRSTUVWXYZ';
 
-function setup() {
+function setup(overrides: Partial<ManejadoresNativos> = {}) {
   const inyectados: string[] = [];
   let escaneos = 0;
   let escaneosQr = 0;
@@ -72,6 +72,7 @@ function setup() {
     },
     sincronizarCola: async () => ({ procesadas: 0, pendientes: 0 }),
     registrarFirma: async () => '4a0c8f7e-1111-4222-8333-444455556666',
+    ...overrides,
   };
   const puente = crearPuenteNativo({
     portalOrigen: ORIGEN,
@@ -411,5 +412,52 @@ test('el ultimo estado de red se reenvia entero, no solo el primero que llego', 
   assert.equal(avisos.length, 1);
   assert.ok(avisos[0]?.includes(String.raw`\"enLinea\":true`));
   assert.ok(avisos[0]?.includes(String.raw`\"tipo\":\"celular\"`));
+  puente.detener();
+});
+
+test('la cancelación tardía de un documento anterior no alcanza el nuevo escaneo', async () => {
+  let cancelaciones = 0;
+  const finalizar: Array<() => void> = [];
+  const { puente, inyectados } = setup({
+    escanearNfc: () => new Promise((_, reject) => {
+      finalizar.push(() => reject(new Error('escaneo interrumpido')));
+    }),
+    cancelarEscaneo: () => { cancelaciones++; },
+  });
+  const saludar = async () => {
+    puente.alRecibirMensaje(evento(armarSobre('hello', { portalBuild: 'test', requiere: { major: 1, minMinor: 0 } })));
+    await esperarMensajes();
+  };
+  await saludar();
+  const a = armarSobre('nfc.scan.start', { timeoutMs: 10_000 });
+  const b = armarSobre('nfc.scan.start', { timeoutMs: 10_000 });
+  puente.alRecibirMensaje(evento(a));
+  puente.cerrarLecturaDocumento();
+  assert.equal(cancelaciones, 1);
+  await saludar();
+  puente.alRecibirMensaje(evento(b));
+  finalizar[0]!();
+  await esperarMensajes();
+  assert.equal(inyectados.length, 2, 'ambos saludos, sin respuesta de la lectura obsoleta');
+  puente.alRecibirMensaje(evento(armarSobre('nfc.scan.cancel', {}, { replyTo: a.id })));
+  assert.equal(cancelaciones, 1);
+  puente.alRecibirMensaje(evento(armarSobre('nfc.scan.cancel', {}, { replyTo: b.id })));
+  assert.equal(cancelaciones, 2);
+  finalizar[1]!();
+  await esperarMensajes();
+  assert.match(inyectados[2]!, /nfc\.scan\.error/);
+  puente.detener();
+  assert.equal(cancelaciones, 2, 'el desmontaje no debe cancelar el lector de login');
+});
+
+test('un portal anterior aún puede cancelar el escaneo activo sin replyTo', async () => {
+  let cancelaciones = 0;
+  const { puente } = setup({ cancelarEscaneo: () => { cancelaciones++; } });
+  puente.alRecibirMensaje(evento(armarSobre('hello', { portalBuild: 'test', requiere: { major: 1, minMinor: 0 } })));
+  await esperarMensajes();
+  puente.alRecibirMensaje(evento(armarSobre('nfc.scan.start', { timeoutMs: 10_000 })));
+  puente.alRecibirMensaje(evento(armarSobre('nfc.scan.cancel', {})));
+  assert.equal(cancelaciones, 1);
+  await esperarMensajes();
   puente.detener();
 });

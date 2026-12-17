@@ -7,7 +7,7 @@ import { SupervisorService } from '../supervisor/supervisor.service';
 import { RulesService } from '../rules/rules.service';
 import { GpsPolicyService } from '../geo/gps-policy.service';
 import type { AuthenticatedUser } from '../auth/auth.guard';
-import type { AuditService } from '../audit/audit.service';
+import { AuditService } from '../audit/audit.service';
 import { CompanyContext } from '../auth/company-context';
 import type Redis from 'ioredis';
 import { AdminService } from '../admin/admin.service';
@@ -52,7 +52,7 @@ describeDb('ronda patrón y relevo con PostgreSQL/RLS reales',()=>{
     }
     await q.query('SET LOCAL ROLE sentrycore_app');ctx=new TenantContextService();
     policy.mockResolvedValue({consent:{granted:true}});
-    const audit={record:jest.fn().mockResolvedValue(undefined)} as unknown as AuditService;
+    const audit = new AuditService(ctx);
     admin=new AdminService(ctx,{} as AuthService,{} as MailService,audit,{} as GuardQuotaService);
     const checklists = new ChecklistsService(ctx, {} as MailQueueService, rules, {} as EventsStreamService);
     service=new ReferenceService(ctx,new SupervisorService(ctx,rules,audit),{policy} as unknown as GpsPolicyService,rules,admin,checklists);
@@ -61,6 +61,31 @@ describeDb('ronda patrón y relevo con PostgreSQL/RLS reales',()=>{
   afterEach(async()=>{await q.rollbackTransaction();await q.release()});
   const sample=():ReferencePointDto=>({clientPointId:randomUUID(),recordedAt:new Date().toISOString(),latitude:-33.4,longitude:-70.6,accuracyM:3,
     stationary:true,accelSamples:200,gyroSamples:200,satellitesUsed:12,speedMps:0,accelRmsG:0.01,gyroRmsRadS:0.01});
+  it('el supervisor solo puede eliminar altas propias aún asignadas y sin historial', async () => ctx.run(q, tenant, async () => {
+    const supervisor = new SupervisorService(ctx, rules, new AuditService(ctx));
+    const context = { actorId: user.sub, supervisorId: user.sub };
+    const own = await admin.createSite({ name: 'Provisoria', branchName: 'Sucursal', address: 'Prueba' }, user.sub);
+    expect(await supervisor.listAssignedSites(user.sub)).toEqual(expect.arrayContaining([
+      expect.objectContaining({ id: site, createdByMe: false }),
+      expect.objectContaining({ id: own.id, createdByMe: true }),
+    ]));
+    await expect(admin.deleteSite(site, context)).rejects.toThrow('Recinto no encontrado');
+    await q.query('DELETE FROM supervisor_sites WHERE site_id=$1', [own.id]);
+    await expect(admin.deleteSite(own.id, context)).rejects.toThrow('Recinto no encontrado');
+    await q.query('INSERT INTO supervisor_sites(tenant_id,supervisor_id,site_id) VALUES($1,$2,$3)', [tenant,user.sub,own.id]);
+    await q.query("SELECT set_config('app.tenant_id',$1,true)", [otherTenant]);
+    await expect(admin.deleteSite(own.id, context)).rejects.toThrow('Recinto no encontrado');
+    await q.query("SELECT set_config('app.tenant_id',$1,true)", [tenant]);
+    await expect(admin.deleteSite(own.id, context)).resolves.toEqual({ deleted: true, id: own.id });
+    expect(await q.query('SELECT id FROM sites WHERE id=$1', [own.id])).toEqual([]);
+    expect(await q.query("SELECT action FROM audit_log WHERE entity_id=$1 ORDER BY action", [own.id]))
+      .toEqual([{ action: 'recinto.creado' }, { action: 'recinto.eliminado' }]);
+  }));
+  it('conserva la hora de ingreso aunque el guardia aún no haya iniciado ronda', async () => ctx.run(q, tenant, async () => {
+    await q.query('INSERT INTO guard_site_presence(tenant_id,guard_id,site_id,entered_at) VALUES($1,$2,$3,now())', [tenant,guard,site]);
+    await expect(admin.deleteSite(site)).rejects.toThrow('1 ingreso de guardia');
+    expect(await q.query('SELECT id FROM sites WHERE id=$1', [site])).toEqual([{ id: site }]);
+  }));
   it('prepara una ronda en la instalación seleccionada sin duplicarla', async () => ctx.run(q, tenant, async () => {
     const input = {
       siteId: site, setupId: randomUUID(), name: 'Datos de una instalación existente',

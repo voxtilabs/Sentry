@@ -1,7 +1,7 @@
 'use client';
 
 import { RONDA_CERRADA_CONFIRMADA } from './guard-offline-session';
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 
 import type { EstadoConexionPayload } from '../_lib/bridge/protocol';
 import {
@@ -16,32 +16,7 @@ import { borrarClave, escribirJson, leerJson } from './guard-storage';
 import { resumirEstadoServidor, type EstadoServidor } from './sync-estado-modelo';
 import { useReglasSync, type ReglasSync } from './sync-reglas';
 
-/**
- * Indicador de estado de sincronizacion del guardia (#74).
- *
- * Reemplaza a `GuardConnectionBar` y responde la unica pregunta que el guardia
- * se hace en terreno: ¿lo que acabo de hacer ya llego al servidor?
- *
- * Tres estados que no se mezclan, porque significan cosas distintas y se
- * resuelven distinto:
- *
- *   sincronizado — no queda nada en la cola.
- *   pendientes   — hay trabajo esperando. Sin señal esto es NORMAL, no una
- *                  falla: la ronda ocurre en subterraneos y perimetros.
- *   error        — el servidor rechazo algo, o hay señal y el envio igual
- *                  falla. Esto SI necesita que el guardia haga algo.
- *
- * Dos fuentes distintas, y ninguna reemplaza a la otra:
- *
- *   - La cola local (`guard-outbox`) dice que le falta subir a ESTE telefono.
- *   - `GET /sync/status` dice que tiene el SERVIDOR. Es la unica confirmacion
- *     real: que el telefono crea que mando no prueba que haya llegado.
- *
- * Cuando el servidor no contesta se dice tal cual ("no pudimos confirmar") en
- * vez de mostrar un visto bueno por defecto. Un indicador que miente en verde
- * es peor que no tener indicador.
- */
-
+// Indicador en el flujo. La cola reintenta sola y los rechazos reales siguen visibles.
 /** Piso de repintado de la interfaz. No es un plazo de negocio: es cada cuanto se refresca. */
 const REFRESCO_MIN_MS = 10_000;
 
@@ -128,8 +103,7 @@ export function resumirSync(entrada: {
       estado: 'error',
       titulo: `${entrada.pendientes} sin subir`,
       detalle:
-        'Hay señal, pero el envío está fallando. Toca «Sincronizar ahora»; si sigue igual ' +
-        'después de un par de intentos, avisa a tu supervisor.',
+        'El envío se reintentará automáticamente.',
     };
   }
 
@@ -139,39 +113,6 @@ export function resumirSync(entrada: {
     detalle: 'Se están subiendo solos. No cierres la app todavía.',
   };
 }
-
-/**
- * Formateador de hora en la zona del RECINTO (`sites.timezone`), no la del
- * servidor ni la del navegador de quien mire.
- *
- * Una zona invalida hace que `Intl.DateTimeFormat` lance: se cae a la zona del
- * dispositivo en vez de dejar en blanco la pantalla del guardia. Aca solo se
- * formatea un instante, no se suma un dia, asi que no aplica la trampa del
- * cambio de horario.
- */
-function crearFormatoHora(zonaHoraria?: string): Intl.DateTimeFormat {
-  const opciones: Intl.DateTimeFormatOptions = {
-    hour: '2-digit',
-    minute: '2-digit',
-    hour12: false,
-  };
-  if (zonaHoraria !== undefined) {
-    try {
-      return new Intl.DateTimeFormat('es-CL', { ...opciones, timeZone: zonaHoraria });
-    } catch {
-      // Zona desconocida por este dispositivo: mejor la hora local que ninguna.
-    }
-  }
-  return new Intl.DateTimeFormat('es-CL', opciones);
-}
-
-function formatearHora(formato: Intl.DateTimeFormat, iso: string | undefined): string | undefined {
-  if (iso === undefined) return undefined;
-  const fecha = new Date(iso);
-  return Number.isNaN(fecha.getTime()) ? undefined : formato.format(fecha);
-}
-
-// --------------------------------------------------------- cuanto lleva atrasado
 
 const CLAVE_ATRASO = 'sentrycore.guard.sync.atraso.v1';
 
@@ -292,17 +233,11 @@ export interface SyncEstadoProps {
 export function SyncEstado({
   apiUrl,
   conexion,
-  zonaHoraria,
   siteId,
   reglas,
-  fotosGuardadas = false,
   avisarAlSalir = true,
 }: SyncEstadoProps) {
   const [cola, setCola] = useState<EstadoCola>(COLA_VACIA);
-  const [servidor, setServidor] = useState<EstadoServidor | null>(null);
-  const [consultado, setConsultado] = useState(false);
-  const [mensaje, setMensaje] = useState<string>();
-  const [enviando, setEnviando] = useState(false);
   // Valor fijo en el primer render: leer `navigator` aca romperia la hidratacion.
   const [enLineaNavegador, setEnLineaNavegador] = useState(true);
   const [ahora, setAhora] = useState(() => Date.now());
@@ -319,8 +254,9 @@ export function SyncEstado({
   // decide es si el servidor contesto antes o despues.
   useEffect(() => {
     if (enLineaPrevio.current !== false && avisa === false) setSinSenalDesde(Date.now());
+    if (enLineaPrevio.current === false && avisa) void sincronizar(apiUrl);
     enLineaPrevio.current = avisa;
-  }, [avisa]);
+  }, [avisa, apiUrl]);
 
   useEffect(() => suscribirCola(setCola), []);
 
@@ -343,8 +279,7 @@ export function SyncEstado({
     // Que haya contestado es el dato: prueba que hay señal aunque el puente
     // siga diciendo que no.
     if (estado !== null) setServidorRespondioEn(Date.now());
-    setServidor(estado);
-    setConsultado(true);
+
   }, [apiUrl]);
 
   /**
@@ -409,7 +344,7 @@ export function SyncEstado({
     };
   }, [desde, reglasActivas.esperaMaxMin]);
 
-  const sinSubir = cola.pendientes + cola.rechazadas.length;
+  const sinSubir = cola.pendientes;
 
   // Ultima red de seguridad del navegador de escritorio. En el WebView, cerrar
   // la app no dispara este evento; por eso el aviso de cierre de turno
@@ -429,87 +364,17 @@ export function SyncEstado({
     };
   }, [avisarAlSalir, sinSubir]);
 
-  const formato = useMemo(() => crearFormatoHora(zonaHoraria), [zonaHoraria]);
-
-  const resumen = resumirSync({
-    fotosGuardadas,
-    pendientes: cola.pendientes,
-    rechazadas: cola.rechazadas.length,
-    sincronizando: cola.sincronizando,
-    fallo: cola.ultimoFallo !== undefined,
-    enLinea,
-  });
-
   const minutosSinSubir = desde === null ? 0 : Math.floor((ahora - desde) / 60_000);
   const demorado = cola.pendientes > 0 && minutosSinSubir >= reglasActivas.esperaMaxMin;
-  const horaUltimoEnvio = formatearHora(formato, cola.ultimoEnvioAt);
-  const horaConfirmacion = formatearHora(formato, servidor?.lastSyncedAt);
-
-  async function sincronizarAhora() {
-    setMensaje(undefined);
-    if (!enLinea) {
-      setMensaje('Sin señal: todavía no se puede subir. Se sube solo apenas vuelva la conexión.');
-      return;
-    }
-    setEnviando(true);
-    const habia = cola.pendientes;
-    try {
-      await sincronizar(apiUrl);
-      await consultarServidor();
-      if (habia === 0) setMensaje('No había nada pendiente: ya estaba todo en el servidor.');
-    } finally {
-      setEnviando(false);
-    }
-  }
-
-  const ocupado = enviando || cola.sincronizando;
+  if (enLinea && !demorado && !cola.rechazadas.length) return null;
 
   return (
-    <details className="guardia-conexion" open={cola.rechazadas.length ? true : undefined}>
-      <summary className="guardia-conexion-linea" aria-label="Estado de conexión. Mostrar u ocultar detalles de sincronización.">
-        <span className="guardia-conexion-resumen" role="status" aria-live="polite">
-        <span className={`guardia-senal ${enLinea ? 'ok' : 'sin'}`} aria-hidden="true" />
-        <strong>{enLinea ? 'Con señal' : 'Sin señal'}</strong>
-        <span className={clasePildora(resumen.estado)}>{resumen.titulo}</span>
-        </span>
-        <span className="guardia-conexion-expandir" aria-hidden="true">⌄</span>
-      </summary>
-
-      <div className="guardia-conexion-detalle">
-      {horaUltimoEnvio ? <p className="guardia-conexion-linea"><small>Último envío {horaUltimoEnvio}</small></p> : null}
-      <p className="guardia-conexion-linea">
-        <small>{resumen.detalle}</small>
-      </p>
-
-      <p className="guardia-conexion-linea">
-        <small>
-          {confirmacionDelServidor({ enLinea, consultado, servidor, horaConfirmacion })}
-        </small>
-      </p>
-
-      <button
-        className="guardia-boton-secundario"
-        type="button"
-        onClick={() => void sincronizarAhora()}
-        disabled={ocupado}
-      >
-        {ocupado ? 'Subiendo…' : 'Sincronizar ahora'}
-      </button>
-
-      {mensaje ? (
-        <p className="guardia-conexion-linea" role="status" aria-live="polite">
-          <small>{mensaje}</small>
+    <div className="guardia-conexion">
+      {!enLinea || demorado ? (
+        <p className="guardia-conexion-linea" role="status">
+          {enLinea ? 'Envío pendiente. Se reintentará automáticamente.' : 'Sin señal. El envío se reanudará al conectar.'}
         </p>
       ) : null}
-
-      {demorado ? (
-        <p className="guardia-aviso" role="status">
-          Llevas {minutosSinSubir} {plural(minutosSinSubir, 'minuto', 'minutos')} sin poder subir tu
-          ronda. Busca un lugar con señal —la entrada del recinto o el patio— antes de terminar el
-          turno.
-        </p>
-      ) : null}
-
       {cola.rechazadas.length ? (
         <div className="guardia-rechazos" role="alert">
           <strong>
@@ -530,41 +395,6 @@ export function SyncEstado({
           </button>
         </div>
       ) : null}
-      </div>
-    </details>
+    </div>
   );
-}
-
-/**
- * La pildora de error pide una clase nueva (`.guardia-cola.error`, ver
- * INTEGRACION.md). Se mantiene `alerta` para que, si esa clase todavia no esta
- * en globals.css, el estado siga destacado en ambar en vez de verse "todo bien".
- */
-function clasePildora(estado: EstadoSync): string {
-  if (estado === 'error') return 'guardia-cola alerta error';
-  return estado === 'pendientes' ? 'guardia-cola alerta' : 'guardia-cola';
-}
-
-/**
- * Lo que dice el SERVIDOR, que es distinto de lo que cree el telefono. Cuando
- * no se pudo preguntar, se dice; no se asume.
- */
-function confirmacionDelServidor(entrada: {
-  enLinea: boolean;
-  consultado: boolean;
-  servidor: EstadoServidor | null;
-  horaConfirmacion: string | undefined;
-}): string {
-  if (!entrada.enLinea) return 'Sin señal: no se puede confirmar con el servidor.';
-  if (!entrada.consultado) return 'Confirmando con el servidor…';
-  if (entrada.servidor === null) return 'No pudimos confirmar con el servidor.';
-
-  const ventana =
-    entrada.servidor.windowHours === undefined
-      ? ''
-      : ` Tiene ${entrada.servidor.confirmadas} ${plural(entrada.servidor.confirmadas, 'registro', 'registros')} tuyos de las últimas ${entrada.servidor.windowHours} horas.`;
-
-  return entrada.horaConfirmacion === undefined
-    ? `El servidor todavía no tiene registros tuyos.${ventana}`
-    : `El servidor confirmó tu último envío a las ${entrada.horaConfirmacion}.${ventana}`;
 }

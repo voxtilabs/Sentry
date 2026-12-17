@@ -28,3 +28,33 @@ it('recibe una etiqueta leída antes del límite aunque el shell todavía deba p
     jest.useRealTimers();
   }
 });
+
+it.each([true, false])('dirige cada cancelación a su propio intento, soporte nativo por id %s', async cancelacionNfcPorId => {
+  const enviar = jest.fn();
+  Object.defineProperty(globalThis, '__sentrycorePuente', {
+    configurable: true,
+    value: {
+      protocolo: 'sentrycore.bridge',
+      suscribir: () => () => undefined,
+      enviar,
+      cancelacionNfcPorId,
+    },
+  });
+  try {
+    const anterior = crearClientePuente();
+    const nuevo = crearClientePuente();
+    const lectura = anterior.escanearNfc();
+    const { id } = JSON.parse(enviar.mock.calls[0]![0]);
+    nuevo.cancelarEscaneo();
+    expect(enviar).toHaveBeenCalledTimes(1);
+    anterior.cancelarEscaneo();
+    expect(JSON.parse(enviar.mock.calls[1]![0])).toMatchObject({ type: 'nfc.scan.cancel', replyTo: id });
+    anterior.desconectar();
+    await expect(lectura).rejects.toThrow('puente-cerrado');
+    expect(enviar).toHaveBeenCalledTimes(cancelacionNfcPorId ? 3 : 2);
+    if (cancelacionNfcPorId) expect(JSON.parse(enviar.mock.calls[2]![0]).replyTo).toBe(id);
+    nuevo.desconectar();
+  } finally {
+    Reflect.deleteProperty(globalThis, '__sentrycorePuente');
+  }
+});

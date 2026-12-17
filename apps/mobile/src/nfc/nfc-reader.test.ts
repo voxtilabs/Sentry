@@ -151,3 +151,79 @@ test('cancelar permite reintentar aunque Android no conteste ni lectura ni limpi
   assert.equal((await reader.escanear(100)).uid, '04AABBCC');
   assert.equal(cancellations, 2);
 });
+
+for (const etapa of ['posicion', 'firmar'] as const) {
+  test(`el bloqueo durante ${etapa} conserva la lectura confirmada y libera la antena una vez`, async () => {
+    const eventos: string[] = [];
+    let firmas = 0;
+    let liberar!: () => void;
+    const espera = new Promise<void>(resolve => { liberar = resolve; });
+    const lector = crearLectorNfc(puerto({
+      confirmar: () => eventos.push('vibracion'),
+      cancelar: async () => { eventos.push('antena-libre'); },
+      posicion: async () => {
+        if (etapa === 'posicion') await espera;
+        return { latitude: -33, longitude: -70 };
+      },
+      firmar: async marca => {
+        firmas++;
+        if (etapa === 'firmar') await espera;
+        return puerto().firmar(marca);
+      },
+      diagnostico: codigo => eventos.push(codigo),
+    }));
+    const lectura = lector.escanear(10_000);
+    await new Promise(resolve => setImmediate(resolve));
+    lector.cancelar('background');
+    liberar();
+    const marca = await lectura;
+    assert.equal(marca.uid, '04AABBCCDDEEFF');
+    assert.equal(marca.latitude, -33);
+    assert.equal(marca.signature, 'a'.repeat(64));
+    assert.equal(firmas, 1);
+    assert.deepEqual(eventos, ['vibracion', 'antena-libre', 'pausa-con-lectura']);
+    assert.equal((await lector.escanear(100)).tech, 'nfc');
+  });
+}
+
+test('al bloquear antes del UID la lectura caduca y una respuesta tardía no marca el siguiente punto', async () => {
+  let devolverAntigua!: (tag: { id: string }) => void;
+  let solicitudes = 0;
+  let confirmaciones = 0;
+  const diagnosticos: string[] = [];
+  const lector = crearLectorNfc(puerto({
+    esperarEtiqueta: () => ++solicitudes === 1
+      ? new Promise(resolve => { devolverAntigua = resolve; })
+      : Promise.resolve({ id: '01020304' }),
+    confirmar: () => { confirmaciones++; },
+    diagnostico: codigo => diagnosticos.push(codigo),
+  }));
+  const lectura = lector.escanear(10_000);
+  await new Promise(resolve => setImmediate(resolve));
+  lector.cancelar('background');
+  await assert.rejects(lectura, { codigo: 'cancelado' });
+  assert.equal(solicitudes, 1);
+  const siguiente = lector.escanear(100);
+  devolverAntigua({ id: '04AABBCC' });
+  assert.equal((await siguiente).uid, '01020304');
+  assert.equal(confirmaciones, 1);
+  assert.deepEqual(diagnosticos, ['pausa-sin-lectura']);
+});
+
+test('Cancelar manual sigue interrumpiendo una lectura en espera del GPS', async () => {
+  const lector = crearLectorNfc(puerto({ posicion: () => new Promise(() => {}) }));
+  const lectura = lector.escanear(10_000);
+  await new Promise(resolve => setImmediate(resolve));
+  lector.cancelar();
+  await assert.rejects(lectura, { codigo: 'cancelado' });
+});
+
+test('una excepción de la vibración no pierde la marca ni expone el error nativo', async () => {
+  const diagnosticos: string[] = [];
+  const lector = crearLectorNfc(puerto({
+    confirmar: () => { throw new Error('detalle privado'); },
+    diagnostico: codigo => diagnosticos.push(codigo),
+  }));
+  assert.equal((await lector.escanear(100)).uid, '04AABBCCDDEEFF');
+  assert.deepEqual(diagnosticos, ['vibracion-fallida']);
+});

@@ -103,6 +103,7 @@ const ENDPOINT_AUTHORIZATION: readonly EndpointAuthorization[] = [
   secured(PlatformController, 'setCompanyCard', ['platform:tenants:manage'], ['SUPERADMIN']),
   secured(GuardRegistrationController,'updateSite',['shifts:manage'],['SUPERVISOR'],true),
   secured(GuardRegistrationController,'createSite',['shifts:manage'],['SUPERVISOR'],true),
+  secured(GuardRegistrationController,'deleteSite',['shifts:manage'],['SUPERVISOR'],true),
   secured(GuardRegistrationController,'create',['reports:read'],['ADMIN','SUPERVISOR'],true),
   secured(OperationsController, 'sites', ['reports:read'], ['ADMIN', 'SUPERVISOR'], true),
   secured(OperationsController, 'recent', ['reports:read'], ['ADMIN', 'SUPERVISOR'], true),

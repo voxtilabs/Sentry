@@ -59,6 +59,7 @@ interface PuenteInyectado {
   readonly minor: number;
   readonly soportados: readonly number[];
   readonly appVersion: string;
+  readonly cancelacionNfcPorId?: boolean;
   enviar(json: string): void;
   suscribir(fn: (json: string) => void): () => void;
 }
@@ -87,6 +88,7 @@ export class ErrorEscaneoPortal extends Error {
 }
 
 interface Pendiente {
+  readonly type: MensajePortal['type'];
   readonly resolver: (mensaje: MensajeShell) => void;
   readonly rechazar: (error: Error) => void;
   readonly temporizador: ReturnType<typeof setTimeout>;
@@ -155,6 +157,16 @@ export function crearClientePuente(): ClientePuente {
   const oyentesTraza = new Set<(punto: PuntoDeTrazaPayload) => void>();
   let desuscribir: (() => void) | undefined;
   let incompatible: IncompatiblePayload | undefined;
+
+  function cancelarEscaneo(alDesmontar = false): void {
+    const puente = puenteInyectado();
+    if (!puente || (alDesmontar && !puente.cancelacionNfcPorId)) return;
+    for (const [id, pendiente] of pendientes) {
+      if (pendiente.type !== 'nfc.scan.start') continue;
+      puente.enviar(JSON.stringify(armarSobre('nfc.scan.cancel', {}, { prefijo: 'web', replyTo: id })));
+      return;
+    }
+  }
 
   function recibir(crudo: string): void {
     const lectura = leerMensajeShell(crudo);
@@ -230,7 +242,7 @@ export function crearClientePuente(): ClientePuente {
         pendientes.delete(sobre.id);
         rechazar(new Error('sin-respuesta-del-shell'));
       }, msEspera);
-      pendientes.set(sobre.id, { resolver, rechazar, temporizador });
+      pendientes.set(sobre.id, { type, resolver, rechazar, temporizador });
       puente.enviar(json);
     });
   }
@@ -338,13 +350,7 @@ export function crearClientePuente(): ClientePuente {
       throw new ErrorEscaneoPortal('error-desconocido', 'Respuesta inesperada del shell.', true);
     },
 
-    cancelarEscaneo: () => {
-      const puente = puenteInyectado();
-      if (puente === undefined) {
-        return;
-      }
-      puente.enviar(JSON.stringify(armarSobre('nfc.scan.cancel', {}, { prefijo: 'web' })));
-    },
+    cancelarEscaneo: () => cancelarEscaneo(),
 
     // Cancelar el QR es MAS urgente que cancelar el NFC: lo que queda abierto no
     // es una antena sino la camara, encima de la pantalla del guardia.
@@ -457,6 +463,7 @@ export function crearClientePuente(): ClientePuente {
     },
 
     desconectar: () => {
+      try { cancelarEscaneo(true); } catch { /* El documento ya se cerró. */ }
       for (const pendiente of pendientes.values()) {
         clearTimeout(pendiente.temporizador);
         pendiente.rechazar(new Error('puente-cerrado'));

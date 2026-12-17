@@ -727,6 +727,10 @@ export class AdminService {
         'INSERT INTO supervisor_sites(tenant_id,supervisor_id,site_id) VALUES(app_tenant_id(),$1,$2)',
         [supervisorId, siteId],
       );
+      // La creación también puede originarse en Ronda patrón.
+      await this.audit.record({ actorId: supervisorId, actorLabel: 'SUPERVISOR',
+        action: 'recinto.creado', entityType: 'site', entityId: siteId,
+        summary: 'Recinto creado y asignado al supervisor' });
     }
     return { id: siteId };
   }
@@ -771,8 +775,8 @@ export class AdminService {
    *
    * La linea entre lo que se puede borrar y lo que no ya estaba dibujada en el
    * esquema y no se reinventa aca: `checkpoints`, `routes`, `turnos`, horarios
-   * y asignaciones cuelgan con ON DELETE CASCADE porque son CONFIGURACION; las
-   * El historial de rondas, novedades y visitas se conserva. Bloquear el
+   * y asignaciones cuelgan con ON DELETE CASCADE porque son configuración.
+   * El historial de rondas, ingresos, novedades y visitas se conserva. Bloquear el
    * recinto impide que se le agregue historial entre el conteo y el borrado.
    *
    * Se cuentan antes para poder decir CUANTAS cosas lo impiden —"tiene 12
@@ -781,34 +785,47 @@ export class AdminService {
    * cuenta y el borrado.
    */
   async deleteSite(siteId: string, contexto?: ContextoEscritura) {
+    // Bloquear también la asignación impide revocarla entre el control y el borrado.
+    const supervisorId = contexto?.supervisorId;
     const [sitio] = await this.tenantContext.manager.query<Array<{ id: string; name: string }>>(
-      'SELECT id, name FROM sites WHERE id = $1 FOR UPDATE', [siteId],
+      supervisorId ? `SELECT s.id, s.name FROM sites s
+        JOIN supervisor_sites ss ON ss.tenant_id=s.tenant_id AND ss.site_id=s.id AND ss.supervisor_id=$2
+        WHERE s.tenant_id=app_tenant_id() AND s.id=$1 AND s.is_active
+          AND EXISTS (SELECT 1 FROM audit_log a WHERE a.tenant_id=s.tenant_id AND a.entity_id=s.id
+            AND a.actor_id=$2 AND a.entity_type='site' AND a.action='recinto.creado')
+        FOR UPDATE OF s, ss`
+        : 'SELECT id, name FROM sites WHERE tenant_id=app_tenant_id() AND id=$1 FOR UPDATE',
+      supervisorId ? [siteId, supervisorId] : [siteId],
     );
     if (!sitio) throw new NotFoundException('Recinto no encontrado');
 
     const [historia] = await this.tenantContext.manager.query<
-      Array<{ rondas: string; novedades: string; visitas: string }>
+      Array<{ rondas: string; novedades: string; visitas: string; ingresos: string }>
     >(
       `SELECT
          (SELECT count(*) FROM patrols WHERE site_id = $1) AS rondas,
          (SELECT count(*) FROM field_events WHERE site_id = $1) AS novedades,
-         (SELECT count(*) FROM visitor_sessions WHERE site_id = $1) AS visitas`,
+         (SELECT count(*) FROM visitor_sessions WHERE site_id = $1) AS visitas,
+         (SELECT count(*) FROM guard_site_presence WHERE site_id = $1) AS ingresos`,
       [siteId],
     );
     const rondas = Number(historia?.rondas ?? 0);
     const novedades = Number(historia?.novedades ?? 0);
     const visitas = Number(historia?.visitas ?? 0);
 
-    if (rondas > 0 || novedades > 0 || visitas > 0) {
+    const ingresos = Number(historia?.ingresos ?? 0);
+    if (rondas > 0 || novedades > 0 || visitas > 0 || ingresos > 0) {
       const partes: string[] = [];
       if (rondas > 0) partes.push(`${rondas} ${rondas === 1 ? 'ronda' : 'rondas'}`);
       if (novedades > 0) {
         partes.push(`${novedades} ${novedades === 1 ? 'novedad' : 'novedades'}`);
       }
       if (visitas > 0) partes.push(`${visitas} ${visitas === 1 ? 'visita' : 'visitas'}`);
+      if (ingresos > 0) partes.push(`${ingresos} ${ingresos === 1 ? 'ingreso de guardia' : 'ingresos de guardias'}`);
       throw new ConflictException(
         `No se puede eliminar "${sitio.name}": tiene ${partes.join(' y ')} en su historial. ` +
-          'Dalo de baja: deja de aparecer en la app del guardia y el historial se conserva.',
+          (supervisorId ? 'Solicita la baja a tu administrador para conservar el historial.'
+            : 'Dalo de baja: deja de aparecer en la app del guardia y el historial se conserva.'),
       );
     }
 

@@ -21,3 +21,15 @@ test('ambos consumidores reservan el lector antes de solicitar la tecnología',(
     assert.ok(!fuente.includes('unregisterTagEvent('));
   }
 });
+
+test('una reserva colgada al suspender Android no bloquea las lecturas posteriores', { timeout: 1_000 }, async () => {
+  const reservar = crearReservaLector(30);
+  let rechazar!: (error: Error) => void;
+  const bloqueada = reservar(() => new Promise<void>((_, reject) => { rechazar = reject; }));
+  await assert.rejects(bloqueada, /tiempo/i);
+  const nueva = reservar(async () => {});
+  await nueva;
+  rechazar(new Error('respuesta antigua'));
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(reservar(async () => {}), nueva);
+});

@@ -23,13 +23,13 @@ function harness(source:string):string {
 public class NfcManager {
  static String LOG_TAG="test",ERR_CANCEL="cancelled";
  volatile boolean isResumed=true,isForegroundEnabled=true; Tag tag; TagTechnologyRequest techRequest;
- final CountDownLatch checked=new CountDownLatch(1),resume=new CountDownLatch(1); int events=0,success=0,errors=0,conversions=0,connections=0; boolean pauseCheck;
+ final CountDownLatch checked=new CountDownLatch(1),resume=new CountDownLatch(1); int events=0,success=0,errors=0,conversions=0,connections=0; boolean pauseCheck,holdsManager;
  interface Callback {void invoke();} interface ReaderCallback {void onTagDiscovered(Tag tag);}
  static class Log {static void d(String a,String b){} static void w(String a,String b){}}
  static class WritableMap {} static class NdefMessage {}
  static class Tag {boolean stale,missing;int techReads=0,idReads=0;String[] getTechList(){techReads++;return new String[]{Ndef.class.getName()};}byte[] getId(){idReads++;return new byte[]{1};}}
  static class Ndef {static Ndef get(Tag tag){if(tag.stale)throw new SecurityException("stale");return tag.missing?null:new Ndef();}NdefMessage getCachedNdefMessage(){return null;}}
- class TagTechnologyRequest {boolean isConnected(){if(pauseCheck){checked.countDown();try{resume.await();}catch(Exception e){throw new RuntimeException(e);}}return false;}boolean connect(Tag t){connections++;return true;}void close(){}String getTechType(){return "NfcA";}void invokePendingCallback(String s){success++;}void invokePendingCallbackWithError(String s){errors++;}}
+ class TagTechnologyRequest {boolean isConnected(){if(pauseCheck){holdsManager=Thread.holdsLock(NfcManager.this);checked.countDown();try{resume.await();}catch(Exception e){throw new RuntimeException(e);}}return false;}boolean connect(Tag t){connections++;return true;}void close(){}String getTechType(){return "NfcA";}void invokePendingCallback(String s){success++;}void invokePendingCallbackWithError(String s){errors++;}}
  WritableMap tag2React(Tag t){conversions++;t.getId();return new WritableMap();}WritableMap ndef2React(Ndef n,NdefMessage[] m){conversions++;return new WritableMap();}void sendEvent(String n,WritableMap m){events++;}
  ReaderCallback reader(){final NfcManager manager=this;return new ReaderCallback(){${discovered}};}
  ${cancel}
@@ -38,8 +38,15 @@ public class NfcManager {
   if(mode.equals("race")){manager.pauseCheck=true;AtomicReference<Throwable> failure=new AtomicReference<>();
    Thread discovery=new Thread(()->{try{manager.reader().onTagDiscovered(tag);}catch(Throwable e){failure.set(e);}});discovery.start();
    if(!manager.checked.await(2,TimeUnit.SECONDS))throw new AssertionError("discovery not reached");CountDownLatch cancelled=new CountDownLatch(1);
-   Thread cancellation=new Thread(()->{manager.cancelTechnologyRequest(()->{});cancelled.countDown();});cancellation.start();
-   cancelled.await(100,TimeUnit.MILLISECONDS);manager.resume.countDown();discovery.join(2000);cancellation.join(2000);
+   CountDownLatch requested=new CountDownLatch(1);
+   Thread cancellation=new Thread(()->{requested.countDown();manager.cancelTechnologyRequest(()->{});cancelled.countDown();});cancellation.start();
+   // Without the manager lock, force cancellation between the check and connect.
+   // With the lock, cancellation cannot finish until discovery leaves the monitor.
+   try {
+    if(!requested.await(2,TimeUnit.SECONDS))throw new AssertionError("cancellation not started");
+    if(!manager.holdsManager&&!cancelled.await(2,TimeUnit.SECONDS))throw new AssertionError("unlocked cancellation stalled");
+   } finally {manager.resume.countDown();}
+   discovery.join(2000);cancellation.join(2000);
    if(discovery.isAlive()||cancellation.isAlive())throw new AssertionError("reader deadlock");if(failure.get()!=null)throw new AssertionError("discovery escaped",failure.get());
   }else{if(mode.equals("stale"))tag.stale=true;if(mode.equals("missing"))tag.missing=true;if(mode.equals("camera"))manager.isResumed=false;if(mode.equals("idle"))manager.techRequest=null;
    manager.reader().onTagDiscovered(tag);if((mode.equals("camera")||mode.equals("idle"))&&(manager.events!=0||manager.conversions!=0||manager.connections!=0||tag.techReads!=0||tag.idReads!=0||manager.tag!=null))throw new AssertionError("tag inspected without an active foreground scan");
@@ -55,7 +62,11 @@ function run(source:string,mode:string):void {
 }
 test('the actual upstream callback reproduces cancellation and Android tag failures',()=>{
  if(!original.includes('// SentryCore: serialize'))assert.equal(method(original,'public void onTagDiscovered(Tag tag)'),upstream.callback);
- for(const mode of ['race','stale','missing','camera','idle'])assert.throws(()=>run(upstreamSource,mode));
+ for(const mode of ['race','stale','missing','camera','idle'])assert.throws(
+   () => run(upstreamSource, mode),
+   mode === 'race' ? /discovery escaped/ : /NullPointerException|SecurityException|tag inspected without an active foreground scan/,
+   mode,
+ );
 });
 test('patched real Java callback survives failures and never inspects tags while idle or in the camera',()=>{
  for(const mode of ['race','stale','missing','camera','idle'])run(sourceUnderTest,mode);

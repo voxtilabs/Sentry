@@ -1,7 +1,7 @@
 'use client';
 
 import { useRouter } from 'next/navigation';
-import type { ReactNode } from 'react';
+import { useId, useRef, useState, type ReactNode } from 'react';
 
 type ItemGuardia =
   | { id: string; label: string; icon: IconoGuardia; active: boolean; onSelect: () => void; disabled?: boolean }
@@ -11,41 +11,48 @@ type IconoGuardia = 'turno' | 'puntos' | 'novedad' | 'resumen' | 'sesiones';
 
 export function GuardBottomNav({ items }: { items: readonly ItemGuardia[] }) {
   const router = useRouter();
+  const menu = useRef<HTMLDialogElement>(null);
+  const id = useId();
+  const [abierto, setAbierto] = useState(false);
+
   return (
     <nav className="guardia-nav-inferior" aria-label="Navegación del turno">
-      <div className="guardia-nav-superficie">
-        {items.map((item) => {
-          const contenido = <Contenido icon={item.icon} label={item.label} />;
-          if ('href' in item) {
-            return (
-              <button
-                aria-current={item.active ? 'page' : undefined}
-                className={item.active ? 'guardia-nav-item activo' : 'guardia-nav-item'}
-                key={item.id}
-                onClick={() => {
-                  router.push(item.href, { scroll: true });
-                  window.scrollTo({ top: 0, behavior: 'instant' });
-                }}
-                type="button"
-              >
-                {contenido}
-              </button>
-            );
-          }
-          return (
+      <button type="button" className="guardia-nav-circulo" aria-label="Abrir menú del turno"
+        aria-haspopup="dialog" aria-expanded={abierto} aria-controls={id}
+        onClick={() => {
+          menu.current?.showModal();
+          setAbierto(true);
+        }}>
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6h16M4 12h16M4 18h16" /></svg>
+      </button>
+      <dialog ref={menu} id={id} className="guardia-nav-dialogo" aria-label="Opciones del turno"
+        onClose={() => setAbierto(false)}
+        onClick={evento => { if (evento.target === evento.currentTarget) menu.current?.close(); }}>
+        <div className="guardia-nav-superficie">
+          {items.map(item => (
             <button
               aria-current={item.active ? 'page' : undefined}
               className={item.active ? 'guardia-nav-item activo' : 'guardia-nav-item'}
-              disabled={item.disabled}
+              disabled={'disabled' in item && item.disabled}
               key={item.id}
-              onClick={item.onSelect}
+              onClick={() => {
+                menu.current?.close();
+                if ('href' in item) {
+                  router.push(item.href, { scroll: true });
+                  window.scrollTo({ top: 0, behavior: 'instant' });
+                } else item.onSelect();
+              }}
               type="button"
             >
-              {contenido}
+              <Contenido icon={item.icon} label={item.label} />
             </button>
-          );
-        })}
-      </div>
+          ))}
+        </div>
+        <button className="guardia-nav-circulo" type="button" aria-label="Cerrar menú del turno"
+          onClick={() => menu.current?.close()}>
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m6 6 12 12M18 6 6 18" /></svg>
+        </button>
+      </dialog>
     </nav>
   );
 }

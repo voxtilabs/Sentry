@@ -209,11 +209,15 @@ export function GuardHome({ data, apiUrl }: { data: GuardHomeData; apiUrl: strin
         />
       ) : null}
       <section className="empty-assignment" aria-live="polite">
-        <span className="empty-icon">✓</span>
-        {recintoElegido ? <strong className="guard-site">{recintoElegido.name}</strong> : null}
-        <h2>No tienes una ronda asignada</h2>
-        <p>{data.message ?? 'Cuando te asignen una ronda, aparecerá aquí automáticamente.'}</p>
-
+        {rutasVoluntarias.length ? (
+          <h2 className="guard-site">{recintoElegido?.name ?? rutasVoluntarias[0]!.siteName}</h2>
+        ) : (
+          <>
+            {recintoElegido ? <strong className="guard-site">{recintoElegido.name}</strong> : null}
+            <h2>No tienes una ronda asignada</h2>
+            <p>{data.message ?? 'Cuando te asignen una ronda, aparecerá aquí automáticamente.'}</p>
+          </>
+        )}
         {/*
           * Ronda voluntaria (#133).
           *
@@ -224,11 +228,9 @@ export function GuardHome({ data, apiUrl }: { data: GuardHomeData; apiUrl: strin
           */}
         {rutasVoluntarias.length > 0 ? (
           <div className="ronda-voluntaria">
-            <h3>Ronda voluntaria</h3>
-            <p>
-              Puedes recorrer una ronda cuando quieras, sin esperar a que te la asignen. Queda
-              registrada igual, con tu recorrido y tus marcas.
-            </p>
+            <p>{rutasVoluntarias.length === 1
+              ? `${rutasVoluntarias[0]!.checkpointCount} puntos de control`
+              : 'Rondas disponibles'}</p>
             {rutasVoluntarias.length > 1 ? (
               <label className="ronda-voluntaria-ruta">
                 <span>¿Qué ronda vas a hacer?</span>
@@ -247,6 +249,7 @@ export function GuardHome({ data, apiUrl }: { data: GuardHomeData; apiUrl: strin
             ) : null}
             <button
               className="primary-button"
+              aria-label={iniciandoVoluntaria ? 'Iniciando…' : `Iniciar ronda voluntaria en ${recintoElegido?.name ?? rutasVoluntarias[0]!.siteName}`}
               disabled={
                 iniciandoVoluntaria ||
                 (rutasVoluntarias.length > 1 && !rutasVoluntarias.some((ruta) => ruta.id === rutaElegida))
@@ -258,8 +261,9 @@ export function GuardHome({ data, apiUrl }: { data: GuardHomeData; apiUrl: strin
               }
               type="button"
             >
-              {iniciandoVoluntaria ? 'Iniciando…' : `Iniciar ronda voluntaria en ${rutasVoluntarias[0]!.siteName}`}
+              {iniciandoVoluntaria ? 'Iniciando…' : 'Iniciar ronda voluntaria'}
             </button>
+            <p className="guard-route-note">Puedes empezar sin esperar a que te la asignen.</p>
             {errorVoluntaria ? (
               <p className="ronda-voluntaria-error" role="alert">
                 {errorVoluntaria}
@@ -268,7 +272,7 @@ export function GuardHome({ data, apiUrl }: { data: GuardHomeData; apiUrl: strin
           </div>
         ) : null}
 
-        <ConnectionStatus pendingItems={data.synchronization.pendingItems} />
+        {data.synchronization.pendingItems > 0 && <ConnectionStatus pendingItems={data.synchronization.pendingItems} />}
       </section>
       </>
     );
@@ -397,7 +401,7 @@ function ConnectionStatus({
 }) {
   return (
     <div className={compact ? 'connection-status compact' : 'connection-status'}>
-      <span><i /> En línea</span>
+
       <span>{pendingItems === 0 ? 'Todo sincronizado' : `${pendingItems} pendientes`}</span>
     </div>
   );
