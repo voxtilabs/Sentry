@@ -1,4 +1,5 @@
 import { patrolRulesSchema } from '@sentrycore/shared';
+import fs from 'node:fs';
 import { mkdir, mkdtemp, readFile, rm, stat, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -709,6 +710,54 @@ describe('PatrolReportService — cache de informe de ronda cerrada (#266)', () 
     const atrasado = await service.toBuffer('patrol-id', { incluirAnexo: true });
     expect(atrasado.pdf).not.toEqual(pdf.pdf);
     expect(await readFile(rutaCache)).toEqual(pdf.pdf);
+  });
+
+  it('sigue entregando el PDF si la apertura del temporal falla durante el dibujo', async () => {
+    await mkdir(join(dirEvidencia, 'tenant', 'patrol'), { recursive: true });
+    await writeFile(join(dirEvidencia, FOTO.storage_path), jpegEmbebible());
+    const { service } = armarServicio({ fotos: [FOTO] }, { raiz: dirEvidencia });
+    const crear = fs.createWriteStream;
+    const apertura = jest.spyOn(fs, 'createWriteStream').mockImplementationOnce(
+      () => crear(join(dirEvidencia, 'sin-directorio', 'temporal')),
+    );
+    try {
+      const informe = await service.toBuffer('patrol-id');
+      expect(apertura).toHaveBeenCalledTimes(1);
+      expect(informe.render.fotosIncluidas).toBe(1);
+      expect(informe.pdf.subarray(-8).toString('latin1')).toContain('%%EOF');
+      expect(await fs.promises.readdir(join(dirEvidencia, 'tenant-1', 'patrol-id'))).toEqual([]);
+    } finally {
+      apertura.mockRestore();
+    }
+  });
+
+  it('no conserva para siempre un anexo al que le faltó leer una foto', async () => {
+    const { service } = armarServicio({ fotos: [FOTO] }, { raiz: dirEvidencia });
+    const fallido = await service.toBuffer('patrol-id');
+    expect(fallido.render.fotosOmitidas).toBe(1);
+    await mkdir(join(dirEvidencia, 'tenant', 'patrol'), { recursive: true });
+    await writeFile(join(dirEvidencia, FOTO.storage_path), jpegEmbebible());
+    const completo = await service.toBuffer('patrol-id');
+    expect(completo.render.fotosIncluidas).toBe(1);
+    expect(completo.pdf.includes(Buffer.from('/Subtype /Image'))).toBe(true);
+    const ruta = join(dirEvidencia, 'tenant-1', 'patrol-id', 'informe-ronda-v5-anexo.pdf');
+    expect(await readFile(ruta)).toEqual(completo.pdf);
+  });
+
+  it('si se invalida la copia entre consultar y abrir, redibuja sin cortar la descarga', async () => {
+    const { service } = armarServicio({}, { raiz: dirEvidencia });
+    await service.toBuffer('patrol-id');
+    const leer = fs.createReadStream;
+    const lectura = jest.spyOn(fs, 'createReadStream').mockImplementationOnce(
+      () => leer(join(dirEvidencia, 'ya-invalidado')),
+    );
+    try {
+      const pdf = await recolectar(destino => service.streamTo('patrol-id', destino));
+      expect(lectura).toHaveBeenCalledTimes(1);
+      expect(pdf.subarray(-8).toString('latin1')).toContain('%%EOF');
+    } finally {
+      lectura.mockRestore();
+    }
   });
 
   it('guarda el PDF generado de una ronda cerrada en el volumen de evidencia', async () => {

@@ -5,6 +5,7 @@ import { createReadStream, createWriteStream, type WriteStream } from 'node:fs';
 import { mkdir, readFile, rename, stat, unlink } from 'node:fs/promises';
 import { join } from 'node:path';
 import { PassThrough } from 'node:stream';
+import { finished } from 'node:stream/promises';
 import type { ComplianceResult } from '@sentrycore/shared';
 
 import type { AuthenticatedUser } from '../auth/auth.guard';
@@ -26,6 +27,12 @@ import {
 import { renderizarInformeRonda, type ResumenRender } from './patrol-report.renderer';
 import { presupuestoFotoPdf } from './pdf-photo';
 import { enPlazoDeEvidencia, SQL_EVIDENCIA_EN_CURSO } from './evidencia-en-curso';
+
+interface EscritorCache {
+  rutaTemporal: string;
+  stream: WriteStream;
+  finalizacion: Promise<Error | undefined>;
+}
 
 /**
  * Generacion del informe PDF de una ronda ejecutada (#85).
@@ -381,28 +388,42 @@ export class PatrolReportService {
     } catch {
       return false; // No está en cache todavía: se dibuja y guarda en disco.
     }
-    if (stats.size === 0 || stats.size > maxBytes) return false;
+    if (!stats.isFile() || stats.size === 0 || stats.size > maxBytes) return false;
 
     const lector = createReadStream(rutaCache);
-    await new Promise<void>((resolve, reject) => {
+    return new Promise<boolean>((resolve, reject) => {
       let resuelto = false;
+      const limpiar = () => {
+        resuelto = true;
+        destino.off('error', fallar);
+        destino.off('finish', terminar);
+        destino.off('close', terminar);
+        lector.unpipe(destino);
+        lector.destroy();
+      };
       const terminar = () => {
         if (resuelto) return;
-        resuelto = true;
-        resolve();
+        limpiar();
+        resolve(true);
       };
       const fallar = (error: unknown) => {
         if (resuelto) return;
-        resuelto = true;
+        limpiar();
         reject(error);
       };
-      lector.on('error', fallar);
+      lector.on('error', (error) => {
+        if (resuelto) return;
+        // La última respuesta puede invalidar la copia justo después del stat.
+        // Una vez emitidos bytes jamás concatenar otro PDF en la misma respuesta.
+        if (lector.bytesRead > 0) return fallar(error);
+        limpiar();
+        resolve(false);
+      });
       destino.on('error', fallar);
       destino.on('finish', terminar);
       destino.on('close', terminar);
       lector.pipe(destino);
     });
-    return true;
   }
 
   /**
@@ -417,23 +438,29 @@ export class PatrolReportService {
     tenantId: string,
     patrolId: string,
     rutaCache: string,
-  ): Promise<{ rutaTemporal: string; stream: WriteStream }> {
+  ): Promise<EscritorCache> {
     await mkdir(join(this.raizEvidencia, tenantId, patrolId), { recursive: true });
     const rutaTemporal = `${rutaCache}.tmp-${randomUUID()}`;
-    return { rutaTemporal, stream: createWriteStream(rutaTemporal) };
+    const stream = createWriteStream(rutaTemporal, { flags: 'wx', mode: 0o600 });
+    // open y write pueden fallar mientras todavía se dibujan las fotos. Escuchar
+    // desde el primer instante, sin dejar un rechazo pendiente hasta el final.
+    const finalizacion = finished(stream, { cleanup: true }).then(
+      () => undefined,
+      (error: Error) => error,
+    );
+    return { rutaTemporal, stream, finalizacion };
   }
 
   /** Ronda exitosa: cierra el temporal y lo publica de un solo golpe. */
   private async confirmarEscritorCache(
-    escritor: { rutaTemporal: string; stream: WriteStream },
+    escritor: EscritorCache,
     rutaCache: string,
     patrolId: string,
   ): Promise<void> {
     try {
-      await new Promise<void>((resolve, reject) => {
-        escritor.stream.on('error', reject);
-        escritor.stream.end(resolve);
-      });
+      if (!escritor.stream.destroyed) escritor.stream.end();
+      const error = await escritor.finalizacion;
+      if (error) throw error;
       await rename(escritor.rutaTemporal, rutaCache);
     } catch (error) {
       this.logger.warn(
@@ -448,9 +475,10 @@ export class PatrolReportService {
   }
 
   /** El dibujo falló: el temporal no sirve, se descarta sin tocar la cache vigente. */
-  private descartarEscritorCache(escritor: { rutaTemporal: string; stream: WriteStream }): void {
+  private async descartarEscritorCache(escritor: EscritorCache): Promise<void> {
     escritor.stream.destroy();
-    void unlink(escritor.rutaTemporal).catch(() => undefined);
+    await escritor.finalizacion;
+    await unlink(escritor.rutaTemporal).catch(() => undefined);
   }
 
   /**
@@ -502,7 +530,7 @@ export class PatrolReportService {
     // La cache es oportunista, no obligatoria: si el volumen no tiene permiso
     // de escritura (o cualquier otro motivo), igual hay que servir el PDF. Por
     // eso abrir el escritor no puede tirar la descarga entera abajo.
-    let escritor: { rutaTemporal: string; stream: WriteStream } | null = null;
+    let escritor: EscritorCache | null = null;
     if (cerrada && rutaCache && tenantId) {
       try {
         escritor = await this.abrirEscritorCache(tenantId, modelo.patrolId, rutaCache);
@@ -532,7 +560,9 @@ export class PatrolReportService {
         fotosEnLinea: reglas.reportInlinePhotos,
         etiquetaConfidencial: reglas.reportConfidentialLabel,
         maxEntradasBitacora: reglas.reportTimelineMaxEntries,
-        onChunk: escritor ? (chunk: Buffer) => escritor.stream.write(chunk) : undefined,
+        onChunk: escritor ? (chunk: Buffer) => {
+          if (escritor.stream.writable) escritor.stream.write(chunk);
+        } : undefined,
         onEvidenciaFallida: (fotoId, motivo) => {
           // Log sin nombres ni ubicaciones de personas (regla 5 de CLAUDE.md).
           this.logger.warn(
@@ -546,11 +576,14 @@ export class PatrolReportService {
         },
       });
     } catch (error) {
-      if (escritor) this.descartarEscritorCache(escritor);
+      if (escritor) await this.descartarEscritorCache(escritor);
       throw error;
     }
 
-    if (escritor) {
+    if (escritor && resumen.fotosOmitidas > 0) {
+      // El archivo de la foto puede estar disponible en la siguiente consulta.
+      await this.descartarEscritorCache(escritor);
+    } else if (escritor) {
       await this.confirmarEscritorCache(escritor, rutaCache!, modelo.patrolId);
     }
 
