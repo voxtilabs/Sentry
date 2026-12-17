@@ -557,6 +557,7 @@ a { color: inherit; text-decoration: none; }
 .guardia-cola { margin-left: auto; border-radius: 99px; padding: .15rem .5rem; color: #0b1220; background: #d7f5e6; font-size: .9rem; font-weight: 800; }
 .guardia-cola.alerta { color: #3a2400; background: #ffd479; }
 .guardia-rechazos { display: grid; gap: .5rem; border: 2px solid #ff8f7a; border-radius: .7rem; padding: .7rem; color: white; background: #4a0d13; font-size: .95rem; }
+.guardia-rechazos-detalle > summary { cursor: pointer; padding-block: .5rem; color: var(--guardia-muted); font-size: .9rem; }
 .guardia-rechazos ul { margin: 0; padding-left: 1.1rem; line-height: 1.5; }
 
 .guardia-cabecera { margin-bottom: .8rem; padding: .1rem .15rem; }
@@ -573,6 +574,7 @@ a { color: inherit; text-decoration: none; }
 .guardia-destino { margin: .25rem 0 .6rem; color: var(--guardia-ink); font-size: clamp(1.9rem, 7vw, 2.8rem); letter-spacing: -.03em; line-height: 1.08; }
 .guardia-nota { margin: .4rem 0; color: var(--guardia-muted); font-size: 1rem; line-height: 1.5; }
 .guardia-anuncio { margin: .7rem 0 0; min-height: 1.5rem; color: var(--guardia-ink); font-size: 1.05rem; font-weight: 700; line-height: 1.45; }
+.guardia-ronda .guardia-anuncio:empty { margin: 0; min-height: 0; }
 .guardia-anuncio-alerta { min-height: 0; border-left: .35rem solid var(--guardia-ambar); padding: .6rem .7rem; color: #3a2400; background: #fff4dc; }
 .guardia-aviso { margin: .7rem 0 0; border-left: .35rem solid var(--guardia-ambar); padding: .6rem .7rem; color: #3a2400; background: #fff4dc; font-size: 1rem; line-height: 1.45; }
 .guardia-error { margin: .7rem 0 0; border-left: .35rem solid var(--guardia-rojo); padding: .6rem .7rem; color: #5c0710; background: #ffeced; font-size: 1.05rem; font-weight: 700; line-height: 1.45; }
@@ -1500,6 +1502,12 @@ a.stats-boton { display: inline-flex; align-items: center; }
 
 .site-guard-code code { margin-inline-start: .3rem; font-weight: 700; letter-spacing: .04em; color: var(--ink); }
 
+/* La puerta de consentimiento intercala su aviso entre la ronda y las visitas. */
+.guard-entrance { display: flex; flex-direction: column; min-width: 0; }
+.guard-entrance > .guard-visits-button { order: -1; }
+.guard-entrance:has(.empty-assignment, .guard-focus-card) > .guard-visits-button { order: 0; }
+.guard-entrance:has(.empty-assignment, .guard-focus-card) > #consentimiento { order: 1; }
+.guard-entrance > #consentimiento { margin-top: 1rem; }
 /* Inicio de turno. El recinto identifica la ronda, sin repetirlo en el botón. */
 .dashboard-shell[data-role="GUARDIA"] .guard-visits-button,
 .dashboard-shell[data-role="GUARDIA"] .empty-assignment:has(.ronda-voluntaria) {
@@ -1539,7 +1547,7 @@ a.stats-boton { display: inline-flex; align-items: center; }
   color: var(--guardia-azul);
   border: 1px solid currentColor;
 }
-.dashboard-shell[data-role="GUARDIA"] .empty-assignment:has(.ronda-voluntaria) + .guard-visits-button {
+.dashboard-shell[data-role="GUARDIA"] .empty-assignment:has(.ronda-voluntaria) ~ .guard-visits-button {
   width: calc(min(100%, 52rem) - 2rem - 2px);
   margin: .65rem calc(1rem + 1px) 1rem;
 }
@@ -1547,7 +1555,7 @@ a.stats-boton { display: inline-flex; align-items: center; }
   .dashboard-shell[data-role="GUARDIA"] .empty-assignment:has(.ronda-voluntaria) {
     border: 0; padding: .5rem 0 0; background: transparent;
   }
-  .dashboard-shell[data-role="GUARDIA"] .empty-assignment:has(.ronda-voluntaria) + .guard-visits-button {
+  .dashboard-shell[data-role="GUARDIA"] .empty-assignment:has(.ronda-voluntaria) ~ .guard-visits-button {
     width: 100%; margin: .65rem 0 1rem;
   }
   .dashboard-shell[data-role="GUARDIA"] .guard-route-note { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
@@ -1560,6 +1568,9 @@ html:has(.guardia-nav-inferior) { scroll-padding-bottom: calc(7.5rem + env(safe-
   line-height: 1.2;
 }
 @media (max-width: 768px) {
+  .dashboard-shell[data-role="GUARDIA"] .guardia-cabecera .guardia-titulo { font-size: 1.22rem; overflow-wrap: anywhere; }
+  .dashboard-shell[data-role="GUARDIA"] .guardia-cabecera .guardia-eyebrow { font-size: .82rem; }
+  .dashboard-shell[data-role="GUARDIA"] .guardia-cabecera .guardia-turno { font-size: .86rem; }
   .dashboard-shell[data-role="GUARDIA"] .topbar { display: grid; grid-template-columns: minmax(0,1fr) auto; align-items: center; }
   .dashboard-shell[data-role="GUARDIA"] .topbar > div:first-child :is(.eyebrow,p) { display: none; }
   .dashboard-shell[data-role="GUARDIA"] .topbar h1 { font-size: 1.35rem; overflow-wrap: anywhere; }

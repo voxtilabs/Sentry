@@ -223,6 +223,7 @@ export interface SyncEstadoProps {
   zonaHoraria?: string;
   /** Recinto de la ronda, para resolver las reglas al nivel correcto de la cascada. */
   siteId?: string;
+  patrolId?: string;
   /** Reglas ya resueltas por el padre. Si no vienen, las pide este componente. */
   reglas?: ReglasSync;
   fotosGuardadas?: boolean;
@@ -234,6 +235,7 @@ export function SyncEstado({
   apiUrl,
   conexion,
   siteId,
+  patrolId,
   reglas,
   avisarAlSalir = true,
 }: SyncEstadoProps) {
@@ -366,6 +368,9 @@ export function SyncEstado({
 
   const minutosSinSubir = desde === null ? 0 : Math.floor((ahora - desde) / 60_000);
   const demorado = cola.pendientes > 0 && minutosSinSubir >= reglasActivas.esperaMaxMin;
+  const anteriores = Boolean(patrolId && cola.rechazadas.length && cola.rechazadas.every(
+    item => item.patrolId && item.patrolId !== patrolId,
+  ));
   if (enLinea && !demorado && !cola.rechazadas.length) return null;
 
   return (
@@ -376,7 +381,9 @@ export function SyncEstado({
         </p>
       ) : null}
       {cola.rechazadas.length ? (
-        <div className="guardia-rechazos" role="alert">
+        <details className="guardia-rechazos-detalle" open={!anteriores}>
+          <summary>{anteriores ? 'Avisos de rondas anteriores' : 'Registros que requieren atención'}</summary>
+          <div className="guardia-rechazos" role="alert">
           <strong>
             {cola.rechazadas.length === 1
               ? 'Una operación no se pudo registrar'
@@ -393,7 +400,8 @@ export function SyncEstado({
           <button className="guardia-boton-secundario" type="button" onClick={descartarRechazadas}>
             Entendido
           </button>
-        </div>
+          </div>
+        </details>
       ) : null}
     </div>
   );

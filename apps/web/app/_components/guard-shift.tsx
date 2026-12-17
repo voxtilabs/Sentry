@@ -1100,7 +1100,7 @@ function Ronda({
 
   return (
     <>
-      <SyncEstado apiUrl={apiUrl} conexion={puente.conexion} fotosGuardadas={fotosPorSubir > 0} />
+      <SyncEstado apiUrl={apiUrl} patrolId={patrol.id} conexion={puente.conexion} fotosGuardadas={fotosPorSubir > 0} />
 
       {puente.avisoUbicacion ? (
         <p className="guardia-anuncio guardia-anuncio-alerta" role="alert">
