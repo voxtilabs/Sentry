@@ -20,6 +20,13 @@ function service(query: jest.Mock, revokeAllSessions = jest.fn().mockResolvedVal
   };
 }
 
+it('rechaza el registro directo de QR sin permiso antes de reemplazar la etiqueta', async () => {
+  const query = jest.fn().mockResolvedValueOnce([{ id: 'point-1' }]).mockResolvedValueOnce([]);
+  const { admin } = service(query);
+  await expect(admin.registerTag('point-1', { uid: 'VXQ-EXAMPLE', tech: 'qr' })).rejects.toThrow('respaldo QR');
+  expect(query).toHaveBeenCalledTimes(2);
+});
+
 describe('AdminService usuarios', () => {
   it('edita nombre sin revocar sesiones cuando el rol no cambia', async () => {
     const query = jest.fn()

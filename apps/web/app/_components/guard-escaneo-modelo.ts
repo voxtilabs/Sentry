@@ -52,7 +52,7 @@ const SIN_ANTENA_CON_QR =
   'Este teléfono no tiene antena NFC. Marca cada punto con el código QR pegado en él: ' +
   'queda registrado como respaldo y tu supervisor lo ve así.';
 const SIN_ANTENA_QR_BLOQUEADO =
-  'Este teléfono no tiene antena NFC y tu empresa no permite el respaldo por QR. ' +
+  'Este teléfono no tiene antena NFC. ' +
   'Avisa a tu supervisor: necesitas otro teléfono para esta ronda.';
 const SIN_ANTENA_APP_ANTIGUA =
   'Este teléfono no tiene antena NFC. Actualiza SentryCore desde Google Play para ' +

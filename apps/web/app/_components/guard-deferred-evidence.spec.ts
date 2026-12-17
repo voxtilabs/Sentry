@@ -46,3 +46,17 @@ it('un fallo de IndexedDB no se disfraza de guardado durable en memoria', async 
   }
   expect(await leerFoto('foto')).toBeUndefined();
 });
+
+it('anticipa una foto de punto solo en su propia ronda y conserva la copia ante fallo', async () => {
+  await guardarFoto('id', new Blob(['img']), 'hora', 'scan', 'escaneo', 'ronda', {checkpointId:'punto'});
+  const origen = {patrolId:'ronda',checkpointId:'punto'};
+  const enviar = (datos: typeof origen) => subirFotoPersistida('/api','id','scan',datos);
+  expect(await enviar({...origen,patrolId:'otra'})).toBe(false);
+  expect(await enviar({...origen,checkpointId:'otro'})).toBe(false);
+  expect(subirFotoPunto).not.toHaveBeenCalled();
+  jest.mocked(subirFotoPunto).mockResolvedValueOnce(false).mockResolvedValueOnce(true);
+  expect(await enviar(origen)).toBe(false);
+  expect(await leerFoto('id')).toBeDefined();
+  expect(await enviar(origen)).toBe(true);
+  expect(await leerFoto('id')).toBeUndefined();
+});

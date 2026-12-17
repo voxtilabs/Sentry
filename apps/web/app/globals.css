@@ -1589,3 +1589,62 @@ html:has(.guardia-nav-inferior) { scroll-padding-bottom: calc(7.5rem + env(safe-
 .guardia-tarea-fotos .guardia-nota { margin: 0; }
 .guardia-tarea-fotos .guardia-nota:last-child { margin-top: .55rem; }
 .guardia-tarea .guardia-boton-enviar { width: 100%; }
+
+/* El WebView amplía solo el texto. El ancho de las columnas y los toques
+   deben seguir cabiendo con dos dígitos y etiquetas largas al 200 %. */
+@media (max-width: 768px) {
+  .dashboard-shell[data-role="GUARDIA"] {
+    grid-template-columns: minmax(0, 1fr);
+    overflow-wrap: anywhere;
+  }
+  .dashboard-shell[data-role="GUARDIA"] :is(.sidebar, .brand, .dashboard-content, .topbar-actions, .guardia-punto-cuerpo, .guardia-chip, .guardia-tarea-fotos, .guardia-puntos, .guardia-tareas-punto) {
+    min-width: 0;
+    max-width: 100%;
+  }
+  .dashboard-shell[data-role="GUARDIA"] :is(.guardia-punto-cuerpo, .guardia-puntos) {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .dashboard-shell[data-role="GUARDIA"] :is(.guardia-ronda, .guardia-resumen, .guardia-tareas-punto, .guardia-novedades, .guard-end-day, .guardia-foto-punto) button {
+    min-width: 0;
+    max-width: 100%;
+    white-space: normal;
+    overflow-wrap: anywhere;
+    height: auto;
+    line-height: 1.22;
+    padding-inline: .5rem;
+  }
+  .dashboard-shell[data-role="GUARDIA"] .guardia-chip { border-radius: .7rem; font-size: .85rem; }
+  .dashboard-shell[data-role="GUARDIA"] .guardia-punto { gap: .55rem; }
+  .dashboard-shell[data-role="GUARDIA"] .guardia-punto-orden { font-size: .95rem; letter-spacing: -.025em; }
+  .dashboard-shell[data-role="GUARDIA"] .guardia-punto-cuerpo strong { font-size: 1rem; }
+  .dashboard-shell[data-role="GUARDIA"] .guardia-cabecera .guardia-titulo { font-size: 1.06rem; line-height: 1.24; }
+  .dashboard-shell[data-role="GUARDIA"] .guardia-cabecera { margin-bottom: .65rem; }
+  .dashboard-shell[data-role="GUARDIA"] .guardia-ronda { padding: .75rem; }
+  .dashboard-shell[data-role="GUARDIA"] .guardia-progreso { font-size: .86rem; letter-spacing: .015em; }
+  .dashboard-shell[data-role="GUARDIA"] .guardia-destino { font-size: 1.5rem; line-height: 1.16; }
+  .dashboard-shell[data-role="GUARDIA"] .guardia-boton-escanear { font-size: 1.12rem; min-height: 3.65rem; margin-top: .65rem; }
+  .dashboard-shell[data-role="GUARDIA"] .guardia-boton-secundario { font-size: .96rem; }
+  .dashboard-shell[data-role="GUARDIA"] .guardia-anuncio { font-size: .94rem; line-height: 1.32; }
+  .dashboard-shell[data-role="GUARDIA"] .topbar h1 { font-size: 1.16rem; }
+  .dashboard-shell[data-role="GUARDIA"] .topbar .guard-end-day .secondary-button { padding: .45rem .5rem; }
+  .dashboard-shell[data-role="GUARDIA"] :is(.guardia-ronda, .guardia-tareas-punto) button { scroll-margin-block: 1rem 5rem; }
+}
+@media (max-width: 768px) {
+  /* El menú flotante tiene su propia zona táctil, incluso con el teclado abierto. */
+  .dashboard-shell[data-role="GUARDIA"]:has(.guardia-nav-inferior) {
+    min-height: 0;
+    height: calc(100dvh - 78px - env(safe-area-inset-bottom));
+    overflow-y: auto;
+    scroll-padding-block: .6rem;
+    background: #f2f2f7;
+  }
+  .dashboard-shell[data-role="GUARDIA"]:has(.guardia-nav-inferior) .dashboard-content { padding-bottom: 1rem; }
+  body:has(.dashboard-shell[data-role="GUARDIA"] .guardia-nav-inferior) { background: #f2f2f7; }
+  .dashboard-shell[data-role="GUARDIA"] .guardia-nav-inferior { bottom: calc(10px + env(safe-area-inset-bottom)); }
+}
+@media (max-width: 768px) {
+  .dashboard-shell[data-role="GUARDIA"] .guard-points-page .guard-checkpoints li { grid-template-columns: 2rem minmax(0, 1fr); row-gap: .2rem; }
+  .dashboard-shell[data-role="GUARDIA"] .guard-points-page .guard-checkpoints small { grid-column: 2; font-size: .78rem; }
+  .dashboard-shell[data-role="GUARDIA"] .topbar { display: flex; flex-wrap: wrap; }
+  .dashboard-shell[data-role="GUARDIA"] .topbar-actions { margin-inline-start: auto; }
+}

@@ -14,6 +14,6 @@ import { RulesService } from './rules.service';
   imports: [DatabaseModule, AuditWriterModule],
   controllers: [RulesController, PlatformRulesController],
   providers: [RulesLayersCache, RulesService, PlatformRulesService],
-  exports: [RulesService],
+  exports: [RulesService, RulesLayersCache],
 })
 export class RulesModule {}

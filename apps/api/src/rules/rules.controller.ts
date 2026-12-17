@@ -41,7 +41,7 @@ export class RulesController {
     return {
       roles: ROLES,
       platforms: ROLE_PLATFORMS,
-      patrolRules: DEFAULT_PATROL_RULES,
+      patrolRules: { ...DEFAULT_PATROL_RULES, allowQrFallback: false },
       featureFlags: DEFAULT_FEATURE_FLAGS,
       scopes: RULE_SCOPES,
       _nota:
@@ -63,7 +63,7 @@ export class RulesController {
   @SkipTenantContext()
   catalog() {
     return {
-      parameters: PATROL_RULE_LIST,
+      parameters: PATROL_RULE_LIST.filter(rule => rule.key !== 'allowQrFallback'),
       scopes: RULE_SCOPES,
       valueTypes: RULE_VALUE_TYPES,
       groups: RULE_GROUPS,

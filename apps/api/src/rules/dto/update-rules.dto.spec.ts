@@ -5,8 +5,12 @@ import { UpdateRulesPipe } from './update-rules.dto';
 describe('UpdateRulesPipe', () => {
   it('acepta un subconjunto valido de reglas', () => {
     expect(
-      new UpdateRulesPipe('tenant').transform({ complianceThreshold: 85, allowQrFallback: false }),
-    ).toEqual({ complianceThreshold: 85, allowQrFallback: false });
+      new UpdateRulesPipe('tenant').transform({ complianceThreshold: 85 }),
+    ).toEqual({ complianceThreshold: 85 });
+  });
+
+  it.each(['tenant', 'site', 'checkpoint', 'platform'] as const)('no permite autorizar QR desde %s', scope => {
+    expect(() => new UpdateRulesPipe(scope).transform({ allowQrFallback: true })).toThrow('respaldo QR');
   });
 
   it('un body vacio es valido: limpia los overrides de ese nivel', () => {

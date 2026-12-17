@@ -172,7 +172,7 @@ export function efectoDelDesenlace(
   nombrePunto: string,
 ): EfectoDelDesenlace {
   if (desenlace.clase === 'guardada_hasta_cierre') return { mantenerPanel: false, guardadaSinSubir: true,
-    anuncio: `La foto de ${nombrePunto} quedó guardada. Se enviará al terminar la ronda.` };
+    anuncio: `La foto de ${nombrePunto} quedó guardada.` };
   if (desenlace.clase === 'sin_subir') {
     // La captura ya quedó a salvo. Se avisa y se continúa automáticamente;
     // el reintento de la subida no requiere otro botón del guardia.

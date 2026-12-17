@@ -32,7 +32,7 @@ export function useTrazaEnVivo({
   // La cola vive en un ref: cada punto nuevo no tiene por que re-renderizar la
   // pantalla del guardia, que bastante hace dibujando la ronda.
   const cola = useRef<ColaDeTraza>(colaVacia());
-  const enviando = useRef(false);
+  const rondaDeCola = useRef(patrolId);
 
   /*
    * El puente entra por ref y el efecto depende de PRIMITIVAS. `useGuardBridge`
@@ -49,15 +49,21 @@ export function useTrazaEnVivo({
     if (!activa || !soportaTraza) return undefined;
     const puenteEstable = puenteRef.current;
 
+    if (rondaDeCola.current !== patrolId) {
+      cola.current = colaVacia();
+      rondaDeCola.current = patrolId;
+    }
+    // Un envío aún en tránsito al cambiar de ronda pertenece al efecto antiguo.
+    let enviando = false;
     let cancelado = false;
 
     async function subir() {
       // Un solo POST en vuelo: el shell emite por intervalo y un servidor
       // lento no debe apilar requests identicos.
-      if (enviando.current) return;
+      if (enviando || cancelado) return;
       const lote = loteParaEnviar(cola.current);
       if (lote.length === 0) return;
-      enviando.current = true;
+      enviando = true;
       try {
         const respuesta = await fetch(`${apiUrl}/geo/patrols/${patrolId}/track`, {
           method: 'POST',
@@ -65,6 +71,15 @@ export function useTrazaEnVivo({
           headers: { 'content-type': 'application/json' },
           body: JSON.stringify({ points: lote }),
         });
+        if (cancelado) return;
+        // GeoService.appendTrack solo devuelve 409 cuando la ronda ya no
+        // está en curso. En una pausa, reanudar crea un nuevo efecto.
+        if (respuesta.status === 409) {
+          cola.current = colaVacia();
+          desconectar();
+          puenteEstable.detenerTraza();
+          return;
+        }
         // 4xx = la politica hablando (consentimiento revocado, ventana
         // cerrada): el lote se descarta. 5xx = mala suerte: se conserva.
         const resultado = respuesta.ok
@@ -72,12 +87,12 @@ export function useTrazaEnVivo({
           : respuesta.status >= 500
             ? 'fallo-red'
             : 'rechazado';
-        if (!cancelado) cola.current = trasEnviar(cola.current, lote.length, resultado);
+        cola.current = trasEnviar(cola.current, lote.length, resultado);
       } catch {
         // Sin señal: la cola conserva todo y el proximo punto reintenta. Es la
         // regla 4 de CLAUDE.md — el guardia trabaja donde no hay señal.
       } finally {
-        enviando.current = false;
+        enviando = false;
       }
     }
 
@@ -120,14 +135,20 @@ export function useTrazaEnVivo({
     window.addEventListener('online',startIfAllowed);
 
     const baja = puenteEstable.alPuntoDeTraza((punto) => {
+      if (cancelado) return;
       cola.current = acumular(cola.current, punto);
       void subir();
     });
 
-    return () => {
+    function desconectar() {
       cancelado = true;
-      window.removeEventListener('online',startIfAllowed);
+      window.removeEventListener('online', startIfAllowed);
       baja();
+    }
+
+    return () => {
+      if (cancelado) return;
+      desconectar();
       puenteEstable.detenerTraza();
     };
   }, [activa, apiUrl, patrolId, soportaTraza]);

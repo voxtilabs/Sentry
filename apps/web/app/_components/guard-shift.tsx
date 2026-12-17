@@ -15,7 +15,7 @@ import { PanicoPanel } from './panico-panel';
 import { prepareOfflineScreen, rememberOfflineRound } from './guard-offline-session';
 import { SyncEstado } from './sync-estado';
 import { GuardBookHistory } from './guard-book';
-import { GuardBottomNav } from './guard-bottom-nav';
+import { GuardBottomNav, volverAlInicio } from './guard-bottom-nav';
 import { GuardEventForm } from './guard-event-form';
 import {
   enviarEscaneo,
@@ -30,7 +30,7 @@ import { incidenciaRonda, pasoRonda } from './guard-scan-trace';
 import { GuardTareasPunto } from './guard-tareas-punto';
 import { useRecuperarTareasGuardadas } from './guard-tareas-recuperacion';
 import { useTrazaEnVivo } from './use-guard-traza';
-import { sincronizarTareasGuardadas } from './guard-tareas-flujo';
+import { anticiparFotosDeTarea, sincronizarTareasGuardadas } from './guard-tareas-flujo';
 import {
   cargarEstadoTareas,
   cargarPlantillaTareas,
@@ -112,12 +112,7 @@ export interface GuardShiftData {
   shift?: { scheduledStartAt: string; scheduledEndAt: string };
   /** Presupuesto de la foto, resuelto por la API en la cascada del recinto. */
   photoBudget?: { targetBytes: number; maxBytes: number };
-  /**
-   * Regla `allowQrFallback` del recinto (#227). Si la API no la manda —portal
-   * nuevo contra API vieja, que dura lo que dura un deploy— se asume permitido:
-   * es el valor por omisión del catálogo y dejar al guardia sin ningún camino
-   * sería el peor de los dos errores posibles.
-   */
+  /** Solo se ofrece QR con autorización explícita del dueño de plataforma. */
   qrFallbackEnabled?: boolean;
   /**
    * Horario hábil del recinto y las reglas de foto, para que la pantalla decida
@@ -180,7 +175,7 @@ export function GuardShift({ data, apiUrl, offlineSnapshot=false, initialBook=fa
       shift={data.shift}
       offlineSnapshot={offlineSnapshot}
       initialBook={initialBook}
-      qrPermitido={data.qrFallbackEnabled !== false}
+      qrPermitido={data.qrFallbackEnabled === true}
       {...(data.photoBudget ? { presupuestoFoto: data.photoBudget } : {})}
       {...(data.photoPolicy ? { politicaFoto: data.photoPolicy } : {})}
     />
@@ -408,6 +403,48 @@ function Ronda({
   }, [patrol.id, patrol.status, patrol.closedAt, patrol.compliancePct, politicaFoto, puntos, offlineSnapshot]);
 
   useEffect(() => iniciarAutoSync(apiUrl), [apiUrl]);
+
+  // Solo el trabajo de red va en segundo plano. Cada captura ya se guardó
+  // localmente y ni la cámara ni la siguiente lectura esperan a la subida.
+  useEffect(() => {
+    if (!fotosPorSubir || tareas.patrolId !== patrol.id || tareas.envioSolicitado !== false) return;
+    let vivo = true;
+    let ocupado = false;
+    const anticipar = async () => {
+      if (!vivo || ocupado || !navigator.onLine) return;
+      ocupado = true;
+      try {
+        const ronda = cargarEstadoRonda(patrol.id);
+        await anticiparFotosDeTarea(apiUrl, patrol.id, ronda.puntos);
+        for (const foto of fotosLocales) {
+          if (!vivo) return;
+          if (foto.destino !== 'escaneo' || foto.patrolId !== patrol.id) continue;
+          if (!foto.checkpointId) continue;
+          const punto = ronda.puntos[foto.checkpointId];
+          if (!punto?.scanId || punto.clientScanId !== foto.clientEventId ||
+              (foto.serverId && foto.serverId !== punto.scanId)) continue;
+          const ok = await subirFotoPersistida(apiUrl, foto.clientEventId, punto.scanId, {patrolId: patrol.id, checkpointId:foto.checkpointId});
+          if (ok && vivo) {
+            actualizar(actual => marcarFotoPuntoSubida(actual, foto.clientEventId, true));
+            await refrescarFotosPendientes();
+          }
+        }
+      } catch { /* La cola durable conserva el archivo hasta recibir su comprobante. */ }
+      finally { ocupado = false; }
+    };
+    const lanzar = () => { void anticipar(); };
+    const inicio = window.setTimeout(lanzar, 450);
+    const timer = window.setInterval(lanzar, 20_000);
+    window.addEventListener('online', lanzar);
+    document.addEventListener('visibilitychange', lanzar);
+    return () => {
+      vivo = false;
+      window.clearInterval(timer);
+      window.clearTimeout(inicio);
+      window.removeEventListener('online', lanzar);
+      document.removeEventListener('visibilitychange', lanzar);
+    };
+  }, [actualizar, apiUrl, fotosLocales, fotosPorSubir, patrol.id, refrescarFotosPendientes, tareas.patrolId, tareas.cola, tareas.envioSolicitado]);
 
   const actualizarTareas = useCallback((siguiente: EstadoTareas) => {
     setTareas(siguiente);
@@ -649,7 +686,7 @@ function Ronda({
     escribirJson(`${CLAVE_SALTADOS}:${patrol.id}`, conEste);
     setErrorEscaneo(undefined);
     setAnuncio(
-      `${siguiente.name} queda pendiente para el final. Sigue con el punto que tienes delante.`,
+      `${siguiente.name} queda pendiente para el final.`,
     );
   }
   /*
@@ -686,7 +723,7 @@ function Ronda({
     if (puntoConTareas && !tareasEnPantalla && !fotoDePunto) {
       setPuntoConTareas(undefined);
       setVista(estado.cierre ? 'resumen' : 'ronda');
-      window.scrollTo({ top: 0, behavior: 'smooth' });
+      volverAlInicio({ top: 0, behavior: 'smooth' });
     }
   }, [puntoConTareas, tareasEnPantalla, estado.cierre, fotoDePunto]);
 
@@ -706,7 +743,7 @@ function Ronda({
 
   const cambiarVista = useCallback((siguienteVista: Vista) => {
     setVista(siguienteVista);
-    window.scrollTo({ top: 0, behavior: 'smooth' });
+    volverAlInicio({ top: 0, behavior: 'smooth' });
   }, []);
 
   /**
@@ -926,7 +963,7 @@ function Ronda({
     if (!tareasDelPuntoPorResponder(itemsTareas, tareas, punto.checkpointId).length) return;
     setPuntoConTareas(punto);
     setVista('ronda');
-    window.scrollTo({ top: 0, behavior: 'smooth' });
+    volverAlInicio({ top: 0, behavior: 'smooth' });
   }
 
   function pedirFotoDelPunto(pendiente: FotoDePunto, anuncioPropio?: string) {
@@ -934,7 +971,7 @@ function Ronda({
     setFotoPuntoGuardada(false);
     setFotoDePunto(pendiente);
     setVista('ronda');
-    window.scrollTo({ top: 0, behavior: 'smooth' });
+    volverAlInicio({ top: 0, behavior: 'smooth' });
     /*
      * El permiso de camara se pide justo aca, que es cuando el guardia va a
      * fotografiar el acceso y entiende para que se lo piden.
@@ -1117,14 +1154,6 @@ function Ronda({
         </p>
       ) : null}
 
-      {fotosPorSubir > 0 ? (
-        <p className="guardia-anuncio" role="status" aria-live="polite">
-          {fotosPorSubir === 1
-            ? 'Queda 1 foto por subir. Las de la ronda se envían al terminar.'
-            : `Quedan ${fotosPorSubir} fotos por subir. Las de la ronda se envían al terminar.`}
-        </p>
-      ) : null}
-
       {/*
         * Ronda PAUSADA (#231). El aviso va arriba de todo y es imposible de
         * pasar por alto: mientras esta pausada NO se registra por donde va el
@@ -1153,13 +1182,11 @@ function Ronda({
       ) : null}
 
       <section className="guardia-cabecera">
-        <p className="guardia-eyebrow">Ronda en {patrol.siteName}</p>
-        <h1 className="guardia-titulo">{patrol.routeName}</h1>
-        {/*
-          * En un recorrido libre la ventana y la duracion estimada no
-          * significan nada: dura lo que el guardia decida. Decir "60 min
-          * estimados" ahi seria inventarle un plazo que nadie le puso.
-          */}
+        <h2 className="guardia-titulo">
+          {patrol.siteName}
+          {!(` ${patrol.siteName.trim()}`).toLocaleLowerCase('es').endsWith(` ${patrol.routeName.trim()}`.toLocaleLowerCase('es'))
+            && patrol.routeName.trim() && <> · {patrol.routeName}</>}
+        </h2>
         {patrol.isFreeRoam ? (
           <p className="guardia-turno">
             Empezaste a las {hora.format(new Date(shift.scheduledStartAt))}. Se registra por
@@ -1168,8 +1195,7 @@ function Ronda({
         ) : (
           <p className="guardia-turno">
             Ronda {hora.format(new Date(shift.scheduledStartAt))} a{' '}
-            {hora.format(new Date(shift.scheduledEndAt))} · {patrol.estimatedDurationMin} min
-            estimados
+            {hora.format(new Date(shift.scheduledEndAt))}
           </p>
         )}
 

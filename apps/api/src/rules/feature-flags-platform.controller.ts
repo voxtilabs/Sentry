@@ -7,6 +7,7 @@ import { SkipTenantContext } from '../database/tenant-context/skip-tenant-contex
 import { FeatureFlagsPlatformService } from './feature-flags-platform.service';
 import {
   FeatureTenantIdParam,
+  UpdateTenantQrDto,
   PlanKeyParam,
   UpdateFeatureFlagsPipe,
   type UpdateFeatureFlagsDto,
@@ -52,6 +53,16 @@ export class FeatureFlagsPlatformController {
   @Permissions('platform:tenants:manage')
   tenantFeatures(@Req() request: Autenticado, @Param() params: FeatureTenantIdParam) {
     return this.features.tenantFeatures(request.user.sub, params.tenantId);
+  }
+
+  @Put('tenants/:tenantId/qr')
+  @Permissions('platform:tenants:manage')
+  updateTenantQr(
+    @Req() request: Autenticado,
+    @Param() params: FeatureTenantIdParam,
+    @Body() input: UpdateTenantQrDto,
+  ) {
+    return this.features.setTenantQr(request.user.sub, params.tenantId, input.enabled);
   }
 
   /**

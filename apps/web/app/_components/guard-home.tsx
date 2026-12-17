@@ -6,7 +6,7 @@ import { useRouter } from 'next/navigation';
 
 import { forgetOfflineRound, prepareOfflineScreen } from './guard-offline-session';
 import { DivulgacionUbicacion } from './divulgacion-ubicacion';
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState, useTransition } from 'react';
 
 import type { CheckpointKind } from '@sentrycore/shared';
 
@@ -53,12 +53,7 @@ export interface GuardHomeData {
 
   /** Presupuesto de compresion de foto, resuelto por la API en la cascada del recinto. */
   photoBudget?: { targetBytes: number; maxBytes: number };
-  /**
-   * Regla `allowQrFallback` del recinto (#227). Opcional: un portal nuevo contra
-   * una API todavia sin desplegar no la recibe, y ahi se asume permitida —es el
-   * valor por omision del catalogo—, porque dejar al guardia sin ningun camino
-   * es peor que ofrecerle uno que la API podria rechazar.
-   */
+  /** Solo se ofrece QR con autorización explícita del dueño de plataforma. */
   qrFallbackEnabled?: boolean;
   /**
    * Horario habil del recinto y reglas de foto. Viaja hasta GuardShift, que es
@@ -123,7 +118,10 @@ export function GuardHome({ data, apiUrl }: { data: GuardHomeData; apiUrl: strin
   const recintoElegido = data.assignedSites?.find((site) => site.id === data.selectedSiteId);
   const rutasVoluntarias = (data.voluntaryRoutes ?? []).filter((ruta) => ruta.siteId === recintoElegido?.id);
   const [rutaElegida, setRutaElegida] = useState<string>('');
-  const [iniciandoVoluntaria, setIniciandoVoluntaria] = useState(false);
+  const inicioEnCurso = useRef(false);
+  const [enviandoInicio, setIniciandoVoluntaria] = useState(false);
+  const [recargando, actualizarTurno] = useTransition();
+  const iniciandoVoluntaria = enviandoInicio || recargando;
   const [errorVoluntaria, setErrorVoluntaria] = useState<string>();
 
   /**
@@ -135,6 +133,8 @@ export function GuardHome({ data, apiUrl }: { data: GuardHomeData; apiUrl: strin
    * en vez de mezclarla con las programadas.
    */
   async function iniciarRondaVoluntaria(routeId: string) {
+    if (inicioEnCurso.current || recargando) return;
+    inicioEnCurso.current = true;
     setIniciandoVoluntaria(true);
     setErrorVoluntaria(undefined);
     try {
@@ -146,15 +146,16 @@ export function GuardHome({ data, apiUrl }: { data: GuardHomeData; apiUrl: strin
         const cuerpo = (await respuesta.json().catch(() => null)) as { message?: string } | null;
         throw new Error(cuerpo?.message ?? 'No pudimos iniciar la ronda voluntaria');
       }
-      router.refresh();
+      actualizarTurno(() => router.refresh());
     } catch (e) {
       if (e instanceof Error && e.name === 'TimeoutError') {
-        router.refresh();
+        actualizarTurno(() => router.refresh());
         setErrorVoluntaria('No pudimos confirmar el inicio. Revisa tu conexión.');
         return;
       }
       setErrorVoluntaria(e instanceof Error ? e.message : 'No pudimos iniciar la ronda voluntaria');
     } finally {
+      inicioEnCurso.current = false;
       setIniciandoVoluntaria(false);
     }
   }

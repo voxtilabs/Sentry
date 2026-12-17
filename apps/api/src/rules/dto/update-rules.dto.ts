@@ -36,6 +36,10 @@ export class UpdateRulesPipe implements PipeTransform<unknown, UpdateRulesDto> {
       );
     }
 
+    if ('allowQrFallback' in result.data) {
+      throw new BadRequestException('Solo la plataforma puede habilitar el respaldo QR por empresa.');
+    }
+
     const fueraDeNivel = Object.keys(result.data).filter(
       (key) => !isRuleAllowedAtScope(key as keyof PatrolRules, this.scope),
     );

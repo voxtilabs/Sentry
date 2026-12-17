@@ -385,6 +385,29 @@ describe('GuardService.registerScan', () => {
     ...extra,
   });
 
+  it.each(['qr', 'nfc'])('sin permiso de plataforma no registra QR ni declarado como %s', async method => {
+    const manager = { query: jest.fn().mockResolvedValueOnce([PATROL])
+      .mockResolvedValueOnce([{ tag_tech: 'qr', checkpoint_id: 'cp-1' }]) };
+    const reglas = { effective: async () => patrolRulesSchema.parse({ allowQrFallback: false }) } as unknown as RulesService;
+    const service = new GuardService({ manager } as unknown as TenantContextService,
+      sinCorreo(), reglas, sinEscalamiento(), sinPuertaGps(), sinEnvioInforme());
+    await expect(service.registerScan('patrol-id', 'guard-id', dto({method}))).rejects.toThrow(ForbiddenException);
+    expect(manager.query.mock.calls.some(([sql]) => /INSERT INTO scans/.test(sql))).toBe(false);
+  });
+
+  it('admite una etiqueta QR con permiso explícito', async () => {
+    const manager = { query: jest.fn().mockResolvedValueOnce([PATROL])
+      .mockResolvedValueOnce([{ tag_id: 'tag', tag_tech: 'qr', checkpoint_id: 'cp-1', checkpoint_name: 'Acceso',
+        kind: 'normal', latitude: null, longitude: null, is_closing_point: false }])
+      .mockResolvedValueOnce([]).mockResolvedValueOnce([{ id: 'scan-id' }])
+      .mockResolvedValueOnce([{ checkpoint_id: 'cp-1', anomalies: [] }]) };
+    const reglas = { effective: async () => patrolRulesSchema.parse({ allowQrFallback: true }) } as unknown as RulesService;
+    const service = new GuardService({ manager } as unknown as TenantContextService,
+      sinCorreo(), reglas, sinEscalamiento(), sinPuertaGps(), sinEnvioInforme());
+    await expect(service.registerScan('patrol-id', 'guard-id', dto({method:'qr'})))
+      .resolves.toMatchObject({scanId:'scan-id',progress:{scanned:1}});
+  });
+
   it('reconoce el escaneo original al reenviarlo por la ruta directa después del cierre', async () => {
     const manager = { query: jest.fn()
       .mockResolvedValueOnce([{ ...PATROL, status: 'completada', compliance_pct: '100' }])

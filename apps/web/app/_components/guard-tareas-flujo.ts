@@ -138,11 +138,55 @@ export function sincronizarTareas(apiUrl: string, estado: EstadoTareas): Promise
 
 const sincronizaciones = new Map<string, Promise<EstadoTareas>>();
 
+/**
+ * Anticipa únicamente las fotos de tareas confirmadas, de dos en dos.
+ * La respuesta y el borrado del archivo esperan al cierre. Un recibo queda
+ * también en IndexedDB por si se bloquea el equipo antes de actualizar la UI.
+ */
+export async function anticiparFotosDeTarea(apiUrl: string, patrolId: string,
+  registros: Parameters<typeof adoptarFotosDeTareas>[2]): Promise<void> {
+  if (sincronizaciones.has(patrolId)) return;
+  const base = cargarEstadoTareas(patrolId);
+  if (base.envioSolicitado !== false) return;
+  const paraSubir = { ...base, borradores: {}, cola: base.cola.filter(r => r.estado === 'pendiente') };
+  const fotos = fotosDeTareaAdoptables(paraSubir, registros);
+  if (!fotos.length) return;
+  const puntos = new Map(paraSubir.cola.flatMap(r =>
+    (r.fotos ?? []).map(f => [f.clientPhotoId, r.checkpointId ?? undefined] as const)));
+  const enviar = async () => {
+    let actual = base;
+    // Liberar la vía de cierre en cuanto termine la pareja en curso.
+    for (let i = 0; i < fotos.length; i += 2) {
+      if (cargarEstadoTareas(patrolId).envioSolicitado !== false) break;
+      const recibos = await Promise.all(fotos.slice(i, i + 2).map(async ({ clientPhotoId, scanId }) => {
+        const { photoId } = await subirFotoDeTareaGuardada(apiUrl, clientPhotoId, scanId, puntos.get(clientPhotoId));
+        return { clientPhotoId, photoId };
+      }));
+      if (recibos.some(r => r.photoId)) {
+        actual = await modificarEstadoTareas(patrolId, reciente => {
+          for (const {clientPhotoId, photoId} of recibos) {
+            if (photoId) reciente = anotarFotoDeTarea(reciente, clientPhotoId, photoId);
+          }
+          return reciente;
+        });
+      }
+      if (recibos.some(r => !r.photoId)) break;
+    }
+    return actual;
+  };
+  const trabajo = enviar().finally(() => sincronizaciones.delete(patrolId));
+  sincronizaciones.set(patrolId, trabajo);
+  await trabajo;
+}
+
 /** Un solo envío por ronda. Relee lo capturado durante la red antes de persistir. */
 export function sincronizarTareasGuardadas(apiUrl: string, patrolId: string,
   registros: Parameters<typeof adoptarFotosDeTareas>[2]): Promise<EstadoTareas> {
   const enCurso = sincronizaciones.get(patrolId);
-  if (enCurso) return enCurso.then(() => sincronizarTareasGuardadas(apiUrl, patrolId, registros));
+  if (enCurso) return enCurso.then(
+    () => sincronizarTareasGuardadas(apiUrl, patrolId, registros),
+    () => sincronizarTareasGuardadas(apiUrl, patrolId, registros),
+  );
   const promesa = (async () => {
     await rehidratarTareasDurables();
     const base = cargarEstadoTareas(patrolId);

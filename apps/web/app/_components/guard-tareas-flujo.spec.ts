@@ -1,6 +1,6 @@
 import * as almacen from './guard-photo-store';
 import { guardarFoto, leerFoto, _reiniciarMemoria, anotarReciboFotoTarea, listarFotosDeTarea, listarPendientes } from './guard-photo-store';
-import { adoptarFotosDeTareas, sincronizarTareasGuardadas } from './guard-tareas-flujo';
+import { adoptarFotosDeTareas, anticiparFotosDeTarea, sincronizarTareasGuardadas } from './guard-tareas-flujo';
 import { subirFotoDeTarea, enviarRespuestasDeTareas } from './guard-outbox';
 import { cargarEstadoTareas, guardarEstadoTareas, responderTarea, estadoTareasInicial, _reiniciarTareasDurables,
   rehidratarTareasDurables, recuperarCapturasTareas, modificarEstadoTareas, type ItemTarea } from './guard-tareas-modelo';
@@ -55,7 +55,29 @@ async function guardarDosFotos() {
   } });
 }
 describe('fotos y cola de tareas al finalizar sin pérdida de evidencia', () => {
-  it('no sube durante la ronda ni después de reabrir; el término libera el lote durable', async () => {
+  it('anticipa solo fotos confirmadas y conserva los recibos aunque se reinicie antes del cierre', async () => {
+    await guardarDosFotos();
+    await modificarEstadoTareas('ronda', e => ({...e, envioSolicitado:false}));
+    await anticiparFotosDeTarea('/api', 'ronda', registros);
+    expect(subir).not.toHaveBeenCalled();
+    await modificarEstadoTareas('ronda', e => responderTarea(e, {item:tarea, value:'si',
+      respondidaAt:'ahora', clientScanId:'cliente-scan', fotos:e.borradores!.tarea!.fotos}));
+    await anticiparFotosDeTarea('/api', 'ronda', {});
+    expect(subir).not.toHaveBeenCalled();
+    subir.mockResolvedValueOnce({ok:false});
+    await Promise.all([anticiparFotosDeTarea('/api','ronda',registros), anticiparFotosDeTarea('/api','ronda',registros)]);
+    expect(subir).toHaveBeenCalledTimes(2);
+    expect(enviar).not.toHaveBeenCalled();
+    expect(await leerFoto('foto-2')).toBeDefined();
+    _reiniciarTareasDurables();
+    await rehidratarTareasDurables();
+    await modificarEstadoTareas('ronda', e => ({...e, envioSolicitado:true}));
+    await sincronizarTareasGuardadas('/api','ronda',registros);
+    expect(subir).toHaveBeenCalledTimes(3);
+    expect(enviar).toHaveBeenCalledWith('/api','ronda',[{itemId:'tarea',value:'si',photoIds:['foto-1','foto-2']}]);
+    expect(await listarPendientes()).toEqual([]);
+  });
+  it('la sincronización normal sin precarga espera al cierre para enviar el lote durable', async () => {
     await guardarDosFotos();
     await modificarEstadoTareas('ronda', (e) => ({ ...e, envioSolicitado: false }));
     const actual = cargarEstadoTareas('ronda');

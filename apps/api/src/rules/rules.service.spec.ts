@@ -8,7 +8,7 @@ import type { TenantContextService } from '../database/tenant-context/tenant-con
 import { requestLogContext } from '../observability/request-context';
 import { RULES_CACHE_TTL_MS, RulesLayersCache } from './rules-layers.cache';
 
-const DEFAULTS = patrolRulesSchema.parse({});
+const DEFAULTS = patrolRulesSchema.parse({ allowQrFallback: false });
 
 /** Filas tal como las devuelve la consulta de cascada: una por nivel con fila. */
 type Capa = { scope: string; overrides: unknown };
@@ -53,6 +53,19 @@ afterEach(() => {
 });
 
 describe('RulesService.effective', () => {
+  it.each([false, true, 'true', 1, null])('el permiso QR exige un booleano de plataforma, valor recibido %p', async grant => {
+    const query = capas(
+      { scope: 'qrGrant', overrides: grant },
+      ...['platform', 'tenant', 'site', 'checkpoint'].map(scope => ({
+        scope, overrides: { allowQrFallback: grant !== true },
+      })),
+    );
+    const result = await servicio(query).adminView();
+    expect(result.effective.allowQrFallback).toBe(grant === true);
+    expect(result.editable.some(item => item.key === 'allowQrFallback')).toBe(false);
+    expect(result.overrides).not.toHaveProperty('allowQrFallback');
+  });
+
   it('sin ninguna fila opera con los defaults del producto', async () => {
     const query = capas();
     await expect(servicio(query).effective()).resolves.toEqual(DEFAULTS);
