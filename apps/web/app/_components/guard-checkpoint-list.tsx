@@ -238,10 +238,11 @@ export function GuardCheckpointList({
         <button
           className="guardia-boton-secundario ancho dejar-para-despues"
           type="button"
+          aria-label={`Posponer punto · ${siguiente.name}`}
           onClick={onDejarParaDespues}
           disabled={ocupado}
         >
-          Dejar {siguiente.name} para después
+          Posponer
         </button>
       ) : null}
 

@@ -1192,13 +1192,7 @@ function Ronda({
             Empezaste a las {hora.format(new Date(shift.scheduledStartAt))}. Se registra por
             dónde vas hasta que lo cierres.
           </p>
-        ) : (
-          <p className="guardia-turno">
-            Ronda {hora.format(new Date(shift.scheduledStartAt))} a{' '}
-            {hora.format(new Date(shift.scheduledEndAt))}
-          </p>
-        )}
-
+        ) : null}
       </section>
 
       <GuardBottomNav items={[
