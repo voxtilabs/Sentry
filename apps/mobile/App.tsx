@@ -368,7 +368,7 @@ function AppShell({ portal }: { portal: URL }) {
         }}
         onRenderProcessGone={({ nativeEvent }) => {
           if (!recuperacion.actual(generacion)) return;
-          puente.cerrarLecturaDocumento();
+          puente.detener();
           void reportarCaida(new Error(nativeEvent.didCrash
             ? 'WebViewRendererCrash' : 'WebViewRendererKilled'),
           { fatal: false, apiUrl: portal.origin }).catch(() => undefined);

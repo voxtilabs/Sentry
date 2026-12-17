@@ -22,9 +22,17 @@ export async function resolverCamara(
    */
   siNoSePudoSaber: boolean,
 ): Promise<boolean> {
+  let limite: ReturnType<typeof setTimeout> | undefined;
   try {
-    return await consultar();
+    return await Promise.race([
+      consultar(),
+      new Promise<boolean>(resolve => {
+        limite = setTimeout(() => resolve(siNoSePudoSaber), 800);
+      }),
+    ]);
   } catch {
     return siNoSePudoSaber;
+  } finally {
+    clearTimeout(limite);
   }
 }

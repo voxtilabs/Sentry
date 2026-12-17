@@ -60,6 +60,7 @@ interface PuenteInyectado {
   readonly soportados: readonly number[];
   readonly appVersion: string;
   readonly cancelacionNfcPorId?: boolean;
+  readonly reconsultaNfcSegura?: boolean;
   enviar(json: string): void;
   suscribir(fn: (json: string) => void): () => void;
 }
@@ -101,7 +102,7 @@ export interface ClientePuente {
   readonly escanearOcr: (kind: 'identity' | 'plate') => Promise<ResultadoOcrPayload>;
   readonly cancelarOcr: () => void;
   /** Hace el saludo y resuelve el veredicto de compatibilidad. */
-  readonly conectar: () => Promise<EstadoPuente>;
+  readonly conectar: (opciones?: { readonly timeoutMs?: number }) => Promise<EstadoPuente>;
   readonly escanearNfc: (opciones?: {
     readonly timeoutMs?: number;
     readonly titulo?: string;
@@ -248,7 +249,7 @@ export function crearClientePuente(): ClientePuente {
   }
 
   return {
-    conectar: async () => {
+    conectar: async (opciones) => {
       let puente = puenteInyectado();
       if (puente === undefined && typeof window !== 'undefined') {
         // Espera activa breve para absorber desfases de inyección en el WebView
@@ -278,7 +279,7 @@ export function crearClientePuente(): ClientePuente {
       const respuesta = await pedir(
         'hello',
         { portalBuild: PORTAL_BUILD, requiere: REQUISITO_PORTAL },
-        MS_ESPERA_DEFECTO,
+        opciones?.timeoutMs ?? MS_ESPERA_DEFECTO,
       );
       if (respuesta.type === 'ready') {
         return { clase: 'listo' as const, info: respuesta.payload };

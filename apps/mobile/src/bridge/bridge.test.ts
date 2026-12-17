@@ -461,3 +461,35 @@ test('un portal anterior aún puede cancelar el escaneo activo sin replyTo', asy
   await esperarMensajes();
   puente.detener();
 });
+
+test('volver a consultar NFC conserva los comandos activos y un motor cerrado invalida el saludo tardío', async () => {
+  let consultas = 0, detenerTraza = 0;
+  let continuar!: () => void;
+  const { puente, inyectados, escaneos } = setup({
+    detenerTraza: () => { detenerTraza++; },
+    capacidades: async () => {
+      if (++consultas === 2) await new Promise<void>(resolve => { continuar = resolve; });
+      return { tieneNfc: true, nfcActivado: true, tieneCamara: true, nivelApiAndroid: 35 };
+    },
+  });
+  const saludar = () => puente.alRecibirMensaje(evento(
+    armarSobre('hello', { portalBuild: 'test', requiere: { major: 1, minMinor: 0 } }),
+  ));
+  saludar();
+  await esperarMensajes();
+  saludar();
+  puente.alRecibirMensaje(evento(armarSobre('nfc.scan.start', { timeoutMs: 10_000 })));
+  await esperarMensajes();
+  assert.equal(escaneos(), 1);
+  puente.detener();
+  continuar();
+  await esperarMensajes();
+  puente.alRecibirMensaje(evento(armarSobre('nfc.scan.start', { timeoutMs: 10_000 })));
+  await esperarMensajes();
+  assert.equal(escaneos(), 1);
+  assert.equal(detenerTraza, 1);
+  assert.equal(inyectados.filter(texto => texto.includes('ready')).length, 1);
+  saludar();
+  await esperarMensajes();
+  assert.equal(inyectados.filter(texto => texto.includes('ready')).length, 2);
+});

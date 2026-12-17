@@ -85,7 +85,7 @@ function montar(t: TestContext, conRed = false, login?: ReturnType<typeof crearE
     'react-native': { AppState, Text: 'Text', StyleSheet: { create: Object }, useWindowDimensions: () => ({ fontScale: 2 }) },
     './src/geo/reference-native': { stopReference() {} },
     './package.json': { default: { version: 'test' } },
-    './src/bridge': { crearPuenteNativo: () => ({ guionPrevio: '', detener() {}, notificarConexion() {}, cerrarLecturaDocumento: () => { cierres++; } }) },
+    './src/bridge': { crearPuenteNativo: () => ({ guionPrevio: '', detener() { cierres++; }, notificarConexion() {}, cerrarLecturaDocumento: () => { cierres++; } }) },
     './src/bridge/default-handlers': { normalizarConexion: (estado: typeof red) => ({ enLinea: estado.isConnected }) },
     './src/nfc/handlers': { crearManejadoresNfc: () => ({ cancelarEscaneo: () => { cancelaciones++; } }) },
     './src/nfc/login-nfc-listener': {
@@ -237,7 +237,7 @@ test('502 seguido de onPageFinished permite abrir la copia local una vez, sin co
   assert.equal(fetch.mock.callCount(), 0);
 });
 
-test('un motor cerrado libera NFC y se recrea una vez incluso sin señal. El segundo fallo se detiene', async t => {
+test('un motor cerrado libera NFC y se recrea una vez incluso sin señal. Tras otro fallo espera un minuto', async t => {
   const fetch = t.mock.method(globalThis, 'fetch', async () => respuesta);
   const app = montar(t);
   const original = app.render().vista;
@@ -248,13 +248,18 @@ test('un motor cerrado libera NFC y se recrea una vez incluso sin señal. El seg
   assert.equal(recuperado.key, 1);
   assert.equal(app.estado().cierres, 1);
   recuperado.onRenderProcessGone({ nativeEvent: { didCrash: true } });
-  t.mock.timers.tick(150_000);
+  t.mock.timers.tick(59_999);
   await turno();
   assert.equal(app.render().vista.key, 1);
   assert.equal(app.estado().cierres, 2);
   assert.deepEqual(app.estado().reportes, ['WebViewRendererKilled', 'WebViewRendererCrash']);
   assert.equal(fetch.mock.callCount(), 0);
   assert.match(app.render().textos, /Reintentar/);
+  t.mock.timers.tick(1);
+  assert.equal(app.render().vista.key, 2);
+  app.render().vista.onLoad(carga);
+  t.mock.timers.tick(120);
+  assert.equal(app.render().textos, '');
 });
 
 test('los errores de API y recursos y los cambios de red no reabren un formulario operativo', async t => {

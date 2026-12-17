@@ -76,3 +76,33 @@ test('cerrar mientras Android consulta el permiso cancela también ese inicio', 
   sampler.detenerTraza();
   assert.equal(watched, false);
 });
+
+test('una suscripción pendiente no frena la primera posición ni una ronda nueva', async () => {
+  location.getForegroundPermissionsAsync = async () => ({ status: 'granted' });
+  let liberar!: (value: { remove: () => undefined }) => void;
+  let retirado = 0;
+  location.watchPositionAsync = () => new Promise(resolve => { liberar = resolve; });
+  location.getCurrentPositionAsync = async () => fix();
+  const puntos: unknown[] = [];
+  await sampler.iniciarTraza({intervalSeconds: 15}, muestra => puntos.push(muestra));
+  await flush();
+  assert.equal(puntos.length, 1);
+  sampler.detenerTraza();
+  liberar({ remove: () => { retirado++; } });
+  await flush();
+  assert.equal(retirado, 1);
+});
+
+test('una medición colgada de la ronda anterior no bloquea el inicio de otra', async () => {
+  location.watchPositionAsync = async () => ({ remove: () => undefined });
+  let anterior!: (f: Fix) => void;
+  location.getCurrentPositionAsync = () => new Promise(resolve => { anterior = resolve; });
+  const puntos: string[] = [];
+  await sampler.iniciarTraza({intervalSeconds: 15}, () => puntos.push('anterior'));
+  location.getCurrentPositionAsync = async () => fix();
+  await sampler.iniciarTraza({intervalSeconds: 15}, () => puntos.push('actual'));
+  anterior(fix());
+  await flush();
+  sampler.detenerTraza();
+  assert.deepEqual(puntos, ['actual']);
+});

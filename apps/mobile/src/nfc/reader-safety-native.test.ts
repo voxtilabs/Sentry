@@ -89,3 +89,52 @@ test('al escanear Android reinicia el sondeo sin soltar el primer plano ni tocar
   assert.doesNotMatch(request, /disableReaderMode|unregisterTagEvent/);
   assert.throws(() => patchNfcManagerJava(patched.replace('true, true);\n                }\n                techRequest', 'false, true);\n                }\n                techRequest')));
 });
+
+test('el método nativo real rearma solo el lector pendiente y nunca toca una etiqueta ya entregada', () => {
+ const root=mkdtempSync(join(tmpdir(),'nfc-refresh-'));
+ const refresh=method(sourceUnderTest,'public void sentryRefreshPendingReader()');
+ const source=`public class Refresh {
+  static class Log {static void w(String a,String b){}}
+  String LOG_TAG="test";
+  boolean isResumed=true, isForegroundEnabled=true, isReaderModeEnabled=true, exception;
+  static class Request {
+    boolean connected; Object tag;
+    boolean isConnected(){return connected;}
+    Object getTagHandle(){return tag;}
+  }
+  Request techRequest;
+  int calls;
+  void enableDisableForegroundDispatch(boolean enable,boolean refresh){
+    if(!Thread.holdsLock(this)||!enable||!refresh)throw new AssertionError();
+    calls++;
+    if(exception)throw new IllegalStateException();
+  }
+  ${refresh}
+  public static void main(String[] args){
+    Refresh r=new Refresh();
+    for(int bit=0;bit<64;bit++){
+      r.isResumed=(bit&1)!=0;
+      r.isForegroundEnabled=(bit&2)!=0;
+      r.isReaderModeEnabled=(bit&4)!=0;
+      Request request=new Request();
+      request.tag=(bit&8)==0?null:new Object();
+      request.connected=(bit&16)!=0;
+      r.techRequest=(bit&32)==0?null:request;
+      r.calls=0;
+      r.sentryRefreshPendingReader();
+      if(r.calls!=(bit==39?1:0))throw new AssertionError("state "+bit);
+      if(bit==39){
+        r.exception=true;
+        r.sentryRefreshPendingReader();
+        if(r.techRequest!=request||r.calls!=2)throw new AssertionError("lost request");
+        r.exception=false;
+      }
+    }
+  }
+ }`;
+ try {
+   writeFileSync(join(root,'Refresh.java'),source);
+   execFileSync('javac',[join(root,'Refresh.java')]);
+   execFileSync('java',['-cp',root,'Refresh'],{timeout:5000});
+ } finally {rmSync(root,{recursive:true,force:true});}
+});

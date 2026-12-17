@@ -42,7 +42,7 @@ test('normaliza el UID NTAG y adjunta GPS y timestamp del dispositivo', async ()
   assert.equal(vibraciones, 1);
 });
 
-test('un teléfono sin antena falla sin intentar leer y ofrece QR', async () => {
+test('una consulta de antena sin respuesta no afirma que falte NFC ni ofrece un QR no contratado', async () => {
   let intentoLectura = false;
   const lector = crearLectorNfc(puerto({
     soportado: async () => false,
@@ -52,7 +52,7 @@ test('un teléfono sin antena falla sin intentar leer y ofrece QR', async () => 
   await assert.rejects(
     lector.escanear(1_000),
     (error: unknown) => error instanceof ErrorEscaneo &&
-      error.codigo === 'nfc-no-disponible' && /QR/.test(error.message),
+      error.codigo === 'nfc-no-disponible' && !/QR|no tiene NFC/.test(error.message) && error.reintentable,
   );
   assert.equal(intentoLectura, false);
 });

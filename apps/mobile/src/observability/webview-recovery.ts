@@ -135,6 +135,7 @@ export function crearRecuperacionWebView(origen: string, publicar: (vista: Vista
   let activa = false;
   let intento = 0;
   let intentoRespaldo = false;
+  let respaldoAlVolver = false;
   let documentoFallido = false;
   let motorPerdido = false;
   let proximoReinicioMotor = 0;
@@ -172,6 +173,8 @@ export function crearRecuperacionWebView(origen: string, publicar: (vista: Vista
     cancelarEspera();
     cancelarConfirmacion();
     documentoFallido = false;
+    respaldoAlVolver = false;
+    if (respaldo) intentoRespaldo = true;
     motorPerdido = false;
     vista = { ...vista, respaldo, generacion: vista.generacion + 1 };
     mostrar(vista.estado === 'abriendo' || vista.estado === 'lista' ? 'abriendo' : 'reintentando');
@@ -184,6 +187,13 @@ export function crearRecuperacionWebView(origen: string, publicar: (vista: Vista
     reloj = setTimeout(verificar, Math.min(MAX_ESPERA_MS, 1_500 * 2 ** intento));
   }
 
+  function portalInaccesible() {
+    // Si Chromium no entregó ni un documento ni un error, hay que probar
+    // también la portada que el worker dejó preparada para este equipo.
+    if (!documentoFallido && !intentoRespaldo) abrir(true);
+    else programar();
+  }
+
   function verificar() {
     if (!activa || vista.estado !== 'esperando' || enCurso || confirmar !== undefined) return;
     clearTimeout(reloj);
@@ -192,20 +202,31 @@ export function crearRecuperacionWebView(origen: string, publicar: (vista: Vista
     intento = Math.min(intento + 1, 5);
     reloj = setTimeout(() => {
       cancelarEspera();
-      programar();
+      portalInaccesible();
     }, LIMITE_COMPROBACION_MS);
     void comprobarPortal(origen, solicitud.signal).then(disponible => {
       if (enCurso !== solicitud) return;
       clearTimeout(reloj);
       enCurso = undefined;
       if (disponible) abrir();
-      else programar();
+      else portalInaccesible();
     });
   }
 
   function reanudar() {
-    if (!activa || vista.estado === 'detenida') return;
-    if (motorPerdido) abrir();
+    if (!activa) return;
+    if (motorPerdido) {
+      const espera = proximoReinicioMotor - Date.now();
+      if (espera > 0) {
+        clearTimeout(reloj);
+        reloj = setTimeout(reanudar, Math.min(espera, PAUSA_MOTOR_MS));
+        return;
+      }
+      proximoReinicioMotor = Date.now() + PAUSA_MOTOR_MS;
+      intentoRespaldo = false;
+      abrir();
+    }
+    else if (respaldoAlVolver) abrir(true);
     else if (vista.estado === 'esperando') verificar();
     else vigilarCarga();
   }
@@ -223,6 +244,7 @@ export function crearRecuperacionWebView(origen: string, publicar: (vista: Vista
       if (!activa || confirmar !== undefined) return;
       proximoReinicioMotor = 0;
       intento = 0;
+      intentoRespaldo = false;
       abrir();
     },
     documentoCancelado(generacion: number) {
@@ -238,9 +260,12 @@ export function crearRecuperacionWebView(origen: string, publicar: (vista: Vista
       cancelarEspera();
       // Un solo acceso directo al documento público. La ruta SQLCipher antigua
       // no identifica al operador. El portal es quien valida el turno guardado.
-      if (activa && probarRespaldo && !intentoRespaldo && vista.estado !== 'lista') {
-        intentoRespaldo = true;
-        abrir(true);
+      if (probarRespaldo && !intentoRespaldo) {
+        if (activa) abrir(true);
+        else {
+          respaldoAlVolver = true;
+          mostrar('esperando');
+        }
         return;
       }
       mostrar('esperando');
@@ -255,6 +280,7 @@ export function crearRecuperacionWebView(origen: string, publicar: (vista: Vista
       confirmar = setTimeout(() => {
         confirmar = undefined;
         intento = 0;
+        intentoRespaldo = vista.respaldo;
         mostrar('lista');
       }, 60);
     },
@@ -264,18 +290,12 @@ export function crearRecuperacionWebView(origen: string, publicar: (vista: Vista
       cancelarConfirmacion();
       documentoFallido = true;
       motorPerdido = true;
-      // Si vuelve a caer enseguida, interrumpir la secuencia. Una muerte
-      // aislada más tarde (p. ej. por memoria) merece su propia recuperación.
-      if (Date.now() < proximoReinicioMotor) {
-        mostrar('detenida');
-        return;
-      }
-      proximoReinicioMotor = Date.now() + PAUSA_MOTOR_MS;
-      intentoRespaldo = false;
-      mostrar('abriendo');
+      // No recrear motores en bucle al quedarse Android sin memoria.
+      // Mientras se enfría, el reintento manual sigue disponible.
+      mostrar(Date.now() < proximoReinicioMotor ? 'detenida' : 'abriendo');
       // Un motor muerto no responde a reload(). El nuevo puede abrir la
       // copia preparada aunque no haya red, incluso al volver del bloqueo.
-      if (activa) abrir();
+      reanudar();
     },
     detener() {
       activa = false;

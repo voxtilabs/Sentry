@@ -146,7 +146,7 @@ export function crearLectorNfc(puerto: PuertoNfc): LectorNfc {
     try {
       const estado = await Promise.race([capacidades(), interrupcion]);
       if (!estado.tieneNfc) {
-        throw new ErrorEscaneo('nfc-no-disponible', 'Este teléfono no tiene NFC. Usa el respaldo QR.', false);
+        throw new ErrorEscaneo('nfc-no-disponible', 'No se pudo activar el lector NFC. Vuelve a intentarlo.', true);
       }
       if (!estado.nfcActivado) throw errorClasificado('radio-apagada');
 

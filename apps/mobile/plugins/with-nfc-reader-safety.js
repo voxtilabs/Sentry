@@ -113,7 +113,7 @@ const REFRESH_ENABLE = `if (refresh) {
                         }
                         ${ENABLE}`;
 
-function patchNfcManagerJava(source) {
+function patchReaderDispatch(source) {
   const patched = patchDiscovery(source);
   const replacements = [[REQUEST, REARM], [DISPATCH, REFRESH], [ENABLE, REFRESH_ENABLE]];
   if (patched.includes('boolean enable, boolean refresh')) {
@@ -126,6 +126,32 @@ function patchNfcManagerJava(source) {
     if (text.split(before).length !== 2) throw new Error('NFC reader request layout changed');
     return text.replace(before, after);
   }, patched);
+}
+
+// Only a foreground Scan request can refresh the radio. Never call
+// requestTechnology twice, cancel the callback or return a synthetic tag.
+const RECOVER = `@ReactMethod
+    public void sentryRefreshPendingReader() {
+        synchronized (this) {
+            if (!isResumed || !isForegroundEnabled || !isReaderModeEnabled ||
+                techRequest == null || techRequest.isConnected() || techRequest.getTagHandle() != null) return;
+            try {
+                enableDisableForegroundDispatch(true, true);
+            } catch (RuntimeException ignored) {
+                Log.w(LOG_TAG, "Could not refresh pending foreground reader");
+            }
+        }
+    }
+
+    `;
+
+function patchNfcManagerJava(source) {
+  const patched = patchReaderDispatch(source);
+  if (patched.includes('sentryRefreshPendingReader')) {
+    if (patched.split(RECOVER).length !== 2) throw new Error('NFC recovery layout changed');
+    return patched;
+  }
+  return patched.replace(DISPATCH, RECOVER + DISPATCH);
 }
 
 /** Cancellation must also cover the JS preflight before a native request exists. */
