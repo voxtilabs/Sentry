@@ -496,10 +496,14 @@ function Ronda({
   useEffect(() => {
     let vivo = true;
     void (async () => {
-      const pendientes = await listarPendientes();
-      if (vivo) setFotosLocales(fotosDeRonda(pendientes, cargarEstadoRonda(patrol.id)));
+      // El almacén se comparte entre sesiones. Las otras rondas se recuperan
+      // por separado después de validar su propietario en el servidor.
+      const pendientes = fotosDeRonda(await listarPendientes(), cargarEstadoRonda(patrol.id));
+      if (!vivo) return;
+      setFotosLocales(pendientes);
       for (const foto of clasificarPendientes(pendientes).listas) {
-        if (!foto.serverId) continue;
+        if (!vivo) return;
+        if (!foto.serverId || foto.destino === 'tarea') continue;
         const subida = await subirFotoPersistida(apiUrl, foto.clientEventId, foto.serverId);
         if (subida !== undefined) {
           // Las dos marcas: cada una busca por el id de cliente en su propia
@@ -522,6 +526,7 @@ function Ronda({
       // antes de que el otro lo cargue.
       const registros = cargarEstadoRonda(patrol.id).puntos;
       for (const { clientScanId, scanId } of fotosDePuntoAdoptables(pendientes, registros)) {
+        if (!vivo) return;
         await fijarServerId(clientScanId, scanId);
         const subida = await subirFotoPersistida(apiUrl, clientScanId, scanId);
         if (subida !== undefined) {
