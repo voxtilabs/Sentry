@@ -1,20 +1,21 @@
 'use client';
 
-import { forgetOfflineRound, RONDA_CERRADA_CONFIRMADA } from './guard-offline-session';
+import { forgetOfflineSession, RONDA_CERRADA_CONFIRMADA } from './guard-offline-session';
 import { listarPendientes } from './guard-photo-store';
 import { cargarEstadoRonda } from './guard-shift-state';
 import { conSubidasAcotadas } from './guard-upload-pool';
 import { subirFotoPersistida } from './guard-evidence-upload';
 import { useState } from 'react';
 import { crearClientePuente } from '../_lib/bridge/web-client';
-import { pedirApi, sincronizar, estadoCola } from './guard-outbox';
+import { pedirApi, sincronizar, estadoCola, useGuardOutboxScope } from './guard-outbox';
 import { filtrarRondasParaRecuperar, recuperarTareasGuardadas } from './guard-tareas-recuperacion';
 import { cargarEstadoTareas, rehidratarTareasDurables, tareasPendientesDeSubir } from './guard-tareas-modelo';
 
 import { rondasConEvidenciaAlCerrar } from './guard-end-day-evidence';
 import type { GuardHomeData } from './guard-home';
 
-export function GuardEndDay() {
+export function GuardEndDay({recoveryScope}: {recoveryScope?: string}) {
+  useGuardOutboxScope(recoveryScope);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   async function end() {
@@ -22,7 +23,6 @@ export function GuardEndDay() {
     setBusy(true); setError('');
     const api = process.env.NEXT_PUBLIC_API_URL ?? '/api';
     try {
-      if (!navigator.onLine) throw new Error('Conéctate para terminar la jornada y cambiar de guardia.');
       await sincronizar(api);
       if (estadoCola().pendientes) throw new Error('Espera a que se envíen los registros pendientes.');
       const states = rondasConEvidenciaAlCerrar(await rehidratarTareasDurables(), window.localStorage, await listarPendientes());
@@ -82,7 +82,7 @@ export function GuardEndDay() {
         const body = await response.json().catch(() => null) as { message?: string } | null;
         throw new Error(typeof body?.message === 'string' ? body.message : 'No pudimos terminar tu jornada.');
       }
-      forgetOfflineRound();
+      forgetOfflineSession();
       const bridge = crearClientePuente();
       try {
         const connected = await bridge.conectar();

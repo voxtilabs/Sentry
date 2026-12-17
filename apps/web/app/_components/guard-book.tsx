@@ -47,7 +47,7 @@ export function GuardBookHistory({ apiUrl, update = 0 }: { apiUrl: string; updat
   </section>;
 }
 
-export function GuardBook({ apiUrl }: { apiUrl: string }) {
+export function GuardBook({ apiUrl, recoveryScope }: { apiUrl: string; recoveryScope?: string }) {
   const bridge = useGuardBridge(apiUrl);
   const [sending, setSending] = useState(false);
   const [message, setMessage] = useState('');
@@ -63,14 +63,14 @@ export function GuardBook({ apiUrl }: { apiUrl: string }) {
     };
     retry();
     window.addEventListener('online', retry);
-    const stopSync = iniciarAutoSync(apiUrl);
+    const stopSync = iniciarAutoSync(apiUrl, recoveryScope);
     const stopVerdicts = suscribirVeredictos(results => {
       for (const result of results) if (result.status !== 'rechazado' && result.serverId) {
         void fijarServerId(result.clientId, result.serverId).then(retry).catch(() => undefined);
       }
     });
     return () => { stopSync(); stopVerdicts(); window.removeEventListener('online', retry); };
-  }, [apiUrl]);
+  }, [apiUrl, recoveryScope]);
 
   async function report(input: { criticidad: Criticidad; texto: string; foto?: File }) {
     setSending(true);
@@ -79,12 +79,12 @@ export function GuardBook({ apiUrl }: { apiUrl: string }) {
     const reportedAt = new Date().toISOString();
     try {
       if (input.foto) await guardarFoto(clientEventId, await procesarFoto(input.foto), reportedAt, null, 'evento');
-      const result = await enviarNovedad(apiUrl, { clientEventId, reportedAt, criticality: input.criticidad, text: input.texto });
+      const result = await enviarNovedad(apiUrl, { clientEventId, reportedAt, criticality: input.criticidad, text: input.texto }, recoveryScope);
       if (result.clase === 'rechazado') {
         if (!result.conservarEvidencia) await borrarFoto(clientEventId);
         setMessage(result.mensaje);
       } else if (result.clase === 'encolado') {
-        setMessage('Novedad guardada. Se enviará cuando vuelva la conexión.');
+        setMessage('Novedad guardada.');
       } else {
         setMessage('Novedad registrada.');
         setUpdate(current => current + 1);
@@ -106,6 +106,6 @@ export function GuardBook({ apiUrl }: { apiUrl: string }) {
       {...(message ? { mensaje: message } : {})}
       {...(bridge.fase === 'listo' ? { pedirPermisoCamara: bridge.pedirPermiso } : {})} />
     <GuardBookHistory apiUrl={apiUrl} update={update} />
-    <PanicoPanel apiUrl={apiUrl} />
+    <PanicoPanel apiUrl={apiUrl} recoveryScope={recoveryScope} />
   </>;
 }

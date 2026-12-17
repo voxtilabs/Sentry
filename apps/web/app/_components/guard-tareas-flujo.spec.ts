@@ -1,9 +1,9 @@
 import * as almacen from './guard-photo-store';
 import { guardarFoto, leerFoto, _reiniciarMemoria, anotarReciboFotoTarea, listarFotosDeTarea, listarPendientes } from './guard-photo-store';
-import { adoptarFotosDeTareas, anticiparFotosDeTarea, sincronizarTareasGuardadas } from './guard-tareas-flujo';
+import { adoptarFotosDeTareas, anticiparFotosDeTarea, alConfirmarMarcas, sincronizarTareasGuardadas } from './guard-tareas-flujo';
 import { subirFotoDeTarea, enviarRespuestasDeTareas } from './guard-outbox';
 import { cargarEstadoTareas, guardarEstadoTareas, responderTarea, estadoTareasInicial, _reiniciarTareasDurables,
-  rehidratarTareasDurables, recuperarCapturasTareas, modificarEstadoTareas, type ItemTarea } from './guard-tareas-modelo';
+  rehidratarTareasDurables, recuperarCapturasTareas, modificarEstadoTareas, tareaRespondida, type ItemTarea } from './guard-tareas-modelo';
 
 jest.mock('./guard-outbox', () => ({ subirFotoDeTarea: jest.fn(), enviarRespuestasDeTareas: jest.fn() }));
 const subir = jest.mocked(subirFotoDeTarea), enviar = jest.mocked(enviarRespuestasDeTareas);
@@ -54,7 +54,129 @@ async function guardarDosFotos() {
     tarea: { value: '', clientScanId: 'cliente-scan', fotos: [{ clientPhotoId: 'foto-1' }, { clientPhotoId: 'foto-2' }] },
   } });
 }
+describe('dos selecciones de la misma foto en una tarea', () => {
+  const vinculo = { itemId: 'tarea', checkpointId: 'punto', clientScanId: 'cliente-scan' };
+  const primera = '2026-12-01T00:00:01.000Z';
+  const segunda = '2026-12-01T00:00:02.000Z';
+  async function preparar(minimo: number, envioSolicitado = true) {
+    await guardarFoto('original', new Blob(['foto']), primera, 'servidor-scan', 'tarea', 'ronda', vinculo);
+    await guardarFoto('copia', new Blob(['foto']), segunda, null, 'tarea', 'ronda', vinculo);
+    await guardarEstadoTareas(responderTarea({ ...estadoTareasInicial('ronda'), envioSolicitado }, {
+      item: { ...tarea, photoMinCount: minimo }, value: 'si', respondidaAt: segunda,
+      clientScanId: 'cliente-scan', fotos: [{ clientPhotoId: 'original' }, { clientPhotoId: 'copia' }],
+    }));
+    subir.mockResolvedValue({ ok: false });
+  }
+  it('tras un reinicio usa el recibo durable una sola vez y conserva los dos archivos hasta el acuse de respuesta', async () => {
+    await preparar(1);
+    await anotarReciboFotoTarea('original', 'recibo');
+    _reiniciarTareasDurables();
+    enviar.mockResolvedValueOnce(undefined);
+    await sincronizarTareasGuardadas('/api', 'ronda', registros);
+    expect(subir).not.toHaveBeenCalled();
+    expect(enviar).toHaveBeenCalledWith('/api', 'ronda', [{
+      itemId: 'tarea', value: 'si', respondedAtDevice: segunda, photoIds: ['recibo'],
+    }]);
+    expect((await leerFoto('original'))?.takenAtDevice).toBe(primera);
+    expect(await leerFoto('copia')).toMatchObject({ takenAtDevice: segunda });
+    expect((await leerFoto('copia'))?.photoId).toBeUndefined();
+    expect(await listarPendientes()).toEqual([]);
+    _reiniciarTareasDurables();
+    await sincronizarTareasGuardadas('/api', 'ronda', registros);
+    expect(subir).not.toHaveBeenCalled();
+    expect(cargarEstadoTareas('ronda').enviadas).toEqual(['tarea']);
+    expect(await leerFoto('original')).toBeUndefined();
+    expect(await leerFoto('copia')).toBeUndefined();
+  });
+  it('si el mínimo es dos vuelve a pedir la foto distinta y preserva la selección anterior', async () => {
+    await preparar(2, false);
+    await anotarReciboFotoTarea('original', 'recibo');
+    await anticiparFotosDeTarea('/api', 'ronda', registros);
+    _reiniciarTareasDurables();
+    await rehidratarTareasDurables();
+    const estado = cargarEstadoTareas('ronda');
+    expect(tareaRespondida(estado, 'tarea')).toBe(false);
+    expect(estado.borradores?.tarea).toMatchObject({
+      value: 'si', clientScanId: 'cliente-scan', fotos: [{ clientPhotoId: 'original', photoId: 'recibo' }],
+    });
+    await modificarEstadoTareas('ronda', e => ({ ...e, envioSolicitado: true }));
+    await sincronizarTareasGuardadas('/api', 'ronda', registros);
+    expect(subir).not.toHaveBeenCalled();
+    expect(enviar).not.toHaveBeenCalled();
+    expect(await leerFoto('copia')).toBeDefined();
+    await guardarFoto('nueva', new Blob(['otra']), segunda, null, 'tarea', 'ronda', vinculo);
+    await modificarEstadoTareas('ronda', e => responderTarea(e, {
+      item: tarea, value: 'si', respondidaAt: segunda, clientScanId: 'cliente-scan',
+      fotos: [...e.borradores!.tarea!.fotos, { clientPhotoId: 'nueva' }],
+    }));
+    subir.mockResolvedValueOnce({ ok: true, photoId: 'otro-recibo' });
+    await sincronizarTareasGuardadas('/api', 'ronda', registros);
+    expect(enviar).toHaveBeenCalledWith('/api', 'ronda', [{
+      itemId: 'tarea', value: 'si', respondedAtDevice: segunda, photoIds: ['recibo', 'otro-recibo'],
+    }]);
+    expect(await leerFoto('copia')).toBeUndefined();
+  });
+  it('resuelve la respuesta si ambas subidas salieron juntas y solo una recibió acuse', async () => {
+    await preparar(1);
+    subir.mockImplementation(async (_api, _scan, _foto, fecha) =>
+      fecha === segunda ? { ok: true, photoId: 'recibo' } : { ok: false });
+    await sincronizarTareasGuardadas('/api', 'ronda', registros);
+    expect(cargarEstadoTareas('ronda').enviadas).toEqual(['tarea']);
+    expect(enviar).toHaveBeenCalledWith('/api', 'ronda', [{
+      itemId: 'tarea', value: 'si', respondedAtDevice: segunda, photoIds: ['recibo'],
+    }]);
+  });
+  it.each(['original', 'copia'])('no borra el archivo si se sobrescribió la clave %s con la respuesta en vuelo', async id => {
+    await preparar(1);
+    await anotarReciboFotoTarea('original', 'recibo');
+    enviar.mockImplementationOnce(async () => {
+      await guardarFoto(id, new Blob(['otra']), segunda, null, 'tarea', 'ronda', vinculo);
+      return [{ itemId: 'tarea', status: 'aplicado' }];
+    });
+    await sincronizarTareasGuardadas('/api', 'ronda', registros);
+    expect(cargarEstadoTareas('ronda').enviadas).toEqual(['tarea']);
+    expect(await (await leerFoto(id))?.blob.text()).toBe('otra');
+    expect((await listarPendientes()).map(f => f.clientEventId)).toContain(id);
+  });
+  it('conserva la copia si el escaneo recuperado pertenece a otro punto', async () => {
+    await preparar(1);
+    await anotarReciboFotoTarea('original', 'recibo');
+    const otro = { ...registros.punto, checkpointId: 'otro' };
+    await sincronizarTareasGuardadas('/api', 'ronda', { otro });
+    expect(enviar).not.toHaveBeenCalled();
+    expect(await leerFoto('copia')).toBeDefined();
+  });
+  it.each([
+    { bytes: 'fota' }, { itemId: 'otro' }, { checkpointId: 'otro' }, { clientScanId: 'otro' },
+    { serverId: 'otro' }, { patrolId: 'otra' }, { destino: 'escaneo' as const }, { sinRecibo: true },
+  ])('no acredita otra evidencia ni elimina el pendiente %j', async cambio => {
+    await preparar(1);
+    await guardarFoto('copia', new Blob([cambio.bytes ?? 'foto']), segunda, cambio.serverId ?? null,
+      cambio.destino ?? 'tarea', cambio.patrolId ?? 'ronda', { ...vinculo, ...cambio });
+    if (!cambio.sinRecibo) await anotarReciboFotoTarea('original', 'recibo');
+    await sincronizarTareasGuardadas('/api', 'ronda', registros);
+    expect(enviar).not.toHaveBeenCalled();
+    expect(await leerFoto('copia')).toBeDefined();
+    expect((await listarPendientes()).map(f => f.clientEventId)).toContain('copia');
+  });
+});
 describe('fotos y cola de tareas al finalizar sin pérdida de evidencia', () => {
+  it('la llegada tardía del id adelanta las dos fotos sin esperar al próximo ciclo y sin publicar la respuesta', async () => {
+    await guardarDosFotos();
+    await modificarEstadoTareas('ronda', e => responderTarea({...e, envioSolicitado:false}, {
+      item:tarea, value:'si', respondidaAt:'ahora', clientScanId:'cliente-scan', fotos:e.borradores!.tarea!.fotos,
+    }));
+    await anticiparFotosDeTarea('/api', 'ronda', {});
+    expect(subir).not.toHaveBeenCalled();
+    await Promise.all([alConfirmarMarcas('/api', 'ronda', registros), alConfirmarMarcas('/api', 'ronda', registros)]);
+    expect(subir).toHaveBeenCalledTimes(2);
+    expect(enviar).not.toHaveBeenCalled();
+    expect(await leerFoto('foto-2')).toBeDefined();
+    await modificarEstadoTareas('ronda', e => ({...e, envioSolicitado:true}));
+    await alConfirmarMarcas('/api', 'ronda',registros);
+    expect(subir).toHaveBeenCalledTimes(2);
+    expect(enviar).toHaveBeenCalledTimes(1);
+  });
   it('anticipa solo fotos confirmadas y conserva los recibos aunque se reinicie antes del cierre', async () => {
     await guardarDosFotos();
     await modificarEstadoTareas('ronda', e => ({...e, envioSolicitado:false}));

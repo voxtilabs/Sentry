@@ -8,7 +8,7 @@ import type { Request } from 'express';
 import type Redis from 'ioredis';
 import { z } from 'zod';
 import { Public } from '../auth/decorators/public.decorator';
-import { AUTH_REDIS } from '../auth/redis.provider';
+import { AUTH_REDIS, esperarRedisAuth } from '../auth/redis.provider';
 import { SkipTenantContext } from '../database/tenant-context/skip-tenant-context.decorator';
 import { billingPrice } from '../billing/billing-model';
 import { ProvisioningService } from './provisioning.service';
@@ -68,7 +68,7 @@ export class CommercialTrialController {
     await this.verifyTurnstile(settings.secret, input.turnstileToken);
 
     try {
-      if (this.redis.status === 'wait') await this.redis.connect();
+      await esperarRedisAuth(this.redis);
       const count = Number(await this.redis.eval(
         "local n=redis.call('INCR',KEYS[1]); if n==1 then redis.call('EXPIRE',KEYS[1],ARGV[1]) end; return n",
         1, 'commercial-trial:requests', 3600,

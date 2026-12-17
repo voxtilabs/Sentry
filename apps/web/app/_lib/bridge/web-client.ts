@@ -410,7 +410,7 @@ export function crearClientePuente(): ClientePuente {
 
     encolarSync: async (payload) => {
       const respuesta = await pedir('sync.queue.enqueue', payload, MS_ESPERA_DEFECTO);
-      if (respuesta.type !== 'sync.queue.enqueued') throw new Error('respuesta-sync-inesperada');
+      if (respuesta.type !== 'sync.queue.enqueued' || respuesta.payload.clientId !== payload.operation.clientId) throw new Error('respuesta-sync-inesperada');
       return respuesta.payload.inserted;
     },
 

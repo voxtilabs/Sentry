@@ -35,3 +35,27 @@ test('un callback de lectura perdido no bloquea el paso del login al primer punt
   await login.detener();
   await running;
 });
+
+for (const etapa of ['start', 'supported', 'enabled'] as const) {
+  test(`un ${etapa} sin respuesta permite reiniciar el login y una respuesta tardía no arma otro lector`, async t => {
+    t.mock.timers.enable({ apis: ['setTimeout'] });
+    const espera = deferred<boolean>();
+    let intentos = 0, pedidos = 0, termino = false;
+    const login = crearEscuchaLogin(port({
+      [etapa]: () => ++intentos === 1 ? espera.promise : Promise.resolve(true),
+      request: () => { pedidos++; return new Promise(() => {}); },
+    }));
+    const anterior = login.iniciar(() => assert.fail()).then(() => { termino = true; });
+    await tick();
+    t.mock.timers.tick(3000);
+    await tick();
+    assert.equal(termino, true);
+    const nuevo = login.iniciar(() => assert.fail());
+    espera.resolve(true);
+    await tick();
+    assert.equal(intentos, 2);
+    assert.equal(pedidos, 1);
+    await login.detener();
+    await Promise.all([anterior, nuevo]);
+  });
+}

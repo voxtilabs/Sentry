@@ -90,3 +90,35 @@ it('una lista anterior al acuse no reabre salidas ni borra otros registros pendi
   expect(withPendingExits([closed], pending)[0]?.exitedAt).toBe(closed.exitedAt);
   expect(pendingAfterRefresh(pending, [closed])).toEqual(pending.slice(2));
 });
+
+describe('Acuse duradero de portería y cambio de versión', () => {
+  const browser = Object.getOwnPropertyDescriptor(globalThis, 'navigator');
+  afterEach(() => {
+    if (browser) Object.defineProperty(globalThis,'navigator',browser);
+    else Reflect.deleteProperty(globalThis,'navigator');
+  });
+  it.each([false, undefined])('no confirma la escritura con un acuse %s',async value=>{
+    bridge.encolarSync.mockResolvedValue(value);
+    await expect(deliverVisit('/api',entry,{...bridge,conexion:{enLinea:false}})).rejects.toThrow(/confirmar/);
+  });
+  it.each([['0.3.9',false],['0.3.10',true],['0.4.0',true],['1.0.0',true]])(
+    'la salida en %s mantiene hora y clientId y solo pasa el recinto al shell compatible',async(version,local)=>{
+      Object.defineProperty(globalThis,'navigator',{value:{userAgent:'Android SentryCoreAndroid/'+version},configurable:true});
+      const op={...exit,siteId:'a',clientId:'id-salida'};
+      const disconnected={...bridge,conexion:{enLinea:false}};
+      for (let n=0;n<2;n++) await deliverVisit('/api',op,disconnected);
+      const submitted=bridge.encolarSync.mock.calls[0]?.[0]?.operation;
+      expect(submitted).toEqual(bridge.encolarSync.mock.calls[1]?.[0]?.operation);
+      expect(submitted.queuedAt).toBe(exit.payload.exitedAt);
+      expect(submitted.clientId).toBe('id-salida');
+      expect(submitted.payload._localSiteId).toBe(local?'a':undefined);
+      request.mockResolvedValue(result({id:op.payload.visitId,replay:true}));
+      await expect(deliverVisit('/api',op,bridge)).resolves.toBe('confirmed');
+      expect(JSON.parse(String(request.mock.calls[0]?.[2]?.body))).toEqual(exit.payload);
+    });
+  it('un acuse para otra salida no cierra la visita equivocada',async()=>{
+    request.mockResolvedValue(result({id:'otra',replay:true}));
+    await expect(deliverVisit('/api',exit,bridge)).resolves.toBe('queued');
+    expect(bridge.encolarSync).toHaveBeenCalledTimes(1);
+  });
+});

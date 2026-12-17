@@ -3,6 +3,8 @@
 import { normalizarPatente, normalizarRun } from '@sentrycore/shared';
 import { useCallback, useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react';
 import { deliverVisit, pendingAfterRefresh, visitJson as json, withPendingExits, type PendingVisit } from './visits-delivery';
+import { prepareOfflineScreen, readEntrance, rememberEntrance } from './guard-offline-session';
+import { nuevoUuid } from './guard-storage';
 import { useGuardBridge, type PuenteGuardia } from './use-guard-bridge';
 
 export interface VisitsContext {
@@ -27,19 +29,36 @@ export interface Visit {
   enteredAt:string;exitedAt:string|null;plate:string|null;vehicleCheck?:VehicleCheck;
   destination?:string|null;originCompany?:string|null;
 }
-const pendingEntryNotice='Visita guardada en la cola cifrada del teléfono. Pendiente de sincronizar cuando vuelva la conexión.';
-const pendingExitNotice='Salida guardada en la cola cifrada. Pendiente de sincronizar.';
 const post=(body:unknown):RequestInit=>({method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});
 const time=(value:string)=>new Date(value).toLocaleString('es-CL',{dateStyle:'short',timeStyle:'short',hourCycle:'h23',timeZone:'America/Santiago'});
 
 /** La portería no depende de aceptar geolocalización para una ronda. */
-export function GuardHomeEntrance({children,context,initialSiteId,apiUrl}:{children:ReactNode;context:VisitsContext|null;initialSiteId?:string;apiUrl:string}) {
+export function GuardHomeEntrance({children,context:fromServer,initialSiteId,apiUrl,recoveryScope,onOpenChange}:{
+  children:ReactNode; context:VisitsContext|null|undefined; initialSiteId?:string; apiUrl:string;
+  recoveryScope?:string; onOpenChange?:(open:boolean)=>void;
+}) {
   const [open,setOpen]=useState(false);
-  if(open && context)return <StandaloneVisits context={context} initialSiteId={initialSiteId} apiUrl={apiUrl} onClose={()=>setOpen(false)}/>;
-  if (!context?.sites.length) return <>{children}</>;
+  const [previous,setPrevious]=useState<VisitsContext|null>(null);
+  const context=fromServer===undefined ? previous : fromServer;
+  useEffect(()=>{
+    // Solo la pantalla autenticada recibe recoveryScope. Abrir el respaldo
+    // entre rondas no amplía el plazo de acceso local.
+    if (recoveryScope) {
+      if (fromServer === undefined) {
+        const saved = readEntrance();
+        setPrevious(saved && saved.recoveryScope === recoveryScope && saved.siteId === initialSiteId ? saved.context : null);
+      } else {
+        rememberEntrance(fromServer,recoveryScope,initialSiteId);
+      }
+      prepareOfflineScreen();
+    }
+  },[fromServer,recoveryScope,initialSiteId]);
+  const change=(value:boolean)=>{onOpenChange?.(value);setOpen(value);};
+  if (!context?.sites.length || (initialSiteId && !context.sites.some(item=>item.id===initialSiteId))) return <>{children}</>;
+  if(open)return <StandaloneVisits context={context} initialSiteId={initialSiteId} apiUrl={apiUrl} onClose={()=>change(false)}/>;
   return <div className="guard-entrance">
     {children}
-    <button type="button" className="secondary-button guard-visits-button" onClick={() => setOpen(true)}>
+    <button type="button" className="secondary-button guard-visits-button" onClick={() => change(true)}>
       Registrar visitas
     </button>
   </div>;
@@ -79,6 +98,12 @@ export function Visits({apiUrl,context,initialSiteId,bridge,onClose}:{
   const clientId=useRef<string>('');
   const enteredAt=useRef<string>('');
   const formRef=useRef<HTMLFormElement>(null);
+  const saving=useRef(false);
+  const exits=useRef(new Map<string,{clientId:string;exitedAt:string}>());
+  const receipt=useRef<HTMLParagraphElement>(null);
+  useEffect(()=>{
+    if(notice==='Ingresado'||notice==='Salida registrada') receipt.current?.scrollIntoView({block:'nearest'});
+  },[notice]);
 
   const [previous,setPrevious]=useState<{key:string;givenNames:string;familyNames:string}>();
   const normalizedRun=normalizarRun(run);
@@ -109,7 +134,7 @@ export function Visits({apiUrl,context,initialSiteId,bridge,onClose}:{
     return rows;
   },[apiUrl,siteId]);
 
-  useEffect(()=>{setVisits([]);void load().catch(()=>undefined);},[load]);
+  useEffect(()=>{setVisits([]);exits.current.clear();},[siteId]);
   useEffect(()=>{
     if(!bridge.conexion.enLinea) return;
     let cancelled=false;
@@ -120,16 +145,12 @@ export function Visits({apiUrl,context,initialSiteId,bridge,onClose}:{
         // Android puede anunciar conexión antes de que la red ya responda.
         // Confirmamos la fila en el servidor, no solo que terminó el envío.
         // El worker de Android puede haberla enviado aunque el puente falle.
-        await sincronizarCola().catch(()=>undefined);
+        if (pendingSync.length) await sincronizarCola().catch(()=>undefined);
         if(cancelled)return;
         const rows=await load();
         const remaining=pendingAfterRefresh(pendingSync,rows);
         if(!cancelled&&remaining.length<pendingSync.length) {
           setPendingSync(current=>pendingAfterRefresh(current,rows));
-          if (!remaining.length) {
-            setNotice(current=>current===pendingEntryNotice ? 'Visita sincronizada.'
-              : current===pendingExitNotice ? 'Salida sincronizada.' : current);
-          }
           return;
         }
       } catch { /* La cola conserva la operación y su reintento. */ }
@@ -165,10 +186,10 @@ export function Visits({apiUrl,context,initialSiteId,bridge,onClose}:{
           poll=setTimeout(()=>void update(result.lookupId),2000);
           return;
         }
-        if(result.lookupPending)setNotice('La consulta continúa en el servidor. Puedes registrar la visita y revisar el informe después.');
+        if(result.lookupPending && step!=='done')setNotice('La consulta continúa en el servidor. Puedes registrar la visita y revisar el informe después.');
         setLookingUp(false);
-      }catch(e) {
-        if(!cancelled) {setError(e instanceof Error?e.message:'No se pudo completar la consulta automática');setLookingUp(false);}
+      }catch {
+        if(!cancelled) {if (step!=='done') setError('No se pudo consultar el vehículo. Puedes continuar con la patente.');setLookingUp(false);}
       }
     }
     const timer=setTimeout(()=>{setError('');void update(step==='done'?previous?.lookupId:undefined);},350);
@@ -205,7 +226,7 @@ export function Visits({apiUrl,context,initialSiteId,bridge,onClose}:{
     if(!normalizarRun(run)) {setError('Revisa el RUN y su dígito verificador.');return;}
     if(!first.trim()||!last.trim()) {setError('Completa los nombres y apellidos.');return;}
     if(!siteId||!informed) {setError('Asegúrate de tener un recinto asignado e informa a la visita antes de continuar.');return;}
-    clientId.current ||= crypto.randomUUID();
+    clientId.current ||= nuevoUuid();
     enteredAt.current ||= new Date().toISOString();
     setGivenNames(first);setFamilyNames(last);
     setStep('vehicle-question');setNotice('');
@@ -214,8 +235,10 @@ export function Visits({apiUrl,context,initialSiteId,bridge,onClose}:{
   async function save(vehicle:boolean) {
     if(vehicle&&(!confirmedPlate||confirmedPlate!==normalizarPatente(plate))) {setError('Confirma la patente antes de registrar.');return;}
     if(!context) {setError('Carga el registro con conexión antes de guardar visitas.');return;}
-    setBusy(true);setError('');
-    clientId.current ||= crypto.randomUUID();enteredAt.current ||= new Date().toISOString();
+    if (saving.current) return;
+    saving.current=true;
+    setBusy(true);setError('');setNotice('');
+    clientId.current ||= nuevoUuid();enteredAt.current ||= new Date().toISOString();
     const body={clientVisitId:clientId.current,siteId,expectedActorId:context.actorId,expectedTenantId:context.tenantId,
       givenNames:first,familyNames:last,run,enteredAt:enteredAt.current,arrivesInVehicle:vehicle,visitorInformed:true,
       originCompany,destination,...(vehicle?{plate:normalizarPatente(plate),
@@ -223,28 +246,31 @@ export function Visits({apiUrl,context,initialSiteId,bridge,onClose}:{
     try {
       const offline=await deliverVisit(apiUrl,{type:'visit',payload:body},bridge)==='queued';
       if (offline) setPendingSync(current=>[...current,{kind:'visit',clientVisitId:body.clientVisitId}]);
-      setNotice(offline?pendingEntryNotice:'Visita registrada.');
-      setStep('done');
+      setNotice('Ingresado');
+      setStep('done');setLookingUp(false);
       if(!offline) void load().catch(()=>undefined);
-    } catch(e) {setError(e instanceof Error?e.message:'No se pudo guardar la visita');}
-    finally {setBusy(false);}
+    } catch(e) {setError(e instanceof Error && 'status' in e ? e.message:'No se pudo guardar la visita. Vuelve a intentarlo.');}
+    finally {saving.current=false;setBusy(false);}
   }
 
   async function exit(visit:Visit):Promise<boolean> {
-    if(!context)return false;
-    setBusy(true);setError('');
-    const body={visitId:visit.id,expectedActorId:context.actorId,expectedTenantId:context.tenantId,exitedAt:new Date().toISOString()};
+    if(!context||saving.current)return false;
+    if(visit.siteId && visit.siteId!==siteId) {setError('La visita corresponde a otro recinto.');return false;}
+    saving.current=true;
+    setBusy(true);setError('');setNotice('');
+    const attempt=exits.current.get(visit.id)??{clientId:nuevoUuid(),exitedAt:new Date().toISOString()};
+    exits.current.set(visit.id,attempt);
+    const body={visitId:visit.id,expectedActorId:context.actorId,expectedTenantId:context.tenantId,exitedAt:attempt.exitedAt};
     try {
-      const queued=await deliverVisit(apiUrl,{type:'visit-exit',payload:body},bridge)==='queued';
-      if (queued) {
-        setPendingSync(current=>[...current,{kind:'exit',visitId:visit.id,exitedAt:body.exitedAt}]);
-        setNotice(pendingExitNotice);
-      } else setNotice('Salida registrada.');
+      const queued=await deliverVisit(apiUrl,{type:'visit-exit',siteId,clientId:attempt.clientId,payload:body},bridge)==='queued';
+      if (queued) setPendingSync(current=>[...current,{kind:'exit',visitId:visit.id,exitedAt:body.exitedAt}]);
+      setNotice('Salida registrada');
+      exits.current.delete(visit.id);
       ++ultimaCarga.current;
       setVisits(rows=>rows.map(row=>row.id===visit.id?{...row,exitedAt:body.exitedAt}:row));
       return true;
-    } catch(e) {setError(e instanceof Error?e.message:'No se pudo registrar la salida');return false;}
-    finally {setBusy(false);}
+    } catch(e) {setError(e instanceof Error && 'status' in e ? e.message:'No se pudo registrar la salida. Vuelve a intentarlo.');return false;}
+    finally {saving.current=false;setBusy(false);}
   }
 
   function reset() {
@@ -257,7 +283,8 @@ export function Visits({apiUrl,context,initialSiteId,bridge,onClose}:{
     <div className="visits-heading"><h2>Registro de visitas</h2><button className="secondary-button" type="button" disabled={busy} onClick={onClose}>Volver</button></div>
     {context?<>
       {site?<p className="section-explanation"><strong>Recinto</strong> · {site.name}</p>:null}
-      {!bridge.conexion.enLinea?<p role="status">Sin conexión. Los registros se guardarán cifrados en este teléfono.</p>:null}
+      {notice==='Ingresado'||notice==='Salida registrada'
+        ? <p className="visits-receipt" ref={receipt} role="status">{notice}</p> : null}
       {step==='identity'&&siteId?<ExitVisitSearch key={siteId} apiUrl={apiUrl} siteId={siteId} localVisits={visibleVisits} pending={pendingSync}
         offline={!bridge.conexion.enLinea} busy={busy} onExit={exit}/>:null}
       {step==='identity'?<form ref={formRef} onSubmit={next}>
@@ -299,14 +326,16 @@ export function Visits({apiUrl,context,initialSiteId,bridge,onClose}:{
         </button>:null}
         {lookingUp?<p role="status">Consultando antecedentes del vehículo…</p>:null}
         {check?<VehicleResult check={check}/>:!lookingUp&&confirmedPlate?<p>{bridge.conexion.enLinea?'Antecedentes no disponibles. La patente puede registrarse igualmente.':'Sin conexión. Puedes registrar la visita con la patente confirmada.'}</p>:null}
-        <button className="primary-button" disabled={busy||(lookingUp&&!check)||!confirmedPlate} onClick={()=>void save(true)}>Registrar visita con vehículo</button>
+        <button className="primary-button" disabled={busy||!confirmedPlate} onClick={()=>void save(true)}>Registrar visita con vehículo</button>
         <button className="text-button" disabled={busy} onClick={()=>setStep('vehicle-question')}>Volver a la pregunta</button>
       </div>:null}
       {step==='done'?<>{check?<VehicleResult check={check}/>:null}<button className="primary-button" onClick={reset}>Registrar otra visita</button></>:null}
-      {notice?<p className="visits-notice" role="status">{notice}</p>:null}
+      {notice && notice!=='Ingresado' && notice!=='Salida registrada'?<p className="visits-notice" role="status">{notice}</p>:null}
       {error&&step!=='vehicle'?<p className="visits-error" role="alert">{error}</p>:null}
+      {visibleVisits.length || (step!=='done' && !pendingSync.length && bridge.conexion.enLinea) ? <>
       <div className="visits-heading"><h3>Últimas visitas del recinto</h3><button type="button" className="text-button" disabled={busy||!bridge.conexion.enLinea} onClick={()=>void load().catch(()=>setError('No se pudo actualizar el listado'))}>Actualizar</button></div>
       <VisitList visits={visibleVisits} exit={visit=>void exit(visit)} disabled={busy}/>
+      </> : null}
     </>:<p role="alert">No se pudo cargar el registro. Vuelve a abrirlo cuando tengas conexión.</p>}
   </section>;
 }
@@ -391,5 +420,5 @@ function VisitList({visits,exit,disabled,siteNames}:{visits:Visit[];exit?:(visit
     <span>Ingreso: {time(visit.enteredAt)}</span><span>{visit.exitedAt?`Salida: ${time(visit.exitedAt)}`:'En el recinto'}</span>
     {visit.vehicleCheck?<details><summary>Informe del vehículo{visit.vehicleCheck.lookupPending?' · En consulta':''}</summary><VehicleResult check={visit.vehicleCheck}/></details>:null}
     {exit&&!visit.exitedAt?<button className="secondary-button" disabled={disabled} onClick={()=>exit(visit)}>Registrar salida</button>:null}
-  </li>)}</ul>:<p>No hay visitas sincronizadas para mostrar.</p>;
+  </li>)}</ul>:<p>Aún no hay visitas.</p>;
 }

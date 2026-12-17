@@ -10,7 +10,7 @@ import { confirmarTerminoDeRonda, cerrarRondaManualmente, enviarTareasAlTerminar
 describe('término de ronda después de trabajar sin conexión',()=>{
   it('confirma una sola vez y vuelve al documento del inicio manteniendo la sesión',async()=>{
     const order:string[]=[],navegar=jest.fn((path:string)=>{order.push(path)});
-    const pedir=jest.fn(async()=>{order.push('confirmado');return new Response('{}',{status:200})});
+    const pedir=jest.fn(async()=>{order.push('confirmado');return Response.json({ completed: true })});
     await confirmarTerminoDeRonda('/api','ronda',navegar,pedir);
     expect(pedir).toHaveBeenCalledTimes(1);
     expect(pedir).toHaveBeenCalledWith('/api','/guard/patrols/ronda/confirm-flow',
@@ -41,7 +41,7 @@ describe('cierre manual con evidencia incompleta',()=>{
     const orden:string[]=[],navegar=jest.fn(()=>orden.push('inicio'));
     jest.mocked(modificarEstadoTareas).mockImplementation(async()=>{orden.push('guardado');return {patrolId:'ronda',cola:[],enviadas:[]}});
     jest.mocked(esperarEscaneosDeRonda).mockImplementationOnce(async () => { orden.push('marcas'); });
-    const pedir=jest.fn(async()=>{orden.push('cierre');return new Response('{}',{status:200})});
+    const pedir=jest.fn(async()=>{orden.push('cierre');return Response.json({ id: 'ronda', status: 'incompleta' })});
     await cerrarRondaManualmente('/api','ronda',navegar,{},pedir);
     expect(orden).toEqual(['guardado','marcas','cierre','inicio']);
     expect(pedir).toHaveBeenCalledWith('/api','/guard/patrols/ronda/finish-early',expect.objectContaining({method:'POST'}));
@@ -66,5 +66,91 @@ describe('cierre manual con evidencia incompleta',()=>{
     await expect(enviarTareasAlTerminar('/api','ronda',{permitirIncompletas:true})).resolves.toBeUndefined();
     jest.mocked(cargarEstadoTareas).mockReturnValue({...state,borradores:{tarea:{...state.borradores.tarea,fotos:[{clientPhotoId:'foto'}]}}});
     await expect(enviarTareasAlTerminar('/api','ronda',{permitirIncompletas:true})).rejects.toThrow();
+  });
+});
+
+describe('el cierre solo descarta la copia activa con el acuse de su propia ronda', () => {
+  const previa = Object.getOwnPropertyDescriptor(globalThis, 'window');
+  const datos = new Map<string, string>();
+  const clave = 'sentrycore.guard.active-round.v1';
+  beforeEach(() => {
+    datos.clear();
+    datos.set(clave, JSON.stringify({ patrol: { id: 'actual' } }));
+    Object.defineProperty(globalThis, 'window', { configurable: true, value: Object.assign(new EventTarget(), {
+      localStorage: {
+        getItem: (k: string) => datos.get(k) ?? null, setItem: (k: string, s: string) => datos.set(k, s),
+        removeItem: (k: string) => datos.delete(k),
+      },
+    }) });
+  });
+  afterEach(() => {
+    jest.restoreAllMocks();
+    if (previa) Object.defineProperty(globalThis, 'window', previa);
+    else Reflect.deleteProperty(globalThis, 'window');
+  });
+  it.each(['<html>portal</html>', '{}', '{"id":"otra","status":"completada"}', '{"id":"actual","status":"en_curso"}'])(
+    'no da por cerrado ante un 200 sin acuse válido (%s)', async body => {
+      const navegar = jest.fn();
+      await expect(cerrarRondaManualmente('/api', 'actual', navegar, {}, async () => new Response(body))).rejects.toThrow();
+      expect(datos.has(clave)).toBe(true);
+      expect(navegar).not.toHaveBeenCalled();
+    });
+  it('confirm-flow exige completed=true antes de salir', async () => {
+    const navegar = jest.fn();
+    await expect(confirmarTerminoDeRonda('/api', 'actual', navegar,
+      async () => Response.json({ completed: false }))).rejects.toThrow();
+    expect(datos.has(clave)).toBe(true);
+    expect(navegar).not.toHaveBeenCalled();
+  });
+  it('un cierre tardío no borra la ronda que se inició después', async () => {
+    const navegar = jest.fn();
+    await cerrarRondaManualmente('/api', 'vieja', navegar, {}, async () => Response.json({
+      id: 'vieja', status: 'completada',
+    }));
+    expect(datos.has(clave)).toBe(true);
+    expect(navegar).not.toHaveBeenCalled();
+  });
+  it('una ronda libre con acuse confirmado deja de ofrecerse al perder la red', async () => {
+    await cerrarRondaManualmente('/api', 'actual', jest.fn(), { freeRoam: true }, async () => Response.json({
+      id: 'actual', status: 'completada',
+    }));
+    expect(datos.has(clave)).toBe(false);
+  });
+  it('un acuse perdido de cierre libre se recupera al reintentar la misma ronda ya completada', async () => {
+    const navegar = jest.fn();
+    const pedir = jest.fn()
+      .mockResolvedValueOnce(Response.json({ message: 'Este recorrido ya está cerrado' }, { status: 409 }))
+      .mockResolvedValueOnce(Response.json({ patrolId: 'actual', patrolStatus: 'completada' }));
+    await cerrarRondaManualmente('/api', 'actual', navegar, { freeRoam: true }, pedir);
+    expect(pedir).toHaveBeenLastCalledWith('/api', '/checklists/patrols/actual/template?includeScanIds=true',
+      expect.objectContaining({ signal: expect.any(AbortSignal) }));
+    expect(datos.has(clave)).toBe(false);
+    expect(navegar).toHaveBeenCalledTimes(1);
+  });
+  it.each([{ patrolId: 'otra', patrolStatus: 'completada' }, { patrolId: 'actual', patrolStatus: 'pausada' }, {}])(
+    'conserva el recorrido libre si el 409 no se pudo verificar (%j)', async estado => {
+      const navegar = jest.fn();
+      const pedir = jest.fn()
+        .mockResolvedValueOnce(Response.json({ message: 'Este recorrido ya está cerrado' }, { status: 409 }))
+        .mockResolvedValueOnce(Response.json(estado));
+      await expect(cerrarRondaManualmente('/api', 'actual', navegar, { freeRoam: true }, pedir))
+        .rejects.toThrow('Este recorrido ya está cerrado');
+      expect(datos.has(clave)).toBe(true);
+      expect(navegar).not.toHaveBeenCalled();
+    });
+  it('no sube la foto de otra ronda al coincidir el identificador de un punto recuperado', async () => {
+    const fotos = await import('./guard-photo-store');
+    const subir = await import('./guard-evidence-upload');
+    const { estadoInicial, registrarEscaneo, guardarEstadoRonda } = await import('./guard-shift-state');
+    const clientScanId = 'desde-servidor:punto';
+    guardarEstadoRonda(registrarEscaneo(estadoInicial('actual'), {
+      checkpointId: 'punto', clientScanId, anomalias: [], confirmado: true, scannedAt: 'hora', metodo: 'nfc',
+    }));
+    jest.spyOn(fotos, 'listarPendientes').mockResolvedValue([
+      { destino: 'escaneo', patrolId: 'otra', clientEventId: clientScanId, serverId: 'marca-otra', takenAtDevice: 'hora' },
+    ]);
+    const enviar = jest.spyOn(subir, 'subirFotoPersistida').mockResolvedValue(true);
+    await enviarTareasAlTerminar('/api', 'actual');
+    expect(enviar).not.toHaveBeenCalled();
   });
 });

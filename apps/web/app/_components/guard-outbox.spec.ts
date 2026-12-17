@@ -25,7 +25,8 @@ beforeEach(async () => {
   jest.resetModules();
   const datos = new Map<string, string>();
   Object.defineProperty(globalThis, 'window', { configurable: true, value: {
-    localStorage: { getItem: (k: string) => datos.get(k) ?? null, setItem: (k: string, v: string) => datos.set(k, v) },
+    localStorage: { getItem: (k: string) => datos.get(k) ?? null, setItem: (k: string, v: string) => datos.set(k, v),
+      removeItem: (k: string) => datos.delete(k) },
     setTimeout: jest.fn(() => 1),
   } });
   Object.defineProperty(globalThis, 'navigator', { configurable: true, value: { onLine: true } });
@@ -210,4 +211,425 @@ it('una respuesta HTML 200 no autoriza borrar la evidencia local', async () => {
   expect(await cola.subirFotoPunto('/api', id(1), foto, new Date().toISOString())).toBe(false);
   fetchApi.mockResolvedValueOnce(Response.json({ id: id(2) }));
   expect(await cola.subirFotoPunto('/api', id(1), foto, new Date().toISOString())).toBe(true);
+});
+
+it('recupera una lectura sin marca local al recibir el acuse después de perder la respuesta', async () => {
+  const { cargarEstadoRonda, aplicarVeredictos, estadoInicial } = await import('./guard-shift-state');
+  const patrolId = id(7000);
+  const lectura = { method: 'nfc' as const, uid: 'tag', clientScanId: id(0), scannedAt: '2026-12-15T21:00:00Z' };
+  fetchApi.mockRejectedValueOnce(new TypeError('respuesta perdida'));
+  expect(await cola.enviarEscaneo('/api', patrolId, lectura)).toEqual({ clase: 'encolado' });
+  let enPantalla = estadoInicial(patrolId);
+  let otraRonda = estadoInicial(id(7001));
+  cola.suscribirVeredictos(resultados => {
+    enPantalla = aplicarVeredictos(enPantalla, resultados, () => true);
+    otraRonda = aplicarVeredictos(otraRonda, resultados);
+  });
+  fetchApi.mockResolvedValueOnce(Response.json({ results: [{
+    clientId: id(0), status: 'duplicado', checkpointId: id(4000), serverId: id(6000),
+  }] }));
+  await cola.sincronizar('/api');
+  const recibo = {
+    confirmado: true, metodo: 'nfc', clientScanId: id(0), scannedAt: lectura.scannedAt, scanId: id(6000),
+  };
+  expect(cargarEstadoRonda(patrolId).puntos[id(4000)]).toMatchObject(recibo);
+  expect(enPantalla.puntos[id(4000)]).toMatchObject({ ...recibo, fotoRequerida: true });
+  expect(otraRonda.puntos).toEqual({});
+  expect(cola.estadoCola().pendientes).toBe(0);
+});
+
+it('si fallan ambos respaldos avisa mientras el escaneo siga en memoria y reintenta con el mismo ID', async () => {
+  const { reflejarEnColaNativa } = await import('./guard-native-outbox');
+  jest.mocked(reflejarEnColaNativa).mockRejectedValueOnce(new Error('sin respaldo'));
+  jest.spyOn(window.localStorage, 'setItem').mockImplementation(() => { throw Error('sin espacio'); });
+  Object.defineProperty(globalThis, 'navigator', { configurable: true, value: { onLine: false } });
+  const marca = { method: 'nfc' as const, uid: 'tag', clientScanId: id(0) };
+  expect(await cola.enviarEscaneo('/api', id(7000), marca)).toMatchObject({ clase: 'encolado', sinRespaldo: true });
+  await cola.sincronizar('/api');
+  expect(fetchApi).not.toHaveBeenCalled();
+  expect(cola.estadoCola()).toMatchObject({ pendientes: 1, soloEnMemoria: 1 });
+  Reflect.deleteProperty(globalThis, 'navigator');
+  fetchApi.mockResolvedValueOnce(aceptados([id(0)]));
+  await cola.sincronizar('/api');
+  expect(idsEnviados(fetchApi.mock.calls[0]?.[1])).toEqual([id(0)]);
+  expect(cola.estadoCola()).toMatchObject({ pendientes: 0, soloEnMemoria: 0 });
+});
+
+it('espera el respaldo nativo sin mostrar un fallo ni sacar la marca de la cola web', async () => {
+  const { reflejarEnColaNativa } = await import('./guard-native-outbox');
+  jest.spyOn(window.localStorage, 'setItem').mockImplementation(() => { throw Error('sin espacio'); });
+  let confirmar!: (ok: boolean) => void;
+  jest.mocked(reflejarEnColaNativa).mockReturnValueOnce(new Promise(resolve => { confirmar = resolve; }));
+  const avisos = jest.fn();
+  cola.suscribirCola(avisos);
+  encolarEscaneos(1);
+  expect(avisos).toHaveBeenLastCalledWith(expect.objectContaining({ pendientes: 1, soloEnMemoria: 0 }));
+  confirmar(true);
+  await new Promise(resolve => setImmediate(resolve));
+  expect(avisos).toHaveBeenLastCalledWith(expect.objectContaining({ pendientes: 1, soloEnMemoria: 0 }));
+});
+
+it('una escritura posterior respalda también las marcas que solo estaban en memoria', async () => {
+  jest.spyOn(window.localStorage, 'setItem').mockImplementationOnce(() => { throw Error('sin espacio'); });
+  encolarEscaneos(1);
+  await new Promise(resolve => setImmediate(resolve));
+  expect(cola.estadoCola()).toMatchObject({ pendientes: 1, soloEnMemoria: 1 });
+  encolarEscaneos(2);
+  expect(cola.estadoCola()).toMatchObject({ pendientes: 2, soloEnMemoria: 0 });
+});
+
+it('despacha al recuperar contacto con la API aunque Android mantenga onLine en false', async () => {
+  const { confirmarContacto, olvidarContacto } = await import('./guard-connectivity');
+  const documento = Object.getOwnPropertyDescriptor(globalThis, 'document');
+  Object.defineProperty(globalThis, 'window', { configurable: true, value: Object.assign(new EventTarget(), window) });
+  Object.defineProperty(globalThis, 'document', { configurable: true, value: new EventTarget() });
+  Object.defineProperty(globalThis, 'navigator', { configurable: true, value: { onLine: false } });
+  const detener = cola.iniciarAutoSync('/api');
+  try {
+    const marca = { method: 'nfc' as const, uid: 'tag', clientScanId: id(0) };
+    expect(await cola.enviarEscaneo('/api', id(7000), marca)).toEqual({ clase: 'encolado' });
+    await cola.sincronizar('/api');
+    expect(fetchApi).not.toHaveBeenCalled();
+    fetchApi.mockResolvedValueOnce(aceptados([id(0)]));
+    confirmarContacto();
+    await new Promise(resolve => setImmediate(resolve));
+    expect(fetchApi).toHaveBeenCalledTimes(1);
+    expect(idsEnviados(fetchApi.mock.calls[0]?.[1])).toEqual([id(0)]);
+    expect(cola.estadoCola().pendientes).toBe(0);
+  } finally {
+    detener();
+    olvidarContacto();
+    if (documento) Object.defineProperty(globalThis, 'document', documento);
+    else Reflect.deleteProperty(globalThis, 'document');
+  }
+});
+
+it('un fallo nativo tardío no reactiva un aviso después de recibir el acuse', async () => {
+  const { reflejarEnColaNativa } = await import('./guard-native-outbox');
+  jest.spyOn(window.localStorage, 'setItem').mockImplementation(() => { throw Error('sin espacio'); });
+  let terminar!: (ok: boolean) => void;
+  jest.mocked(reflejarEnColaNativa).mockReturnValueOnce(new Promise(resolve => { terminar = resolve; }));
+  encolarEscaneos(1);
+  fetchApi.mockResolvedValueOnce(aceptados([id(0)]));
+  await cola.sincronizar('/api');
+  terminar(false);
+  await new Promise(resolve => setImmediate(resolve));
+  expect(cola.estadoCola()).toMatchObject({ pendientes: 0, soloEnMemoria: 0 });
+});
+
+describe('relevo de guardia en un mismo teléfono', () => {
+  const documento = Object.getOwnPropertyDescriptor(globalThis, 'document');
+  const empresa = id(90), guardia = id(91), otro = id(92);
+  const scope = empresa + ':' + guardia;
+  const colaLocal = 'sentrycore.guard.outbox.v1';
+  const marca = { method: 'nfc' as const, uid: 'tag', clientScanId: id(0), scannedAt: '2026-12-17T02:00:00Z' };
+  const libro = { criticality: 'media' as const, clientEventId: id(1), text: 'aviso' };
+  const offline = (sinRed: boolean) => Object.defineProperty(globalThis, 'navigator', {
+    configurable: true, value: { onLine: !sinRed },
+  });
+  beforeEach(() => {
+    Object.defineProperty(globalThis, 'window', { configurable: true, value: Object.assign(new EventTarget(), window) });
+    Object.defineProperty(globalThis, 'document', { configurable: true, value: new EventTarget() });
+    offline(true);
+  });
+  afterEach(() => {
+    if (documento) Object.defineProperty(globalThis, 'document', documento);
+    else Reflect.deleteProperty(globalThis, 'document');
+  });
+  function autorizar(actor = guardia, propias = [id(7000)], falloRecuperacion?: number) {
+    const lotes: string[][] = [];
+    fetchApi.mockImplementation(async (path, init) => {
+      if (path === '/api/auth/session') return Response.json({ user: { id: actor, tenantId: empresa, role: 'GUARDIA' } });
+      if (path === '/api/checklists/patrols/recovery-scope') {
+        if (falloRecuperacion) return new Response(null, { status: falloRecuperacion });
+        return Response.json({ patrolIds: propias });
+      }
+      if (path !== '/api/sync/push') throw Error('Ruta inesperada');
+      const ids = idsEnviados(init);
+      lotes.push(ids);
+      return aceptados(ids);
+    });
+    return lotes;
+  }
+  it('incluye empresa y guardia en ambas copias de la cola, sin mutar lo enviado directo', async () => {
+    const { reflejarEnColaNativa } = await import('./guard-native-outbox');
+    offline(false);
+    fetchApi.mockResolvedValueOnce(new Response(null, { status: 503 })).mockResolvedValueOnce(new Response(null, { status: 503 }));
+    await cola.enviarEscaneo('/api', id(7000), marca, scope);
+    await cola.enviarNovedad('/api', libro, scope);
+    expect(JSON.parse(String(fetchApi.mock.calls[0]?.[1]?.body))).toEqual(marca);
+    expect(JSON.parse(String(fetchApi.mock.calls[1]?.[1]?.body))).toEqual(libro);
+    const operaciones = JSON.parse(window.localStorage.getItem(colaLocal)!);
+    for (const [i, datos] of [marca, libro].entries()) {
+      const payload = { ...datos, expectedActorId: guardia, expectedTenantId: empresa };
+      expect(operaciones[i].payload).toEqual(payload);
+      expect(reflejarEnColaNativa).toHaveBeenNthCalledWith(i+1, '/api', expect.objectContaining({ payload }));
+    }
+  });
+  it('un cambio de cuenta durante el POST directo mantiene la novedad en la cola de su autor', async () => {
+    offline(false);
+    fetchApi.mockResolvedValueOnce(Response.json({ message: 'Este registro pendiente pertenece a otra sesión' }, { status: 409 }));
+    const envio = await cola.enviarNovedad('/api', libro, scope);
+    const init = fetchApi.mock.calls[0]?.[1];
+    expect(new Headers(init?.headers).get('X-SentryCore-Guard-Scope')).toBe(scope);
+    expect(JSON.parse(String(init?.body))).toEqual(libro);
+    expect(envio).toEqual({ clase: 'encolado' });
+    expect(JSON.parse(window.localStorage.getItem(colaLocal)!)).toMatchObject([{
+      estado: 'pendiente', payload: { ...libro, expectedActorId: guardia, expectedTenantId: empresa },
+    }]);
+  });
+  it('un conflicto de negocio en el envío directo conserva su motivo real', async () => {
+    offline(false);
+    fetchApi.mockResolvedValueOnce(Response.json({ message: 'El recorrido está cerrado' }, { status: 409 }));
+    await expect(cola.enviarNovedad('/api', libro, scope)).resolves.toEqual({
+      clase: 'rechazado', mensaje: 'El recorrido está cerrado',
+    });
+    expect(window.localStorage.getItem(colaLocal)).toBeNull();
+  });
+  it.each([undefined, 'no-es-id:invalido'])('manda un pánico de inmediato sin cabecera si el alcance es %s', async alcance => {
+    offline(false);
+    fetchApi.mockResolvedValueOnce(Response.json({ id: id(200) }));
+    const alerta = { clientEventId: id(3), criticality: 'panico' as const };
+    await expect(cola.enviarNovedad('/api', alerta, alcance)).resolves.toMatchObject({ clase: 'confirmado' });
+    const init = fetchApi.mock.calls[0]?.[1];
+    expect(new Headers(init?.headers).has('X-SentryCore-Guard-Scope')).toBe(false);
+    expect(JSON.parse(String(init?.body))).toEqual(alerta);
+  });
+  it.each([empresa + ':' + otro, id(93) + ':' + guardia])(
+    'no muestra, envía ni descarta trabajo ajeno aunque haya una sesión nueva (%s)', async relevo => {
+      const fotos = await import('./guard-photo-store');
+      jest.spyOn(fotos, 'fijarServerId').mockResolvedValue();
+      const salir = cola.iniciarAutoSync('/api', scope);
+      await cola.enviarEscaneo('/api', id(7000), marca, scope);
+      await cola.enviarNovedad('/api', libro, scope);
+      await cola.sincronizar('/api');
+      expect(cola.estadoCola().pendientes).toBe(2);
+      salir();
+      const relevar = cola.iniciarAutoSync('/api', relevo);
+      const lotes = autorizar(otro);
+      offline(false);
+      await cola.sincronizar('/api');
+      expect(lotes).toEqual([]);
+      expect(cola.estadoCola()).toMatchObject({ pendientes: 0, rechazadas: [] });
+      cola.descartarRechazadas();
+      expect(JSON.parse(window.localStorage.getItem(colaLocal)!)).toHaveLength(2);
+      relevar();
+      const propias = autorizar();
+      const detener = cola.iniciarAutoSync('/api', scope);
+      await cola.sincronizar('/api');
+      expect(propias).toEqual([[id(0), id(1)]]);
+      expect(cola.estadoCola().pendientes).toBe(0);
+      detener();
+    });
+  it('una foto sin enlace durable conserva su novedad y no impide confirmar el escaneo del mismo lote', async () => {
+    const detener = cola.iniciarAutoSync('/api', scope);
+    await cola.enviarEscaneo('/api', id(7000), marca, scope);
+    await cola.enviarNovedad('/api', libro, scope);
+    await cola.sincronizar('/api');
+    const lotes = autorizar();
+    const recibir = jest.fn();
+    cola.suscribirVeredictos(recibir);
+    offline(false);
+    // Simular la app sin IndexedDB. No se puede garantizar el vínculo con la foto.
+    await cola.sincronizar('/api');
+    expect(lotes).toEqual([[id(0), id(1)]]);
+    expect(recibir).toHaveBeenCalledWith([expect.objectContaining({ clientId: id(0) })]);
+    expect(cola.estadoCola()).toMatchObject({ pendientes: 1, rechazadas: [] });
+    const fotos = await import('./guard-photo-store');
+    jest.spyOn(fotos, 'fijarServerId').mockResolvedValue();
+    await cola.sincronizar('/api');
+    expect(lotes[1]).toEqual([id(1)]);
+    expect(cola.estadoCola().pendientes).toBe(0);
+    detener();
+  });
+  it('no atribuye una alerta a un guardia que ingresó mientras el envío directo esperaba respuesta', async () => {
+    let terminar!: (r: Response) => void;
+    fetchApi.mockImplementationOnce(() => new Promise(resolve => { terminar = resolve; }));
+    offline(false);
+    const enviando = cola.enviarNovedad('/api', { criticality: 'panico', clientEventId: id(4) });
+    await new Promise(resolve => setImmediate(resolve));
+    offline(true);
+    const detener = cola.iniciarAutoSync('/api', scope);
+    terminar(new Response(null, { status: 503 }));
+    await enviando;
+    const [alerta] = JSON.parse(window.localStorage.getItem(colaLocal)!);
+    expect(alerta.payload.expectedActorId).toBeUndefined();
+    expect(cola.estadoCola().pendientes).toBe(0);
+    detener();
+  });
+  it('una sesión distinta en la API impide incluso el POST y conserva la marca', async () => {
+    const detener = cola.iniciarAutoSync('/api', scope);
+    await cola.enviarEscaneo('/api', id(7000), marca, scope);
+    await cola.sincronizar('/api');
+    const lotes = autorizar(otro);
+    offline(false);
+    await cola.sincronizar('/api');
+    expect(lotes).toEqual([]);
+    expect(cola.estadoCola()).toMatchObject({ pendientes: 1, rechazadas: [], ultimoFallo: 'sync_otra_sesion' });
+    detener();
+  });
+  it('el acuse del guardia anterior no bloquea el envío ni cambia el último envío del relevo', async () => {
+    const salir = cola.iniciarAutoSync('/api', scope);
+    await cola.enviarEscaneo('/api', id(7000), marca, scope);
+    await cola.sincronizar('/api');
+    let terminar!: (r: Response) => void;
+    fetchApi.mockResolvedValueOnce(Response.json({ user: { id: guardia, tenantId: empresa, role: 'GUARDIA' } }))
+      .mockImplementationOnce(() => new Promise(resolve => { terminar = resolve; }));
+    offline(false);
+    const anterior = cola.sincronizar('/api');
+    await new Promise(resolve => setImmediate(resolve));
+    salir();
+
+    offline(true);
+    const siguiente = empresa + ':' + otro;
+    const detener = cola.iniciarAutoSync('/api', siguiente);
+    await cola.enviarEscaneo('/api', id(7001), { ...marca, clientScanId: id(2) }, siguiente);
+    const lotes = autorizar(otro);
+    const recibir = jest.fn();
+    cola.suscribirVeredictos(recibir);
+    offline(false);
+    const actual = cola.sincronizar('/api');
+    await new Promise(resolve => setImmediate(resolve));
+    const enviadosAntesDelAcuse = [...lotes];
+    const ultimoEnvio = cola.estadoCola().ultimoEnvioAt;
+    terminar(aceptados([id(0)]));
+    await Promise.all([anterior, actual]);
+    expect(enviadosAntesDelAcuse).toEqual([[id(2)]]);
+    expect(cola.estadoCola()).toMatchObject({ pendientes: 0, ultimoEnvioAt: ultimoEnvio });
+    expect(recibir).toHaveBeenCalledTimes(1);
+    expect(recibir).toHaveBeenCalledWith([expect.objectContaining({ clientId: id(2) })]);
+    detener();
+  });
+  it('si no se pueden verificar rondas viejas, entrega las alertas y las marcas de otras rondas del guardia', async () => {
+    const fotos = await import('./guard-photo-store');
+    jest.spyOn(fotos, 'fijarServerId').mockResolvedValue();
+    window.localStorage.setItem(colaLocal, JSON.stringify([{
+      clientId: id(0), type: 'scan', payload: marca, patrolId: id(7000),
+      queuedAt: marca.scannedAt, estado: 'pendiente', intentos: 0,
+    }]));
+    const detener = cola.iniciarAutoSync('/api', scope);
+    await cola.enviarEscaneo('/api', id(7000), { ...marca, clientScanId: id(1) }, scope);
+    await cola.enviarEscaneo('/api', id(7001), { ...marca, clientScanId: id(2) }, scope);
+    await cola.enviarNovedad('/api', { clientEventId: id(3), criticality: 'panico' }, scope);
+    await cola.sincronizar('/api');
+    offline(false);
+    const lotes = autorizar(guardia, [id(7000)], 503);
+    await cola.sincronizar('/api');
+    expect(lotes).toEqual([[id(2), id(3)]]);
+    expect(cola.estadoCola()).toMatchObject({ pendientes: 1, rechazadas: [] });
+    const recuperadas = autorizar();
+    await cola.sincronizar('/api');
+    expect(recuperadas).toEqual([[id(0), id(1)]]);
+    expect(cola.estadoCola().pendientes).toBe(0);
+    detener();
+  });
+  it('una cookie renovada con otra cuenta conserva el punto y no publica rechazo definitivo', async () => {
+    const detener = cola.iniciarAutoSync('/api', scope);
+    await cola.enviarEscaneo('/api', id(7000), marca, scope);
+    await cola.sincronizar('/api');
+    const recibir = jest.fn();
+    cola.suscribirVeredictos(recibir);
+    offline(false);
+    fetchApi.mockImplementation(async path => path === '/api/auth/session'
+      ? Response.json({ user: { id: guardia, tenantId: empresa, role: 'GUARDIA' } })
+      : Response.json({ results: [{ clientId: id(0), status: 'rechazado', reason: 'Este registro pendiente pertenece a otra sesión' }] }));
+    await cola.sincronizar('/api');
+    expect(cola.estadoCola()).toMatchObject({ pendientes: 1, rechazadas: [] });
+    expect(recibir).not.toHaveBeenCalled();
+    autorizar();
+    await cola.sincronizar('/api');
+    expect(cola.estadoCola().pendientes).toBe(0);
+    detener();
+  });
+  it('el resumen 2/2 espera a la cola web y termina tras el duplicado confirmado por Android', async () => {
+    const tareas = await import('./guard-tareas-modelo');
+    jest.spyOn(tareas, 'modificarEstadoTareas').mockImplementation(async (patrolId, editar) =>
+      editar({ patrolId, cola: [], enviadas: [] }));
+    const { solicitarCierreResumen, cierreDeResumenEnCurso } = await import('./guard-round-finish');
+    const { estadoInicial, registrarEscaneo, guardarEstadoRonda } = await import('./guard-shift-state');
+    const patrolId = id(7000);
+    const puntos = [{ id: id(601), name: 'A', position: 1 }, { id: id(602), name: 'B', position: 2, isClosingPoint: true }];
+    const estado = puntos.reduce((actual, punto, index) => registrarEscaneo(actual, {
+      checkpointId: punto.id, clientScanId: index ? marca.clientScanId : id(100), anomalias: [],
+      confirmado: !index, scannedAt: marca.scannedAt, metodo: 'nfc',
+    }), estadoInicial(patrolId));
+    estado.cierre = { clientScanId: marca.clientScanId, confirmado: false, cerradaAt: marca.scannedAt,
+      scanned: 2, expected: 2, faltantes: [], alertaEnviada: false };
+    guardarEstadoRonda(estado);
+    const detener = cola.iniciarAutoSync('/api', scope);
+    const controller = new AbortController();
+    const navegar = jest.fn(), alEsperar = jest.fn();
+    try {
+      await cola.enviarEscaneo('/api', patrolId, marca, scope);
+      const cierre = solicitarCierreResumen({ apiUrl: '/api', estado, puntos, recoveryScope: scope,
+        signal: controller.signal, navegar, alEsperar });
+      await new Promise(resolve => setImmediate(resolve));
+      expect(alEsperar).toHaveBeenCalled();
+      expect(fetchApi).not.toHaveBeenCalled();
+      expect(cierreDeResumenEnCurso(patrolId, scope)).toBe(true);
+      fetchApi.mockResolvedValueOnce(Response.json({ user: { id: guardia, tenantId: empresa, role: 'GUARDIA' } }))
+        .mockResolvedValueOnce(Response.json({ results: [{ clientId: marca.clientScanId, status: 'duplicado',
+          serverId: id(701), checkpointId: id(602), patrolClosed: true }] }))
+        .mockResolvedValueOnce(Response.json({ patrolId, patrolStatus: 'completada' }))
+        .mockResolvedValueOnce(Response.json({ id: patrolId, status: 'completada' }));
+      offline(false);
+      window.dispatchEvent(new Event('online'));
+      await cierre;
+      expect(fetchApi.mock.calls.map(call => call[0])).toEqual(['/api/auth/session', '/api/sync/push',
+        '/api/checklists/patrols/' + patrolId + '/template?includeScanIds=true', '/api/guard/patrols/' + patrolId + '/finish-early']);
+      expect(navegar).toHaveBeenCalledTimes(1);
+      expect(cola.estadoCola().pendientes).toBe(0);
+      expect(cierreDeResumenEnCurso(patrolId, scope)).toBe(false);
+    } finally {
+      controller.abort();
+      detener();
+    }
+  });
+  it('de una cola anterior al registro de autor verifica las rondas y conserva lo que no puede atribuir', async () => {
+    const comunes = { queuedAt: marca.scannedAt, estado: 'pendiente', intentos: 0 };
+    window.localStorage.setItem(colaLocal, JSON.stringify([
+      { ...comunes, clientId: id(0), type: 'scan', payload: marca, patrolId: id(7000) },
+      { ...comunes, clientId: id(1), type: 'event', payload: libro },
+      { ...comunes, clientId: id(2), type: 'event', payload: { ...libro, clientEventId: id(2) }, patrolId: id(7001) },
+    ]));
+    const lotes = autorizar();
+    offline(false);
+    const detener = cola.iniciarAutoSync('/api', scope);
+    await cola.sincronizar('/api');
+    expect(lotes).toEqual([[id(0)]]);
+    expect(JSON.parse(window.localStorage.getItem(colaLocal)!).map((op: { clientId: string }) => op.clientId))
+      .toEqual([id(1), id(2)]);
+    expect(cola.estadoCola().pendientes).toBe(0);
+    detener();
+  });
+  it('un pánico sin patrulla ni autor se conserva y no se entrega como el guardia siguiente', async () => {
+    const panico = { clientEventId: id(3), criticality: 'panico' as const };
+    await expect(cola.enviarNovedad('/api', panico)).resolves.toMatchObject({ clase: 'encolado' });
+    const lotes = autorizar();
+    offline(false);
+    const detener = cola.iniciarAutoSync('/api', scope);
+    await cola.sincronizar('/api');
+    expect(lotes).toEqual([]);
+    expect(JSON.parse(window.localStorage.getItem(colaLocal)!)).toContainEqual(expect.objectContaining({ clientId: id(3) }));
+    detener();
+  });
+});
+
+it.each(['directo','cola'])('el acuse de cierre %s invalida el respaldo activo aunque luego falle el portal', async canal => {
+  const key = 'sentrycore.guard.active-round.v1';
+  const patrolId = id(7000);
+  window.localStorage.setItem(key, JSON.stringify({ patrol: { id: patrolId } }));
+  if (canal === 'directo') {
+    fetchApi.mockResolvedValueOnce(Response.json({ patrol: { id: patrolId, status: 'completada' },
+      checkpoint: { id: id(4000), name: 'Acceso' }, scanId: id(6000), anomalies: [],
+      progress: { scanned: 1, expected: 1, pct: 100, missedCheckpointIds: [] } }));
+    await cola.enviarEscaneo('/api', patrolId, { method: 'nfc', uid: 'tag', clientScanId: id(0) });
+  } else {
+    encolarEscaneos(1);
+    fetchApi.mockResolvedValueOnce(Response.json({ results: [
+      { clientId: id(0), status: 'duplicado', serverId: id(6000), checkpointId: id(4000), patrolClosed: true },
+    ] }));
+    await cola.sincronizar('/api');
+  }
+  expect(window.localStorage.getItem(key)).toBeNull();
 });

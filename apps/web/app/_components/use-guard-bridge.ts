@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useState } from 'react';
 
+import { observarConexion } from './guard-connectivity';
 import type {
   EstadoConexionPayload,
   PuntoDeTrazaPayload,
@@ -450,6 +451,9 @@ export function useGuardBridge(apiUrl?: string): PuenteGuardia {
     };
   }, [fase]);
 
+  const [respondeApi, setRespondeApi] = useState(false);
+  useEffect(() => observarConexion(apiUrl ?? '/api', conexion.enLinea, setRespondeApi), [apiUrl, conexion.enLinea]);
+
   const escanear = useCallback(
     (titulo: string) => cliente.escanearNfc({ titulo }),
     [cliente],
@@ -508,7 +512,7 @@ export function useGuardBridge(apiUrl?: string): PuenteGuardia {
     sinAntenaNfc,
     ...(aviso ? { aviso } : {}),
     ...(avisoUbicacion ? { avisoUbicacion } : {}),
-    conexion,
+    conexion: respondeApi && !conexion.enLinea ? { ...conexion, enLinea: true } : conexion,
     escanear,
     escanearQr,
     cancelarEscaneo,

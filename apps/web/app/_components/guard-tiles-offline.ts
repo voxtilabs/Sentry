@@ -30,6 +30,7 @@
  *    llamado no tiene nada nuevo que bajar.
  */
 
+import { hayConexion } from './guard-connectivity';
 import { recuadroDePuntos, tilesDelRecuadro, urlDeTile } from './guard-tiles-modelo';
 
 /** Niveles que se bajan: suficientes para ubicarse dentro de un recinto. */
@@ -90,7 +91,7 @@ export async function precacheTilesDeRuta(
   puntos: ReadonlyArray<PuntoConCoordenada>,
 ): Promise<void> {
   if (typeof navigator === 'undefined' || !('serviceWorker' in navigator)) return;
-  if (navigator.onLine === false) return; // Sin señal no hay nada que bajar.
+  if (!hayConexion()) return; // Sin señal no hay nada que bajar.
 
   const urls = urlsDeTilesDeRuta(plantilla, puntos);
   if (urls.length === 0) return;

@@ -675,9 +675,9 @@ label.guardia-boton-secundario { display: flex; align-items: center; justify-con
 .guardia-boton-panico { display: block; width: 100%; min-height: 4.5rem; border: 0; color: white; background: var(--guardia-rojo); font-size: 1.4rem; letter-spacing: .06em; }
 
 .guardia-resumen { margin-top: 1rem; }
-.guardia-cumplimiento { display: flex; align-items: baseline; gap: .6rem; margin: .3rem 0; }
-.guardia-cumplimiento strong { color: var(--guardia-ink); font-size: 3.2rem; letter-spacing: -.04em; }
-.guardia-cumplimiento span { color: var(--guardia-muted); font-size: 1.05rem; font-weight: 700; }
+.guardia-cumplimiento { display: flex; flex-wrap: wrap; align-items: baseline; gap: .1rem .6rem; margin: .3rem 0 .7rem; }
+.guardia-cumplimiento strong { color: var(--guardia-ink); font-size: min(3.2rem, 16vw); white-space: nowrap; line-height: 1.1; letter-spacing: -.04em; }
+.guardia-cumplimiento span { color: var(--guardia-muted); font-size: 1rem; font-weight: 700; }
 .guardia-resumen-conteo { margin: .2rem 0 1rem; color: var(--guardia-ink); font-size: 1.2rem; font-weight: 700; }
 .guardia-resumen-conteo.por-qr { margin: -.7rem 0 1rem; color: var(--guardia-ambar); font-size: 1.05rem; }
 .guardia-faltantes h3, .guardia-novedades-turno h3, .guardia-checklist h3 { margin: 1.1rem 0 .5rem; color: var(--guardia-ink); font-size: 1.2rem; }
@@ -1691,6 +1691,15 @@ html:has(.guardia-nav-inferior) { scroll-padding-bottom: calc(7.5rem + env(safe-
   .dashboard-shell[data-role="GUARDIA"] .empty-assignment h2.guard-site { font-size: 1.06rem; }
   .dashboard-shell[data-role="GUARDIA"] .guardia-boton-escanear { padding-inline: .55rem; font-size: 1.06rem; }
   .dashboard-shell[data-role="GUARDIA"] .guardia-tareas-punto h2 { font-size: 1.14rem; line-height: 1.2; }
+  .dashboard-shell[data-role="GUARDIA"] .guardia-resumen { padding: clamp(12px, 4vw, 20px); margin-top: .5rem; }
+  .dashboard-shell[data-role="GUARDIA"] .guardia-resumen h2 { font-size: 1.16rem; line-height: 1.16; }
+  /* El menú del turno mantiene su sitio sin tapar el cierre con letra grande. */
+  .dashboard-shell[data-role="GUARDIA"]:has(.guardia-nav-inferior) .guardia-resumen > button {
+    max-width: calc(100% - 44px);
+    text-wrap: balance;
+    font-size: 1rem;
+  }
+  .dashboard-shell[data-role="GUARDIA"] .guardia-resumen-conteo { font-size: 1rem; }
   .dashboard-shell[data-role="GUARDIA"] .topbar h1 { font-size: 1.08rem; line-height: 1.14; }
   .dashboard-shell[data-role="GUARDIA"] .topbar-actions { margin-inline-start: auto; }
 }
@@ -1710,4 +1719,72 @@ html:has(.guardia-nav-inferior) { scroll-padding-bottom: calc(7.5rem + env(safe-
     hyphens: auto;
   }
   .dashboard-shell[data-role="GUARDIA"] .guardia-ronda .guardia-cancelar { scroll-margin-block-end: .6rem; }
+}
+
+
+/* La misma confirmación para una entrega directa y para un registro duradero. */
+.dashboard-shell[data-role="GUARDIA"] .visits-receipt {
+  padding: .7em .85em;
+  margin-block: .6em;
+  border-radius: .75rem;
+  background: #dcfce7;
+  color: #14532d;
+  font-weight: 750;
+  font-size: 1.1rem;
+  overflow-wrap: anywhere;
+}
+.dashboard-shell[data-role="GUARDIA"] .guard-entrance > .guard-offline-title {
+  order: -2;
+  margin-block: .25rem 1rem;
+  overflow-wrap: anywhere;
+}
+.guard-offline-title h1 { font-size: 1.35rem; line-height: 1.2; margin: 0; }
+.guard-offline-title p { margin: .5rem 0 0; color: var(--guardia-ink); }
+.dashboard-shell[data-role="GUARDIA"] .guard-offline-title + .guard-visits-button {
+  background: #08734a;
+  color: white;
+  border-color: #08734a;
+}
+.dashboard-shell[data-role="GUARDIA"] .visits-panel .visits-heading {
+  flex-wrap: wrap;
+  gap: .5rem;
+}
+.dashboard-shell[data-role="GUARDIA"] .visits-panel :is(input,button,select,h2,h3) {
+  max-width: 100%;
+  min-width: 0;
+  overflow-wrap: anywhere;
+  line-height: 1.3;
+}
+.dashboard-shell[data-role="GUARDIA"] .visits-panel :is(input:not([type=checkbox]),button,select) {
+  height: auto;
+}
+
+/* El ancho intrínseco de un input y un título ampliado no deben estirar la columna. */
+@media (max-width: 480px) {
+  .login-shell { grid-template-columns: minmax(0, 1fr); }
+  .login-shell :is(.login-panel, .login-card, .login-form, .login-form > *, input, select, .company-guard-list, .company-guard-list li) {
+    min-width: 0;
+    max-width: 100%;
+  }
+  .login-shell .login-panel { padding-inline: clamp(12px, 4vw, 20px); }
+  .login-shell .login-card { overflow-wrap: anywhere; }
+  .login-shell .login-card h2 {
+    font-size: clamp(1.4rem, 6.4vw, 1.8rem);
+    line-height: 1.15;
+    text-wrap: balance;
+  }
+  .login-shell .login-card :is(.primary-button, .secondary-button, .text-button) {
+    white-space: normal;
+    overflow-wrap: anywhere;
+    height: auto;
+    line-height: 1.2;
+  }
+  .login-shell .login-intro { line-height: 1.35; margin-bottom: 1.25rem; }
+  .login-shell .company-access-code-field input {
+    font-size: 1.08rem;
+    letter-spacing: .06em;
+    padding-inline: .65rem;
+  }
+  .login-shell .company-access-code-field input::placeholder { font-size: .85rem; letter-spacing: normal; }
+  .login-shell .company-guard-list { grid-template-columns: minmax(0, 1fr); }
 }

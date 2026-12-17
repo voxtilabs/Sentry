@@ -35,7 +35,7 @@ import type {
   AuthIdentityRow,
   LoginResult,
 } from './auth.types';
-import { AUTH_REDIS } from './redis.provider';
+import { AUTH_REDIS, esperarRedisAuth } from './redis.provider';
 import { CompanyContext, companyContextKey, type CompanyGuard } from './company-context';
 import { companyCodeLookup, siteCodeLookup } from './company-code';
 import { decryptCompanyCode } from './company-code-display';
@@ -148,7 +148,7 @@ export class AuthService {
   ) {}
 
   async requestPasswordReset(email: string, sourceIp: string): Promise<void> {
-    if (this.redis.status === 'wait') await this.redis.connect();
+    await esperarRedisAuth(this.redis);
     const identityHash = createHash('sha256').update(email).digest('hex');
     const ipHash = createHash('sha256').update(sourceIp).digest('hex');
     const allowed = await this.redis.eval(
@@ -495,7 +495,7 @@ export class AuthService {
 
   /** Código de empresa: el mismo selector acotado que la tarjeta, sin sesión privilegiada. */
   async companyCode(code: string, sourceIp: string, device: string) {
-    if (this.redis.status === 'wait') await this.redis.connect();
+    await esperarRedisAuth(this.redis);
     const ipHash = createHash('sha256').update(sourceIp).digest('hex');
     const attempts = await this.redis.eval(
       `local n=redis.call('INCR',KEYS[1]); if n==1 then redis.call('EXPIRE',KEYS[1],60) end; return n`,
@@ -520,7 +520,7 @@ export class AuthService {
   /** The card authorizes a company picker, never an administrator session. */
   async companyCard(cardUid: string, sourceIp: string, device: string) {
     const uid = normalizarUidNfc(cardUid);
-    if (this.redis.status === 'wait') await this.redis.connect();
+    await esperarRedisAuth(this.redis);
     const ipHash = createHash('sha256').update(sourceIp).digest('hex');
     // Independent rate limit: a personal card can legitimately fall through
     // this endpoint on every login and must never spend its password/PIN budget.
@@ -544,7 +544,7 @@ export class AuthService {
   }
 
   async selectCompanyGuard(input: SelectCompanyGuardDto, sourceIp: string, device: string) {
-    if (this.redis.status === 'wait') await this.redis.connect();
+    await esperarRedisAuth(this.redis);
     const key = this.companyTicketKey(input.ticket);
     const serialized = await this.redis.get(key);
     if (!serialized) throw new UnauthorizedException('Vuelve a identificar la empresa con su código o tarjeta');
@@ -568,7 +568,7 @@ export class AuthService {
   }
 
   async companyPicker(contextToken: string | undefined, sourceIp: string, device: string) {
-    if (this.redis.status === 'wait') await this.redis.connect();
+    await esperarRedisAuth(this.redis);
     const { context, guards } = await new CompanyContext(this.dataSource, this.redis).guards(contextToken, device);
     const ticket = randomBytes(32).toString('base64url');
     await this.redis.set(this.companyTicketKey(ticket), JSON.stringify({ tenantId: context.tenantId,
@@ -580,7 +580,7 @@ export class AuthService {
 
   async endGuardDay(user: AuthenticatedUser, device: string, companyToken?: string) {
     if (user.role !== 'GUARDIA' || !user.tenant_id) throw new ForbiddenException();
-    if (this.redis.status === 'wait') await this.redis.connect();
+    await esperarRedisAuth(this.redis);
     const contexts = new CompanyContext(this.dataSource, this.redis);
     await contexts.tenantGuards(user.tenant_id, user.sub, true);
     let contextToken: string | null = null;
@@ -603,7 +603,7 @@ export class AuthService {
   }
 
   async revokeCompanyContext(token?: string) {
-    if (this.redis.status === 'wait') await this.redis.connect();
+    await esperarRedisAuth(this.redis);
     await new CompanyContext(this.dataSource, this.redis).revoke(token);
   }
 
@@ -717,7 +717,7 @@ export class AuthService {
   }
 
   private async assertLoginNotLocked(identityHash: string, ipHash: string): Promise<void> {
-    if (this.redis.status === 'wait') await this.redis.connect();
+    await esperarRedisAuth(this.redis);
     // TTL en vez de EXISTS: cuesta lo mismo y permite decir cuantos minutos
     // faltan. Un bloqueo sin plazo es indistinguible de una cuenta rota.
     const [porIdentidad, porIp] = await Promise.all([
@@ -815,7 +815,7 @@ export class AuthService {
     userId: string,
     tenantId: string | null,
   ): Promise<{ identidadesLiberadas: number }> {
-    if (this.redis.status === 'wait') await this.redis.connect();
+    await esperarRedisAuth(this.redis);
     // `users` tiene RLS: sin fijar el tenant en la conexion la consulta vuelve
     // vacia y el desbloqueo dice haber hecho algo sin hacer nada. Se fija en
     // una transaccion propia, como el resto de los servicios que leen fuera
@@ -876,7 +876,7 @@ export class AuthService {
 
   async logout(refreshToken?: string, companyToken?: string): Promise<void> {
     if (!refreshToken) return;
-    if (this.redis.status === 'wait') await this.redis.connect();
+    await esperarRedisAuth(this.redis);
     const refreshHash = createHash('sha256').update(refreshToken).digest('hex');
     const serialized = await this.redis.get(`auth:refresh:${refreshHash}`);
     if (!serialized) {
@@ -900,7 +900,7 @@ export class AuthService {
 
   async refresh(refreshToken?: string, companyToken?: string): Promise<AuthenticatedSession> {
     if (!refreshToken) throw new UnauthorizedException('Sesión inválida o expirada');
-    if (this.redis.status === 'wait') await this.redis.connect();
+    await esperarRedisAuth(this.redis);
 
     const refreshHash = createHash('sha256').update(refreshToken).digest('hex');
     const companyKey = companyToken && /^[\w-]{43}$/.test(companyToken) ? companyContextKey(companyToken) : '';
@@ -1111,7 +1111,7 @@ export class AuthService {
   }
 
   async listSessions(userId: string, currentFamilyId: string) {
-    if (this.redis.status === 'wait') await this.redis.connect();
+    await esperarRedisAuth(this.redis);
     const familyIds = await this.redis.smembers(`auth:user-sessions:${userId}`);
     if (!familyIds.length) return [];
     const serialized = await this.redis.mget(
@@ -1143,7 +1143,7 @@ export class AuthService {
   }
 
   async revokeAllSessions(userId: string): Promise<number> {
-    if (this.redis.status === 'wait') await this.redis.connect();
+    await esperarRedisAuth(this.redis);
     const familyIds = await this.redis.smembers(`auth:user-sessions:${userId}`);
     await Promise.all(familyIds.map((familyId) => this.revokeFamily(familyId)));
     return familyIds.length;
@@ -1157,7 +1157,7 @@ export class AuthService {
   ): Promise<AuthenticatedSession> {
     // Conecta de forma diferida para que readiness pueda informar Redis caído sin
     // impedir que Nest construya el módulo.
-    if (this.redis.status === 'wait') await this.redis.connect();
+    await esperarRedisAuth(this.redis);
     const familyId = randomUUID();
     const payload = {
       sub: identity.user_id,
@@ -1343,7 +1343,7 @@ export class AuthService {
   }
 
   private async getStoredSession(familyId: string): Promise<StoredSession | null> {
-    if (this.redis.status === 'wait') await this.redis.connect();
+    await esperarRedisAuth(this.redis);
     const serialized = await this.redis.get(`auth:session:${familyId}`);
     if (!serialized) return null;
     try {

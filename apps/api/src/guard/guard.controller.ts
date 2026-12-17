@@ -1,5 +1,6 @@
 import {
   Body,
+  ConflictException,
   Controller,
   Get,
   GoneException,
@@ -171,6 +172,12 @@ export class GuardController {
     @Body() input: ReportEventDto,
     @Req() request: Request & { user: AuthenticatedUser },
   ) {
+    // La cookie puede haber rotado durante la captura de una foto o un relevo.
+    // El alcance de la vista solo puede impedir la operación, nunca autorizarla.
+    const expected = request.headers['x-sentrycore-guard-scope'];
+    if (expected !== undefined && expected !== `${request.user.tenant_id}:${request.user.sub}`) {
+      throw new ConflictException('Este registro pendiente pertenece a otra sesión');
+    }
     return this.guardService.reportEvent(request.user.sub, input);
   }
 

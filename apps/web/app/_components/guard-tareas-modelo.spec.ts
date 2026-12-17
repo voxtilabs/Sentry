@@ -87,6 +87,14 @@ function estadoCon(...respuestas: Array<Parameters<typeof responderTarea>[1]>): 
 }
 
 describe('qué tarea toca en qué punto', () => {
+  it('dos referencias al mismo recibo nunca cubren dos fotos ni viajan repetidas', () => {
+    const conMinimo = (min: number) => loteParaEnviar(estadoCon({
+      item: { ...A_LAS_ONCE, photoMinCount: min }, value: 'ok', respondidaAt: RESPONDIDA_AT,
+      fotos: [{ clientPhotoId: 'a', photoId: 'recibo' }, { clientPhotoId: 'b', photoId: 'recibo' }],
+    }));
+    expect(conMinimo(2)).toEqual([]);
+    expect(conMinimo(1)[0]?.photoIds).toEqual(['recibo']);
+  });
   it('al escanear un punto salen SUS capturas antes de pedir la lectura', () => {
     expect(tareasDelPunto(TODAS, 'punto-cocina').map((item) => item.id)).toEqual([
       'tarea-refrigerador',

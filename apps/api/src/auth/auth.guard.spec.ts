@@ -38,6 +38,7 @@ function createGuard(metadata: Record<string, unknown>, payload = VALID_USER) {
     query: jest.fn().mockResolvedValue([{ active: true }]),
   } as unknown as DataSource;
   const redis = {
+    status: 'ready',
     exists: jest.fn().mockResolvedValue(0),
     ttl: jest.fn().mockResolvedValue(-2),
     get: jest.fn().mockResolvedValue(null),
@@ -128,3 +129,41 @@ describe('AuthGuard', () => {
 function tenantFor(role: Role): string | null {
   return role === 'SUPERADMIN' ? null : VALID_USER.tenant_id;
 }
+
+describe('sesiones concurrentes durante el arranque de la API', () => {
+  const permisos = { 'auth:requiredPermissions': ['patrols:execute'] };
+  const solicitud = () => context({ cookies: { sentrycore_access: 'valid' } });
+  it('espera una sola conexión antes de verificar las veinte sesiones', async () => {
+    const { guard, redis } = createGuard(permisos);
+    const conectar = jest.fn(async () => {
+      Object.assign(redis,{status:'connecting'});
+      await new Promise(resolve => setTimeout(resolve, 15));
+      Object.assign(redis,{status:'ready'});
+    });
+    Object.assign(redis, { status: 'wait', connect: conectar });
+    jest.mocked(redis.exists).mockImplementation(async () => {
+      if (redis.status !== 'ready') throw Error('Redis todavía no admite comandos');
+      return 0;
+    });
+    const resultados = await Promise.allSettled(Array.from({length:20}, () => guard.canActivate(solicitud())));
+    expect(conectar).toHaveBeenCalledTimes(1);
+    expect(resultados.filter(r => r.status === 'fulfilled' && r.value)).toHaveLength(20);
+    expect(redis.exists).toHaveBeenCalledTimes(20);
+  });
+  it('ante una conexión fallida deniega temporalmente el acceso y conserva la revocación al reconectar', async () => {
+    const { guard, redis } = createGuard(permisos);
+    Object.assign(redis, { status: 'wait', connect: jest.fn().mockRejectedValue(new Error('sin conexión')) });
+    await expect(guard.canActivate(solicitud())).rejects.toMatchObject({status:503});
+    expect(redis.exists).not.toHaveBeenCalled();
+    Object.assign(redis, { status: 'ready' });
+    jest.mocked(redis.exists).mockResolvedValue(1);
+    await expect(guard.canActivate(solicitud())).rejects.toBeInstanceOf(UnauthorizedException);
+  });
+  it('si Redis se desconecta justo al comprobar la revocación, no acepta la sesión ni la da por caducada', async () => {
+    const { guard, redis } = createGuard(permisos);
+    Object.assign(redis, { status:'ready' });
+    jest.mocked(redis.exists).mockRejectedValue(new Error('Connection is closed.'));
+    await expect(guard.canActivate(solicitud())).rejects.toMatchObject({status:503});
+    expect(redis.get).not.toHaveBeenCalled();
+  });
+});

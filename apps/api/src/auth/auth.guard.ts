@@ -17,7 +17,7 @@ import { DataSource } from 'typeorm';
 
 import { ALLOW_BILLING_ONLY } from './decorators/billing-only.decorator';
 import { IS_PUBLIC } from './decorators/public.decorator';
-import { AUTH_REDIS } from './redis.provider';
+import { AUTH_REDIS, esperarRedisAuth } from './redis.provider';
 import { REQUIRED_PERMISSIONS } from './decorators/permissions.decorator';
 import { REQUIRES_TENANT } from './decorators/tenant-scope.decorator';
 import { requestLogContext } from '../observability/request-context';
@@ -144,17 +144,21 @@ export class AuthGuard implements CanActivate {
       );
     }
 
-    if (await this.redis.exists(`auth:revoked-family:${payload.sid}`)) {
+    await esperarRedisAuth(this.redis);
+    const revocada = await this.redis.exists(`auth:revoked-family:${payload.sid}`).catch(() => {
+      throw new ServiceUnavailableException('No pudimos comprobar tu sesión en este momento. Vuelve a intentarlo.');
+    });
+    if (revocada) {
       this.auditDenied(context, 'revoked_session', payload);
       throw new UnauthorizedException('La sesión ya no está activa');
     }
     const sessionKey = `auth:session:${payload.sid}`;
-    const serializedSession = await this.redis.get(sessionKey);
+    const serializedSession = await this.redis.get(sessionKey).catch(() => null);
     if (serializedSession) {
       try {
         const session = JSON.parse(serializedSession) as Record<string, unknown>;
         session.lastUsedAt = new Date().toISOString();
-        await this.redis.set(sessionKey, JSON.stringify(session), 'KEEPTTL');
+        await this.redis.set(sessionKey, JSON.stringify(session), 'KEEPTTL', 'XX');
       } catch {
         // Una metadata dañada no concede ni quita acceso; el JWT y la revocación mandan.
       }

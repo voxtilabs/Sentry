@@ -3,9 +3,10 @@ import { crearConsultaPublica, VistaConsultaPublica } from './src/visits/public-
 import { crearCamaraOcr, VistaCamaraOcr } from './src/visits/ocr-camera';
 import { StatusBar } from 'expo-status-bar';
 import { SafeAreaProvider, SafeAreaView, initialWindowMetrics } from 'react-native-safe-area-context';
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   ActivityIndicator,
+  Image,
   AppState,
   Linking,
   Pressable,
@@ -25,7 +26,7 @@ import { crearManejadoresNfc } from './src/nfc/handlers';
 import { puertoNfcAndroid } from './src/nfc/native-port';
 import { crearCamaraQr, VistaCamaraQr } from './src/qr/camara';
 import { detenerTrazaEnSegundoPlano } from './src/geo/traza-fondo';
-import { leerRutaOffline, type RutaOfflineGuardada } from './src/offline/route-store';
+import { crearRecuperacionWebView, guionRespaldoAnterior, INICIO, RESPALDO } from './src/observability/webview-recovery';
 import { sincronizarCola } from './src/offline/sync-queue';
 import { registrarSincronizacionBackground } from './src/offline/sync-task';
 import { ErrorBoundary } from './src/observability/ErrorBoundary';
@@ -40,13 +41,7 @@ import { iniciarEscuchaNfcLogin, detenerEscuchaNfcLogin } from './src/nfc/login-
 import mobilePackage from './package.json';
 
 const DEVELOPMENT_URL = 'http://10.0.2.2:13000';
-/**
- * Cuanto se espera antes de recargar sola, y otra vez antes de rendirse.
- * Ocho segundos porque la ronda empieza en la puerta del recinto, donde la
- * señal es mala: menos convierte una red lenta en un falso error, y mas hace
- * que el guardia crea que la app se colgo.
- */
-const PACIENCIA_MS = 8_000;
+const INTERVALO_COLA_MS = 20_000;
 /*
  * Deja inspeccionar el portal desde `chrome://inspect` de un PC, con DevTools
  * completas: consola, red, elementos.
@@ -205,30 +200,21 @@ export default function App() {
 function AppShell({ portal }: { portal: URL }) {
   const { fontScale } = useWindowDimensions();
   const webView = useRef<WebView>(null);
-  const [generacionWebView, setGeneracionWebView] = useState(0);
-  const recuperacionesMotor = useRef(0);
-  const [loading, setLoading] = useState(true);
-  const [failed, setFailed] = useState(false);
-  const [rutaOffline, setRutaOffline] = useState<RutaOfflineGuardada>();
-  /*
-   * Que fallo exactamente. Sin esto, cualquier problema del WebView se ve
-   * igual —una pantalla que no avanza— y lo unico que la persona puede
-   * reportar es "no abre". Con el motivo a la vista, un guardia en terreno
-   * puede leerlo por radio y soporte sabe si es la red, el portal o el
-   * componente del sistema.
-   */
-  const [motivoFallo, setMotivoFallo] = useState<string>();
-  /** Solo se recarga sola UNA vez: en bucle taparia un fallo de verdad. */
-  const reintentado = useRef(false);
-  const cargadoInicialmente = useRef(false);
-  const falloDeCarga = useRef(false);
-  const falloHttpDocumento = useRef(false);
-  const falloTransitorio = useRef(false);
-  const [intentoInicial, setIntentoInicial] = useState(0);
+  const [inicio, setInicio] = useState(INICIO);
+  const recuperacion = useMemo(
+    () => crearRecuperacionWebView(portal.origin, setInicio),
+    [portal.origin],
+  );
+  const respaldoAnterior = useMemo(() => guionRespaldoAnterior(portal.origin), [portal.origin]);
+  const { generacion, estado } = inicio;
+  const destino = useMemo(() => ({
+    uri: inicio.respaldo ? new URL(RESPALDO, portal.origin).href : portal.href,
+  }), [inicio.respaldo, portal]);
   const [urlActual, setUrlActual] = useState(portal.href);
   const [bloqueo, setBloqueo] = useState<{
     motivo: MotivoIncompatible | 'portal-sin-puente'; mensaje: string;
   } | null>(null);
+  const visible = estado === 'lista' && !bloqueo;
   // La cámara del respaldo por QR (#226) vive fuera del árbol de React: el
   // puente resuelve el escaneo con una promesa y un componente que se desmonta
   // no puede resolverla. `VistaCamaraQr` solo la mira.
@@ -239,8 +225,8 @@ function AppShell({ portal }: { portal: URL }) {
     () => ({ ...crearManejadoresNfc(puertoNfcAndroid, camaraQr.lector), escanearOcr: camaraOcr.scan, cancelarOcr: camaraOcr.cancel, consultarVehiculoPublico: consultaPublica.start, cancelarConsultaPublica: consultaPublica.cancel }),
     [camaraQr, camaraOcr, consultaPublica],
   );
-  const referenceAllowed=useRef(false);
-  referenceAllowed.current=new URL(urlActual).pathname.startsWith('/app/supervisor');
+  const referenceAllowed = useRef(false);
+  referenceAllowed.current = visible && urlActual.startsWith(portal.origin + '/app/supervisor');
   const puente = useMemo(() => crearPuenteNativo({
     puedeCapturarReferencia: () => referenceAllowed.current,
     portalOrigen: portal.origin,
@@ -252,126 +238,74 @@ function AppShell({ portal }: { portal: URL }) {
 
   useEffect(() => puente.detener, [puente]);
 
-  /*
-   * Si la carga no termina, se avisa. Antes la pantalla giraba para siempre.
-   *
-   * No es hipotetico: en un Android 9 con Chrome 124 de proveedor de WebView, el
-   * componente **no llega a inicializarse** —`NoClassDefFoundError:
-   * android/webkit/PacProcessor`, una clase que existe desde Android 10— asi que
-   * `onLoadEnd` no dispara nunca y la app se queda en "Abriendo SentryCore..."
-   * sin un solo mensaje. A un guardia con un telefono viejo le pasa lo mismo, y
-   * lo unico que puede reportar es "no abre".
-   *
-   * 20 segundos: una ronda empieza en la puerta del recinto, donde la señal
-   * suele ser mala. Menos que eso convierte una red lenta en un falso error.
-   */
-  useEffect(() => {
-    if (!loading || failed || cargadoInicialmente.current) return undefined;
-    const aviso = setTimeout(() => {
-      // Primero se reintenta SOLO. Comprobado en varios telefonos: la primera
-      // carga se queda colgada y la recarga entra sin problema — o sea que es
-      // una carrera del arranque, no la red ni el portal.
-      //
-      // Pedirle al guardia que toque "Reintentar" para empezar su turno no es
-      // una solucion: lo hace todos los dias, y el dia que no funcione a la
-      // primera va a pensar que la app esta rota. Que lo haga la app.
-      if (!reintentado.current) {
-        reintentado.current = true;
-        webView.current?.reload();
-        setIntentoInicial(i => i + 1);
-        return;
-      }
-      falloDeCarga.current = true;
-      setMotivoFallo('La pagina no termino de cargar, ni siquiera al reintentar.');
-      setLoading(false);
-      setFailed(true);
-    }, PACIENCIA_MS);
-    return () => clearTimeout(aviso);
-  }, [loading, failed, intentoInicial]);
   useEffect(() => {
     void registrarSincronizacionBackground().catch(() => undefined);
   }, []);
 
-  const reabrir = useCallback((automatico: boolean) => {
-    falloDeCarga.current = false;
-    falloTransitorio.current = false;
-    falloHttpDocumento.current = false;
-    reintentado.current = automatico;
-    setMotivoFallo(undefined);
-    setFailed(false);
-    setRutaOffline(undefined);
-    cargadoInicialmente.current = false;
-    setLoading(true);
-    // Un renderizador muerto no responde a reload().
-    setGeneracionWebView(actual => actual + 1);
-  }, []);
-
-  // La señal puede haber vuelto antes de que Android notifique el fallo DNS.
-  // Una sola oportunidad adicional aunque ya no llegue ningún evento de red.
   useEffect(() => {
-    if (!failed || !falloTransitorio.current || reintentado.current) return undefined;
     let vigente = true;
-    const timer = setTimeout(() => {
-      if (AppState.currentState !== 'active') return;
-      void Network.getNetworkStateAsync().then(estado => {
-        if (vigente && falloDeCarga.current && falloTransitorio.current && !reintentado.current &&
-            AppState.currentState === 'active' && estado.isConnected && estado.isInternetReachable !== false) {
-          reabrir(true);
-        }
-      }).catch(() => undefined);
-    }, 2500);
-    return () => { vigente = false; clearTimeout(timer); };
-  }, [failed, reabrir]);
+    let activa = AppState.currentState === 'active';
+    let anterior: boolean | undefined;
+    let intervalo: ReturnType<typeof setInterval> | undefined;
 
-  useEffect(() => {
-    const avisar = (estado: Network.NetworkState) => {
-      puente.notificarConexion(normalizarConexion(estado));
-      if (estado.isConnected === true && estado.isInternetReachable !== false) {
-        if (falloDeCarga.current && AppState.currentState === 'active') {
-          reabrir(false);
-        }
-        void sincronizarCola().catch(() => undefined);
+    function revisarCola() {
+      // SQLCipher decide si hay trabajo vencido. Una cola vacía no hace HTTP.
+      if (activa) void sincronizarCola().catch(() => undefined);
+    }
+
+    function avisar(estadoRed: Network.NetworkState) {
+      if (!vigente) return;
+      const conexion = normalizarConexion(estadoRed);
+      puente.notificarConexion(conexion);
+      if (conexion.enLinea && anterior !== true) {
+        if (activa && anterior === false) recuperacion.cambioRed();
+        // Al volver la señal, también en segundo plano, dar una oportunidad a la
+        // cola cifrada sin recargar la vista, activar el lector ni iniciar un sondeo.
+        void sincronizarCola('reconexion').catch(() => undefined);
       }
-    };
+      anterior = conexion.enLinea;
+    }
+
+    function primerPlano(enPrimerPlano: boolean) {
+      activa = enPrimerPlano;
+      recuperacion.primerPlano(activa);
+      clearInterval(intervalo);
+      if (!activa) return;
+      // Android puede omitir el aviso al salir de la cámara o conservar
+      // isInternetReachable=false después de que la API vuelva a responder.
+      revisarCola();
+      intervalo = setInterval(revisarCola, INTERVALO_COLA_MS);
+      void Network.getNetworkStateAsync().then(avisar).catch(() => undefined);
+    }
 
     const subscription = Network.addNetworkStateListener(avisar);
-
-    /*
-     * Reportado en terreno: la app se queda en "sin señal" con el telefono
-     * teniendo señal y no se recupera hasta cerrarla.
-     *
-     * El aviso del sistema es un EVENTO, no un estado que se pueda volver a
-     * mirar: si el que decia que la red volvio no llega —Android coalesce los
-     * callbacks con la pantalla apagada y no siempre reemite cuando la red se
-     * vuelve a validar— la pantalla se queda con el ultimo que si llego. Y
-     * cerrar la app "lo arreglaba" justo porque al arrancar se pregunta el
-     * estado de cero.
-     *
-     * Volver a primer plano es el momento barato de preguntar: es lo que hace
-     * el guardia cuando sospecha que algo anda mal, y es una consulta al
-     * sistema, sin red.
-     */
-    const preguntarDeNuevo = () => {
-      void Network.getNetworkStateAsync().then(avisar).catch(() => undefined);
-    };
-
-    preguntarDeNuevo();
+    primerPlano(activa);
     const alCambiarDeEstado = AppState.addEventListener('change', (estadoApp) => {
-      if (estadoApp === 'active') preguntarDeNuevo();
+      primerPlano(estadoApp === 'active');
       if (estadoApp === 'background') manejadores.cancelarEscaneo('background');
     });
 
     return () => {
+      vigente = false;
+      clearInterval(intervalo);
+      recuperacion.detener();
       subscription.remove();
       alCambiarDeEstado.remove();
     };
-  }, [puente, manejadores, reabrir]);
+  }, [puente, manejadores, recuperacion]);
 
   // Escaneo continuo NFC en la pantalla de Login
   useEffect(() => {
     const enPantallaLogin = urlActual === portal.href || urlActual.startsWith(portal.href + '?');
-    if (enPantallaLogin && !failed && !bloqueo) {
+    if (!enPantallaLogin || !visible) return;
+
+    // El panel rápido de Android puede cambiar el estado de la radio sin
+    // enviar la app al fondo. El login escucha al volver de ambos caminos.
+    const detener = () => { void detenerEscuchaNfcLogin(); };
+    const actualizar = () => {
+      if (AppState.currentState !== 'active') return detener();
       void iniciarEscuchaNfcLogin((uid) => {
+        if (AppState.currentState !== 'active') return;
         const script = `
           if (window.__sentrycoreNfcLogin) {
             window.__sentrycoreNfcLogin(${JSON.stringify(uid)});
@@ -381,15 +315,21 @@ function AppShell({ portal }: { portal: URL }) {
         `;
         webView.current?.injectJavaScript(script);
       });
-    } else {
-      detenerEscuchaNfcLogin();
-    }
-    return () => {
-      detenerEscuchaNfcLogin();
     };
-  }, [urlActual, failed, bloqueo, portal.href]);
+    const estadoApp = AppState.addEventListener('change', actualizar);
+    const alSalir = AppState.addEventListener('blur', detener);
+    const alVolver = AppState.addEventListener('focus', actualizar);
+    actualizar();
+    return () => {
+      estadoApp.remove();
+      alSalir.remove();
+      alVolver.remove();
+      detener();
+    };
+  }, [urlActual, visible, portal.href]);
 
   const allowNavigation = (navigation: WebViewNavigation) => {
+    if (!recuperacion.actual(generacion)) return false;
     try {
       const target = new URL(navigation.url);
       if (target.origin === portal.origin) {
@@ -407,15 +347,7 @@ function AppShell({ portal }: { portal: URL }) {
 
   const retry = () => {
     setBloqueo(null);
-    reabrir(false);
-  };
-
-  const mostrarFallo = (transitorio = false) => {
-    falloTransitorio.current = transitorio;
-    falloDeCarga.current = true;
-    setLoading(false);
-    setFailed(true);
-    void leerRutaOffline().then(setRutaOffline).catch(() => undefined);
+    recuperacion.reintentar();
   };
 
   return (
@@ -424,78 +356,50 @@ function AppShell({ portal }: { portal: URL }) {
       <View style={styles.content}>
       <StatusBar style="dark" />
       <WebView
-        key={generacionWebView}
+        key={generacion}
+        importantForAccessibility={visible ? 'auto' : 'no-hide-descendants'}
         ref={webView}
-        source={{ uri: portal.href }}
+        source={destino}
         applicationNameForUserAgent={`SentryCoreAndroid/${mobilePackage.version}`}
         injectedJavaScriptBeforeContentLoaded={APP_LIKE_DOCUMENT + puente.guionPrevio}
-        injectedJavaScript={puente.guionPrevio}
-        onMessage={puente.alRecibirMensaje}
+        injectedJavaScript={puente.guionPrevio + respaldoAnterior}
+        onMessage={(evento) => {
+          if (recuperacion.actual(generacion)) puente.alRecibirMensaje(evento);
+        }}
         onRenderProcessGone={({ nativeEvent }) => {
+          if (!recuperacion.actual(generacion)) return;
           puente.cerrarLecturaDocumento();
           void reportarCaida(new Error(nativeEvent.didCrash
             ? 'WebViewRendererCrash' : 'WebViewRendererKilled'),
           { fatal: false, apiUrl: portal.origin }).catch(() => undefined);
-          // Recrear conserva cookies e IndexedDB; no se borra la evidencia local.
-          // Un segundo fallo necesita reintento explícito para evitar un bucle.
-          if (recuperacionesMotor.current++ === 0) {
-            cargadoInicialmente.current = false;
-            setFailed(false);
-            setLoading(true);
-            setGeneracionWebView((actual) => actual + 1);
-          } else {
-            setMotivoFallo('Android cerró la pantalla de la app. Pulsa Reintentar para recuperarla.');
-            mostrarFallo();
-          }
+          recuperacion.motorCerrado(generacion);
         }}
         originWhitelist={[`${portal.protocol}//${portal.host}`]}
         onShouldStartLoadWithRequest={allowNavigation}
         onNavigationStateChange={(navState) => {
-          setUrlActual(navState.url);
-          try { if (!new URL(navState.url).pathname.startsWith('/app/supervisor')) stopReference(); } catch { stopReference(); }
+          if (!recuperacion.actual(generacion)) return;
+          const url = navState.url ?? '';
+          setUrlActual(url);
+          if (!url.startsWith(portal.origin + '/app/supervisor')) stopReference();
         }}
         onLoadStart={() => {
-          falloHttpDocumento.current = false;
-          puente.cerrarLecturaDocumento();
-          if (!cargadoInicialmente.current) {
-            setLoading(true);
-            setFailed(false);
-          }
+          if (recuperacion.actual(generacion)) puente.cerrarLecturaDocumento();
         }}
-        onLoad={() => {
-          // Android también emite onPageFinished al terminar de pintar el 5xx.
-          if (falloHttpDocumento.current) return;
-          falloDeCarga.current = false;
-          setFailed(false);
-          cargadoInicialmente.current = true;
-          setLoading(false);
-        }}
+        onLoad={() => recuperacion.documentoCargado(generacion)}
         renderError={() => <View />}
         onError={(event) => {
           event.preventDefault();
-          const { nativeEvent } = event;
-          const desc = (nativeEvent.description ?? '').toLowerCase();
-          if (
-            nativeEvent.code === -3 ||
-            nativeEvent.code === -999 ||
-            desc.includes('err_aborted') ||
-            desc.includes('net::err_aborted') ||
-            desc.includes('cancel') ||
-            desc.includes('abort')
-          ) {
+          const { code, description } = event.nativeEvent;
+          if (code === -3 || code === -999 || /abort|cancel/i.test(description ?? '')) {
+            recuperacion.documentoCancelado(generacion);
             return;
           }
-          setMotivoFallo(`${nativeEvent.description ?? 'error del WebView'} (codigo ${nativeEvent.code})`);
-          // Android WebViewClient: DNS, conexión, E/S o tiempo agotado.
-          mostrarFallo([-2, -6, -7, -8].includes(nativeEvent.code));
+          // En modo avión Chromium puede devolver ERROR_UNKNOWN (-1).
+          recuperacion.documentoFallido(generacion, [-1, -2, -6, -7, -8].includes(code));
         }}
         onHttpError={({ nativeEvent }) => {
           if (esErrorHttpFatalPortal(nativeEvent.url, nativeEvent.statusCode, portal.origin)) {
-            if (!cargadoInicialmente.current) {
-              falloHttpDocumento.current = true;
-              setMotivoFallo(`El portal respondio HTTP ${nativeEvent.statusCode}`);
-              mostrarFallo(true);
-            }
+            recuperacion.documentoFallido(generacion, true);
           }
         }}
         webviewDebuggingEnabled={DEPURABLE}
@@ -517,62 +421,28 @@ function AppShell({ portal }: { portal: URL }) {
         style={styles.webView}
       />
 
-      {loading && !failed ? (
-        <View accessibilityRole="progressbar" style={styles.overlay}>
-          <ActivityIndicator color="#2563eb" size="large" />
-          <Text style={styles.loadingText}>Abriendo SentryCore…</Text>
-        </View>
-      ) : null}
-
-      {failed && rutaOffline ? (
-        <ScrollView accessibilityRole="summary" contentContainerStyle={styles.offlineRoute}>
-          <Text style={styles.offlineBadge}>Modo sin conexión</Text>
-          <Text style={styles.title}>{rutaOffline.routeName}</Text>
-          <Text style={styles.description}>{rutaOffline.siteName}</Text>
-          <Text style={styles.offlineHint}>
-            Ruta guardada en este teléfono. Puedes consultar todos los puntos aunque no haya señal.
-          </Text>
-          {rutaOffline.checkpoints
-            .slice()
-            .sort((a, b) => a.position - b.position)
-            .map((punto) => (
-              <View key={punto.id} style={styles.offlineCheckpoint}>
-                <Text style={styles.offlinePosition}>{punto.position}</Text>
-                <Text style={styles.offlineName}>{punto.name}</Text>
-              </View>
-            ))}
-          <Pressable accessibilityRole="button" onPress={retry} style={styles.button}>
-            <Text style={styles.buttonText}>Intentar conectar</Text>
-          </Pressable>
+      {estado !== 'lista' && !bloqueo ? (
+        <ScrollView style={styles.cover} contentContainerStyle={styles.welcome}>
+          <Image source={require('./assets/icon.png')} style={styles.logo} accessible={false} />
+          <Text style={styles.title} accessibilityRole="header">SentryCore</Text>
+          {estado === 'abriendo' ? (
+            <ActivityIndicator accessibilityLabel="Abriendo" color="#087451" size="large" />
+          ) : (
+            <>
+              <Text style={styles.description} accessibilityLiveRegion="polite">
+                {estado === 'detenida' ? 'No pudimos abrir la app.' : 'Intentando conectar…'}
+              </Text>
+              <Pressable
+                accessibilityRole="button"
+                onPress={retry}
+                disabled={estado === 'reintentando'}
+                style={({ pressed }) => [styles.button, pressed && styles.buttonPressed]}
+              >
+                <Text style={styles.buttonText}>Reintentar</Text>
+              </Pressable>
+            </>
+          )}
         </ScrollView>
-      ) : failed ? (
-        <View accessibilityRole="alert" style={styles.overlay}>
-          <Text style={styles.title}>No pudimos abrir el portal</Text>
-          {/*
-            Se nombran las DOS causas porque desde adentro no se distinguen, y
-            decir solo "revisa tu conexión" manda a la persona a mirar donde no
-            es. El componente WebView del sistema puede estar desactualizado o
-            ser incompatible con la version de Android — ahi la señal esta
-            perfecta y no hay nada que revisar en la red.
-          */}
-          <Text style={styles.description}>
-            Cuando vuelva la conexión se abrirá automáticamente. También puedes reintentar ahora.
-          </Text>
-          {/*
-            El motivo tecnico, a la vista. Un guardia no lo va a entender, pero
-            lo puede leer por radio o mandar en una foto — y eso convierte un
-            "no abre" en algo que soporte puede resolver sin tener el telefono
-            en la mano. Sin esto, cualquier fallo del WebView se ve igual.
-          */}
-          {motivoFallo ? <Text style={styles.motivo}>{motivoFallo}</Text> : null}
-          <Pressable
-            accessibilityRole="button"
-            onPress={retry}
-            style={({ pressed }) => [styles.button, pressed && styles.buttonPressed]}
-          >
-            <Text style={styles.buttonText}>Reintentar</Text>
-          </Pressable>
-        </View>
       ) : null}
 
       {/* Va sobre el WebView: mientras se lee el QR, la vista previa tapa la
@@ -582,7 +452,7 @@ function AppShell({ portal }: { portal: URL }) {
       <VistaConsultaPublica consulta={consultaPublica} />
 
       {bloqueo ? (
-        <View accessibilityRole="alert" style={styles.overlay}>
+        <ScrollView accessibilityRole="alert" style={styles.cover} contentContainerStyle={styles.welcome}>
           <Text style={styles.title}>
             {bloqueo.motivo === 'app-antigua' ? 'Actualización necesaria' : 'Portal incompatible'}
           </Text>
@@ -592,7 +462,7 @@ function AppShell({ portal }: { portal: URL }) {
               <Text style={styles.buttonText}>Reintentar</Text>
             </Pressable>
           ) : null}
-        </View>
+        </ScrollView>
       ) : null}
       </View>
     </SafeAreaView>
@@ -611,29 +481,27 @@ const styles = StyleSheet.create({
     flex: 1,
     backgroundColor: '#f8fafc',
   },
-  overlay: {
+  cover: {
     position: 'absolute',
     inset: 0,
+    backgroundColor: '#f8fafc',
+  },
+  welcome: {
+    flexGrow: 1,
     alignItems: 'center',
     justifyContent: 'center',
     gap: 16,
-    padding: 28,
-    backgroundColor: '#f8fafc',
+    paddingVertical: 24,
+    paddingHorizontal: 20,
   },
-  motivo: {
-    fontSize: 12,
-    color: '#64748b',
-    textAlign: 'center',
-    fontFamily: 'monospace',
-    marginTop: 4,
-  },
-  loadingText: {
-    color: '#475569',
-    fontSize: 16,
+  logo: {
+    width: 64,
+    height: 64,
+    borderRadius: 15,
   },
   title: {
     color: '#0f172a',
-    fontSize: 24,
+    fontSize: 22,
     fontWeight: '700',
     textAlign: 'center',
   },
@@ -645,66 +513,22 @@ const styles = StyleSheet.create({
     textAlign: 'center',
   },
   button: {
-    minWidth: 160,
+    maxWidth: 320,
+    width: '100%',
+    padding: 14,
     minHeight: 48,
     alignItems: 'center',
     justifyContent: 'center',
     borderRadius: 12,
-    backgroundColor: '#2563eb',
+    backgroundColor: '#087451',
   },
   buttonPressed: {
-    backgroundColor: '#1d4ed8',
+    backgroundColor: '#05563d',
   },
   buttonText: {
+    textAlign: 'center',
     color: '#ffffff',
     fontSize: 16,
-    fontWeight: '700',
-  },
-  offlineRoute: {
-    minHeight: '100%',
-    gap: 14,
-    padding: 28,
-    paddingTop: 56,
-    backgroundColor: '#f8fafc',
-  },
-  offlineBadge: {
-    alignSelf: 'center',
-    borderRadius: 999,
-    paddingHorizontal: 12,
-    paddingVertical: 6,
-    color: '#713f12',
-    backgroundColor: '#fef3c7',
-    fontWeight: '700',
-  },
-  offlineHint: {
-    marginBottom: 4,
-    color: '#475569',
-    fontSize: 15,
-    lineHeight: 22,
-    textAlign: 'center',
-  },
-  offlineCheckpoint: {
-    minHeight: 56,
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 14,
-    borderRadius: 12,
-    padding: 12,
-    backgroundColor: '#ffffff',
-  },
-  offlinePosition: {
-    width: 32,
-    color: '#ffffff',
-    borderRadius: 16,
-    paddingVertical: 6,
-    backgroundColor: '#1f3b73',
-    fontWeight: '800',
-    textAlign: 'center',
-  },
-  offlineName: {
-    flex: 1,
-    color: '#0f172a',
-    fontSize: 17,
     fontWeight: '700',
   },
 });

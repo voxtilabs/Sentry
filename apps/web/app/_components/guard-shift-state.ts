@@ -187,7 +187,12 @@ export interface EstadoRonda {
   patrolId: string;
   puntos: Record<string, RegistroPunto>;
   /** Marcas offline que esperan su veredicto aunque el servidor ya confirmó ese punto con otra etiqueta. */
-  puntosDesplazados?: Record<string, { checkpointId: string; registro: RegistroPunto }>;
+  puntosDesplazados?: Record<string, {
+    checkpointId: string;
+    registro: RegistroPunto;
+    /** Otro escaneo directo que la API identificó como repetición de este punto. */
+    repetidoPor?: string;
+  }>;
   /** Punto que mostraba el teléfono antes de identificar una etiqueta de otro punto. */
   origenesCorregidos?: Record<string, string>;
   novedades: NovedadLocal[];
@@ -239,6 +244,7 @@ export function reconciliarConServidor(
   estado: EstadoRonda,
   puntosDelServidor: readonly PuntoRuta[],
   politicaFoto?: PoliticaFoto,
+  mismaPantalla = false,
 ): EstadoRonda {
   const puntos: Record<string, RegistroPunto> = {};
   const desplazados = { ...estado.puntosDesplazados };
@@ -250,7 +256,7 @@ export function reconciliarConServidor(
         desplazados[local.clientScanId] = { checkpointId: punto.id, registro: local };
       }
       puntos[punto.id] = local?.confirmado
-        ? estado.origenesCorregidos?.[local.clientScanId] && local.fotoRequerida === undefined
+        ? local.scanId && local.fotoRequerida === undefined
           ? { ...local, fotoRequerida: puntoExigeFoto(punto, politicaFoto) }
           : local
         : {
@@ -262,7 +268,9 @@ export function reconciliarConServidor(
             // (los reales son UUID), así que ninguna foto en cola se le cuelga.
             clientScanId: `desde-servidor:${punto.id}`,
           };
-    } else if (local && !local.confirmado) {
+    } else if (local && (!local.confirmado || mismaPantalla)) {
+      // La primera carga depuró los fantasmas. Después, una respuesta iniciada
+      // antes del POST no puede deshacer lo que ya confirmó la API en esta ronda.
       puntos[punto.id] = local;
     }
     // local?.confirmado sin respaldo del servidor: fantasma. No se copia.
@@ -272,7 +280,7 @@ export function reconciliarConServidor(
     ...estado, puntos,
     ...(Object.keys(desplazados).length ? { puntosDesplazados: desplazados } : {}),
   };
-  if (resultado.cierre?.confirmado) {
+  if (resultado.cierre?.confirmado && !mismaPantalla) {
     // El servidor sirve esta ronda como ABIERTA: un cierre local "confirmado"
     // es de una sesión anterior. Uno en cola (confirmado: false) se respeta.
     delete resultado.cierre;
@@ -286,6 +294,14 @@ export function reconciliarConServidor(
  */
 export function olvidarEstadoRonda(patrolId: string): void {
   borrarClave(`${CLAVE_RONDA}:${patrolId}`);
+}
+
+/** El reenvío del mismo UUID tiene replay=true y alreadyScanned=false. */
+export function registroRepetido(
+  anterior: RegistroPunto | undefined, clientScanId: string, yaMarcado?: boolean,
+): RegistroPunto | undefined {
+  return anterior?.confirmado && anterior.scanId && (yaMarcado || anterior.clientScanId === clientScanId)
+    ? anterior : undefined;
 }
 
 export function registrarEscaneo(
@@ -305,9 +321,20 @@ export function registrarEscaneo(
   },
 ): EstadoRonda {
   const anterior = estado.puntos[entrada.checkpointId];
-  if (entrada.yaMarcado && anterior?.confirmado && anterior.scanId) return estado;
+  if ((!entrada.confirmado && anterior) || registroRepetido(anterior, entrada.clientScanId, entrada.yaMarcado)) {
+    return estado;
+  }
   return {
     ...estado,
+    ...(anterior && !anterior.confirmado && anterior.clientScanId !== entrada.clientScanId ? {
+      puntosDesplazados: {
+        ...estado.puntosDesplazados,
+        [anterior.clientScanId]: {
+          checkpointId: entrada.checkpointId, registro: anterior,
+          ...(entrada.yaMarcado ? { repetidoPor: entrada.clientScanId } : {}),
+        },
+      },
+    } : {}),
     puntos: {
       ...estado.puntos,
       [entrada.checkpointId]: {
@@ -340,9 +367,16 @@ export function marcarFotoPuntoSubida(
   clientScanId: string,
   subida: boolean,
 ): EstadoRonda {
+  const desplazado = estado.puntosDesplazados?.[clientScanId];
+  if (desplazado && subida) {
+    return { ...estado, puntosDesplazados: {
+      ...estado.puntosDesplazados,
+      [clientScanId]: { ...desplazado, registro: { ...desplazado.registro, fotoSubida: true } },
+    } };
+  }
   const puntos = { ...estado.puntos };
   for (const [checkpointId, registro] of Object.entries(puntos)) {
-    if (registro.clientScanId !== clientScanId) continue;
+    if (registro.clientScanId !== clientScanId || registro.fotoSubida) continue;
     puntos[checkpointId] = { ...registro, fotoSubida: subida };
   }
   return { ...estado, puntos };
@@ -389,19 +423,37 @@ export function aplicarVeredictos(
   const porVeredicto = new Map(veredictos.map(veredicto => [veredicto.clientId, veredicto]));
   const origenesCorregidos = { ...estado.origenesCorregidos };
   let cierre = estado.cierre;
+  let acuseDePunto = false;
+  let cierreConfirmado = false;
 
   for (const veredicto of veredictos) {
+    if (veredicto.lectura && veredicto.lectura.patrolId !== estado.patrolId) continue;
     const confirmado = veredicto.status !== 'rechazado';
-    const entrada = porCliente.get(veredicto.clientId);
+    let entrada = porCliente.get(veredicto.clientId);
+    // Puede faltar la marca provisional si no se pudo identificar la etiqueta
+    // sin señal, o si la pantalla se cerró tras guardar la cola. El destino
+    // viene del acuse y el método y la hora, de la operación de ESTA ronda.
+    if (!entrada && confirmado && veredicto.lectura && veredicto.serverId && veredicto.checkpointId) {
+      entrada = {
+        checkpointId: veredicto.checkpointId,
+        registro: {
+          estado: 'escaneado', confirmado: false, anomalias: [],
+          clientScanId: veredicto.clientId, metodo: veredicto.lectura.metodo,
+          scannedAt: veredicto.lectura.scannedAt, fotoRequerida: exigeFoto?.(veredicto.checkpointId),
+        },
+      };
+    }
     const movido = entrada && veredicto.checkpointId && entrada.checkpointId !== veredicto.checkpointId;
-    if (entrada) {
+    if (entrada && !entrada.registro.confirmado) {
       const { checkpointId, registro } = entrada;
       const destino = veredicto.checkpointId ?? checkpointId;
       if (confirmado && movido) origenesCorregidos[veredicto.clientId] = checkpointId;
       if (puntos[checkpointId]?.clientScanId === veredicto.clientId) delete puntos[checkpointId];
+      const repetidoPor = desplazados[veredicto.clientId]?.repetidoPor;
       delete desplazados[veredicto.clientId];
       const ocupado = puntos[destino];
-      if (confirmado && (!ocupado?.confirmado || ocupado.clientScanId === `desde-servidor:${destino}`)) {
+      const primeraMarca = !movido && repetidoPor && ocupado?.clientScanId === repetidoPor && !ocupado.fotoSubida;
+      if (confirmado && (!ocupado?.confirmado || ocupado.clientScanId === `desde-servidor:${destino}` || primeraMarca)) {
         if (ocupado && !ocupado.confirmado) {
           desplazados[ocupado.clientScanId] = { checkpointId: destino, registro: ocupado };
         }
@@ -415,8 +467,20 @@ export function aplicarVeredictos(
         };
       }
     }
-    cierre = resolverCierre(cierre, veredicto.clientId,
-      confirmado && (veredicto.patrolClosed === true || (!movido && veredicto.patrolClosed !== false)));
+    if (entrada || cierre?.clientScanId === veredicto.clientId) {
+      acuseDePunto = true;
+      // El último punto que llega al servidor puede ser distinto del último
+      // punto leído. En versiones sin patrolClosed se conserva el criterio anterior.
+      if (confirmado && (veredicto.patrolClosed === true ||
+          (veredicto.patrolClosed === undefined && !movido && cierre?.clientScanId === veredicto.clientId))) {
+        cierreConfirmado = true;
+      }
+    }
+  }
+  if (cierre && !cierre.confirmado && acuseDePunto) {
+    const enCola = Object.values(puntos).some(p => !p.confirmado) || Object.keys(desplazados).length > 0;
+    if (cierreConfirmado) cierre = { ...cierre, confirmado: true };
+    else if (!enCola || Object.keys(puntos).length < cierre.scanned) cierre = undefined;
   }
 
   const novedades = estado.novedades.map(novedad => {
@@ -429,19 +493,6 @@ export function aplicarVeredictos(
     ...(Object.keys(origenesCorregidos).length ? { origenesCorregidos } : {}),
     ...(cierre ? { cierre } : {}),
   };
-}
-
-/**
- * El cierre solo se resuelve con el veredicto de SU escaneo. Si ese fue
- * rechazado, la ronda nunca se cerró y la pantalla vuelve a la ejecución.
- */
-function resolverCierre(
-  cierre: CierreRonda | undefined,
-  clientId: string,
-  confirmado: boolean,
-): CierreRonda | undefined {
-  if (!cierre || cierre.clientScanId !== clientId) return cierre;
-  return confirmado ? { ...cierre, confirmado: true } : undefined;
 }
 
 /**
