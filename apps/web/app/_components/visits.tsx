@@ -44,14 +44,13 @@ const time=(value:string)=>new Date(value).toLocaleString('es-CL',{dateStyle:'sh
 export function GuardHomeEntrance({children,context,initialSiteId,apiUrl}:{children:ReactNode;context:VisitsContext|null;initialSiteId?:string;apiUrl:string}) {
   const [open,setOpen]=useState(false);
   if(open && context)return <StandaloneVisits context={context} initialSiteId={initialSiteId} apiUrl={apiUrl} onClose={()=>setOpen(false)}/>;
-  return <>
+  if (!context?.sites.length) return <>{children}</>;
+  return <div className="guard-entrance">
     {children}
-    {context?.sites.length ? (
-      <button type="button" className="secondary-button guard-visits-button" onClick={() => setOpen(true)}>
-        Registrar visitas
-      </button>
-    ) : null}
-  </>;
+    <button type="button" className="secondary-button guard-visits-button" onClick={() => setOpen(true)}>
+      Registrar visitas
+    </button>
+  </div>;
 }
 function StandaloneVisits(props:{context:VisitsContext|null;initialSiteId?:string;apiUrl:string;onClose:()=>void}) {
   const bridge=useGuardBridge(props.apiUrl);
