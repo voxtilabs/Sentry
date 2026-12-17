@@ -23,3 +23,12 @@ it('no anuncia Todo subido si aún hay evidencia, y da prioridad a los rechazos'
   expect(resumirSync({...estado,rechazadas:1}).estado).toBe('error');
   expect(resumirSync({...estado,fotosGuardadas:false}).titulo).toBe('Todo subido');
 });
+it('al reabrir filtra por ronda también los escaneos con ID de servidor antes del reintento', () => {
+  const actual = estadoInicial('actual');
+  const vieja = { ...foto, destino: 'escaneo' as const, serverId: 'otro', clientEventId: 'anterior' };
+  const propia = { ...vieja, serverId: 'propio', clientEventId: 'vigente', patrolId: actual.patrolId };
+  const otra = { ...propia, patrolId: 'otra' };
+  const almacen = [vieja, propia, otra];
+  expect(fotosDeRonda(almacen, actual)).toEqual([propia]);
+  expect(almacen).toHaveLength(3);
+});
