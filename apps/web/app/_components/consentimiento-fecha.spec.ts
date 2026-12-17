@@ -20,3 +20,17 @@ describe('SSR del aviso de geolocalización',()=>{
   expect(markup).toContain('2026-11-17T15:00:00.000Z');expect(markup).toContain('2026-11-16T15:00:00.000Z');expect(markup).toContain('Retirar mi consentimiento');
  });
 });
+
+function turno(input: AvisoConsentimiento, soloPrimerIngreso: boolean) {
+ const script=`const {createElement}=require('react');const {renderToStaticMarkup}=require('react-dom/server');const {ConsentimientoPuerta}=require(${JSON.stringify(require.resolve('./consentimiento-puerta'))});process.stdout.write(renderToStaticMarkup(createElement(ConsentimientoPuerta,{avisoInicial:${JSON.stringify(input)},soloPrimerIngreso:${soloPrimerIngreso},apiUrl:'/api'},'Escanear punto')));`;
+ return execFileSync(process.execPath,['-r',require.resolve('ts-node/register/transpile-only'),'-e',script],{encoding:'utf8',env:{...process.env,TS_NODE_SKIP_PROJECT:'true',TS_NODE_COMPILER_OPTIONS:JSON.stringify({module:'CommonJS',moduleResolution:'Node',jsx:'react-jsx',target:'ES2022',esModuleInterop:true})}});
+}
+
+it('la ronda no repite el aviso vigente y Sesiones permite retirarlo', () => {
+  const actual: AvisoConsentimiento = {...aviso,acceptance:{...aviso.acceptance,status:'vigente',acceptedVersion:'fixture'},actionRequired:'ninguna'};
+  expect(turno(actual,true)).toBe('Escanear punto');
+  expect(turno(actual,false)).toContain('Retirar mi consentimiento');
+  const primero = turno(aviso,true);
+  expect(primero).toContain('consentimiento-primer-ingreso');
+  expect(primero).not.toContain('Escanear punto');
+});

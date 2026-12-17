@@ -39,6 +39,7 @@ const RECORDATORIO = 'sentrycore.guard.consent.deferred';
 export function ConsentimientoPuerta({
   clave,
   avisoInicial,
+  soloPrimerIngreso,
   apiUrl,
   children,
 }: {
@@ -46,6 +47,7 @@ export function ConsentimientoPuerta({
   avisoInicial: AvisoConsentimiento | null;
   clave?: string | null;
   apiUrl: string;
+  soloPrimerIngreso?: boolean;
   children?: ReactNode;
 }) {
   const [aviso, setAviso] = useState(avisoInicial);
@@ -137,7 +139,7 @@ export function ConsentimientoPuerta({
           </div>
           <p className="form-note">
             Si respondes después, sigues trabajando igual: mientras no aceptes, no se guarda ninguna
-            posición tuya. El aviso queda disponible más abajo en esta misma pantalla.
+            posición tuya. {soloPrimerIngreso ? 'Puedes revisarlo en Sesiones → Privacidad.' : 'El aviso queda disponible más abajo en esta misma pantalla.'}
           </p>
         </section>
         <ConsentimientoAviso aviso={aviso} apiUrl={apiUrl} onCambio={() => void alResponder()} />
@@ -145,9 +147,9 @@ export function ConsentimientoPuerta({
     );
   }
 
-  // Fuera de la puerta el aviso va al final: la pantalla vuelve a ser la tarea
-  // de la persona, pero retirar el consentimiento sigue estando a un scroll de
-  // distancia y no escondido en un menu.
+  // En la ronda la política vigente se consulta desde Sesiones. No cambiar
+  // la aceptación ni omitir la primera lectura o una política actualizada.
+  if (soloPrimerIngreso) return <>{children}</>;
   return (
     <>
       {children}

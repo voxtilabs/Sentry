@@ -100,7 +100,6 @@ export function GuardTareasPunto({ nombrePunto, checkpointId, clientScanId, scan
       onResponder={(value) => void responder(item, value)}
       {...(pedirPermisoCamara ? { pedirPermisoCamara } : {})} />
     {aviso ? <p className="guardia-anuncio" role="status">{aviso}</p> : null}
-    <p className="guardia-nota">Puedes agregar fotos hasta el máximo. Confirma la tarea cuando estés listo para continuar.</p>
   </section>;
 }
 
@@ -120,11 +119,11 @@ export function TareaPuntoFormulario({ item, borrador, ocupada, onFoto, onTexto,
     <p className="guardia-tarea-label" id={campo}>{item.label}</p>
     {item.dueLocalTime ? <p className="guardia-nota">Hora de referencia: {item.dueLocalTime.slice(0, 5)}</p> : null}
     {exigeFoto ? <div className="guardia-tarea-fotos">
-      <p className="guardia-nota" role="status">{borrador.fotos.length} de {min} fotos mínimas · máximo {max}</p>
+      <p className="guardia-nota" role="status">{borrador.fotos.length} de {max} fotos · mínimo {min}</p>
       {borrador.fotos.length < max ? <GuardCameraInput id={`${campo}-foto`} disabled={ocupada}
         etiqueta={borrador.fotos.length ? 'Agregar foto' : 'Tomar foto'} onFoto={onFoto}
         {...(pedirPermisoCamara ? { pedirPermiso: pedirPermisoCamara } : {})} /> : null}
-      {!lista ? <p className="guardia-nota">Primero toma {min - borrador.fotos.length} {min - borrador.fotos.length === 1 ? 'foto más' : 'fotos más'}.</p> : null}
+      {!lista ? <p className="guardia-nota">Falta{min - borrador.fotos.length > 1 ? 'n' : ''} {min - borrador.fotos.length} {min - borrador.fotos.length === 1 ? 'foto' : 'fotos'}.</p> : null}
     </div> : null}
     {item.responseType === 'foto' ? <button className="guardia-boton-enviar ancho" type="button"
       disabled={ocupada || !lista} onClick={() => onResponder('foto')}>

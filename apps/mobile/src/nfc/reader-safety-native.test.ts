@@ -79,3 +79,13 @@ test('the native patch is idempotent and refuses an unknown callback layout',()=
  assert.equal(patchNfcManagerJava(fresh),result);
  assert.throws(()=>patchNfcManagerJava(result.replace('synchronized (manager)','synchronized (other)')));
 });
+
+test('al escanear Android reinicia el sondeo sin soltar el primer plano ni tocar la reserva pasiva', () => {
+  const patched = patchNfcManagerJava(original);
+  const request = method(patched, 'public void requestTechnology(');
+  const dispatch = method(patched, 'private void enableDisableForegroundDispatch(boolean enable, boolean refresh)');
+  assert.match(request, /if \(isReaderModeEnabled && isResumed\)[\s\S]*enableDisableForegroundDispatch\(true, true\);[\s\S]*new TagTechnologyRequest/);
+  assert.match(dispatch, /if \(refresh\)[\s\S]*FLAG_READER_NFC_B[\s\S]*FLAG_READER_SKIP_NDEF_CHECK[\s\S]*new NfcAdapter.ReaderCallback/);
+  assert.doesNotMatch(request, /disableReaderMode|unregisterTagEvent/);
+  assert.throws(() => patchNfcManagerJava(patched.replace('true, true);\n                }\n                techRequest', 'false, true);\n                }\n                techRequest')));
+});

@@ -171,7 +171,7 @@ export default async function RoleDashboard({
               context={activeRound ? null : visitorContext}
               initialSiteId={data.selectedSiteId ?? undefined}
             >
-              <ConsentimientoTrabajador apiUrl={publicApiUrl()}>
+              <ConsentimientoTrabajador apiUrl={publicApiUrl()} soloPrimerIngreso>
                 {activeRound
                   ? <GuardShift data={data} apiUrl={publicApiUrl()} initialBook={guardView === 'novedades'} />
                   : <GuardHome data={data} apiUrl={publicApiUrl()} />}
@@ -182,7 +182,13 @@ export default async function RoleDashboard({
         ) : guardView === 'puntos' ? (
           <GuardPoints data={data} />
         ) : (
-          <SessionManagement sessions={sessions} apiUrl={publicApiUrl()} />
+          <>
+            <SessionManagement sessions={sessions} apiUrl={publicApiUrl()} />
+            <details className="guardia-privacidad">
+              <summary>Privacidad y ubicación</summary>
+              <ConsentimientoTrabajador apiUrl={publicApiUrl()} />
+            </details>
+          </>
         )}
         {!roundControls && <GuardBottomNav items={[
             { id: 'turno', label: 'Turno', icon: 'turno', active: guardView === 'turno', href: '?vista=turno' },

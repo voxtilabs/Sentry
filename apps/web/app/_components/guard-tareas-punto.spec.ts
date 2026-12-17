@@ -34,7 +34,7 @@ describe('tareas: foto antes de la pregunta y envío sin confirmación extra', (
   it('al volver de cámara ofrece Agregar foto hasta cumplir el mínimo', () => {
     const html = formulario(tarea, 1);
     expect(html).toContain('Agregar foto');
-    expect(html).toContain('1 de 2 fotos mínimas');
+    expect(html).toContain('1 de 3 fotos · mínimo 2');
     expect(html).not.toContain('>SÍ</button>');
   });
   it('habilita SÍ/NO al cumplir el mínimo, con espacio para otra foto', () => {

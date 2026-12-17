@@ -48,7 +48,7 @@ const CALLBACK = `public void onTagDiscovered(Tag tag) {
                             }`;
 
 /** Apply only to the supported library layout; fail a build instead of silently losing protection. */
-function patchNfcManagerJava(source) {
+function patchDiscovery(source) {
   if (source.includes(MARKER)) {
     if (source.includes(CALLBACK)) return source;
     // Update the first audited patch after a local prebuild, without requiring
@@ -86,6 +86,46 @@ function patchNfcManagerJava(source) {
   return (source.slice(0, start) + CALLBACK + source.slice(end))
     .replace('private Boolean isForegroundEnabled = false;', 'private volatile Boolean isForegroundEnabled = false;')
     .replace('private Boolean isResumed = false;', 'private volatile Boolean isResumed = false;');
+}
+
+// On some Motorola builds a screen unlock restores reader mode in Android
+// but the controller stops discovering tags. A fresh polling mask restarts
+// discovery without unregistering the activity or handing tags to other apps.
+const REQUEST = 'techRequest = new TagTechnologyRequest(techs.toArrayList(), callback);';
+const REARM = `if (isReaderModeEnabled && isResumed) {
+                    // SentryCore: refresh the RF field on an explicit read.
+                    enableDisableForegroundDispatch(true, true);
+                }
+                ${REQUEST}`;
+const DISPATCH = 'private void enableDisableForegroundDispatch(boolean enable) {';
+const REFRESH = `${DISPATCH}
+        enableDisableForegroundDispatch(enable, false);
+    }
+
+    private void enableDisableForegroundDispatch(boolean enable, boolean refresh) {`;
+const ENABLE = 'nfcAdapter.enableReaderMode(currentActivity, new NfcAdapter.ReaderCallback() {';
+const REFRESH_ENABLE = `if (refresh) {
+                            // No pending tag request yet. Retain exclusive foreground
+                            // dispatch even during the transition to the full mask.
+                            nfcAdapter.enableReaderMode(currentActivity, ignored -> {},
+                                NfcAdapter.FLAG_READER_NFC_B | NfcAdapter.FLAG_READER_SKIP_NDEF_CHECK,
+                                readerModeExtras);
+                        }
+                        ${ENABLE}`;
+
+function patchNfcManagerJava(source) {
+  const patched = patchDiscovery(source);
+  const replacements = [[REQUEST, REARM], [DISPATCH, REFRESH], [ENABLE, REFRESH_ENABLE]];
+  if (patched.includes('boolean enable, boolean refresh')) {
+    if (!replacements.every(([, after]) => patched.split(after).length === 2)) {
+      throw new Error('NFC reader refresh layout changed');
+    }
+    return patched;
+  }
+  return replacements.reduce((text, [before, after]) => {
+    if (text.split(before).length !== 2) throw new Error('NFC reader request layout changed');
+    return text.replace(before, after);
+  }, patched);
 }
 
 /** Cancellation must also cover the JS preflight before a native request exists. */

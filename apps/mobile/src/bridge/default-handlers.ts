@@ -1,4 +1,5 @@
 import { referenceAvailable, referenceCommand } from '../geo/reference-native';
+import { permisoCamara } from './permiso-camara';
 import { Camera, CameraView } from 'expo-camera';
 import * as Location from 'expo-location';
 import * as Network from 'expo-network';
@@ -89,7 +90,7 @@ async function permiso(permisoSolicitado: Permiso, pedir: boolean) {
     case 'camara':
       return resultadoPermiso(
         permisoSolicitado,
-        await (pedir ? Camera.requestCameraPermissionsAsync() : Camera.getCameraPermissionsAsync()),
+        await permisoCamara(Camera, pedir),
       );
     case 'ubicacion':
       return resultadoPermiso(
