@@ -121,7 +121,11 @@ a { color: inherit; text-decoration: none; }
 .login-convenio img { width: 68px; height: auto; display: block; opacity: .85; }
 
 .dashboard-shell { --blue: var(--marca-secundario, #4263eb); --blue-dark: var(--marca-secundario, #3048bc); display: grid; min-height: 100dvh; grid-template-columns: 1fr; align-content: start; background: var(--canvas); }
-.dashboard-shell[data-role="GUARDIA"] { --guardia-azul: var(--marca-secundario, #1d3ec8); background: #f2f2f7; }
+.dashboard-shell[data-role="GUARDIA"] {
+  --guardia-azul: var(--guardia-verde);
+  --blue: var(--guardia-verde);
+  background: #f2f2f7;
+}
 .sidebar { position: sticky; z-index: 20; top: 0; display: flex; width: 100%; min-width: 0; max-width: 100vw; height: auto; flex-wrap: wrap; align-items: center; gap: .65rem; padding: max(.8rem, env(safe-area-inset-top)) 1rem .8rem; color: white; background: var(--navy); }
 .dashboard-shell[data-role="ADMIN"] .sidebar, .dashboard-shell[data-role="SUPERVISOR"] .sidebar { color: var(--marca-primario-texto, #fff); background: var(--marca-primario, var(--navy)); }
 .dashboard-shell[data-role="ADMIN"] .sidebar .nav-item, .dashboard-shell[data-role="SUPERVISOR"] .sidebar .nav-item, .dashboard-shell[data-role="ADMIN"] .sidebar .nav-group-label, .dashboard-shell[data-role="SUPERVISOR"] .sidebar .nav-group-label, .dashboard-shell[data-role="ADMIN"] .sidebar-footer small, .dashboard-shell[data-role="SUPERVISOR"] .sidebar-footer small { color: var(--marca-primario-texto, #fff); }
@@ -583,7 +587,7 @@ a { color: inherit; text-decoration: none; }
 .guardia-boton-escanear, .guardia-boton-primario, .guardia-boton-secundario, .guardia-boton-panico, .guardia-boton-opcion { min-height: var(--guardia-toque); border-radius: .8rem; font-weight: 800; cursor: pointer; touch-action: manipulation; }
 .guardia-boton-escanear { display: block; width: 100%; min-height: 4.75rem; margin-top: .9rem; border: 0; color: white; background: var(--guardia-azul); font-size: 1.35rem; letter-spacing: .01em; }
 .guardia-boton-primario { display: block; width: 100%; margin-top: 1rem; border: 0; color: white; background: var(--guardia-azul); font-size: 1.1rem; }
-/* Respaldo por QR (#227). El azul es del camino normal —la etiqueta NFC— y el
+/* Respaldo por QR (#227). El verde es del camino normal —la etiqueta NFC— y el
    respaldo NO puede verse igual: si los dos botones fueran iguales, nadie
    compraria etiquetas y el producto perderia lo unico que obliga a pisar el
    punto. Mismo tamano de objetivo tactil, otro color y su etiqueta encima. */
@@ -689,7 +693,15 @@ label.guardia-boton-secundario { display: flex; align-items: center; justify-con
 .guardia-ok-falla { display: grid; grid-template-columns: 1fr 1fr; gap: .6rem; }
 .guardia-boton-opcion { border: 2px solid var(--guardia-borde); color: var(--guardia-ink); background: white; font-size: 1.1rem; }
 .guardia-boton-opcion.elegida { border-color: var(--guardia-verde); color: white; background: var(--guardia-verde); }
-.guardia-boton-opcion.falla.elegida { border-color: var(--guardia-rojo); background: var(--guardia-rojo); }
+/* También “No” es una respuesta válida. El rojo identifica la alarma. */
+.dashboard-shell[data-role="GUARDIA"] :is(.guardia-boton-secundario, .secondary-button, .danger-button) {
+  border-color: var(--guardia-verde);
+  color: var(--guardia-verde);
+}
+.dashboard-shell[data-role="GUARDIA"] .primary-button:not(:disabled) {
+  color: white;
+  background: var(--guardia-verde);
+}
 
 @media (min-width: 901px) {
   .guardia-ronda, .guardia-novedades, .guardia-resumen, .guardia-conexion { width: min(100%, 52rem); }
@@ -1630,19 +1642,24 @@ html:has(.guardia-nav-inferior) { scroll-padding-bottom: calc(7.5rem + env(safe-
   .dashboard-shell[data-role="GUARDIA"] :is(.guardia-ronda, .guardia-tareas-punto) button { scroll-margin-block: 1rem 5rem; }
 }
 @media (max-width: 768px) {
-  /* El menú flotante tiene su propia zona táctil, incluso con el teclado abierto. */
-  .dashboard-shell[data-role="GUARDIA"]:has(.guardia-nav-inferior) {
-    min-height: 0;
-    height: calc(100dvh - 78px - env(safe-area-inset-bottom));
-    overflow-y: auto;
-    scroll-padding-block: .6rem;
-    background: #f2f2f7;
+  /* El documento vuelve a ocupar todo el alto útil. El menú se superpone
+     al contenido y el final del documento queda al alcance al desplazar. */
+  .dashboard-shell[data-role="GUARDIA"] .dashboard-content {
+    padding-bottom: 72px;
   }
-  .dashboard-shell[data-role="GUARDIA"]:has(.guardia-nav-inferior) .dashboard-content { padding-bottom: 1rem; }
-  body:has(.dashboard-shell[data-role="GUARDIA"] .guardia-nav-inferior) { background: #f2f2f7; }
-  .dashboard-shell[data-role="GUARDIA"] .guardia-nav-inferior { bottom: calc(10px + env(safe-area-inset-bottom)); }
-}
-@media (max-width: 768px) {
+  .dashboard-shell[data-role="GUARDIA"] .guardia-nav-inferior {
+    bottom: 10px;
+    right: 10px;
+  }
+  .dashboard-shell[data-role="GUARDIA"] .guardia-nav-circulo {
+    width: 48px;
+    height: 48px;
+  }
+  .dashboard-shell[data-role="GUARDIA"] .guardia-nav-dialogo { bottom: 10px; right: 10px; }
+  .dashboard-shell[data-role="GUARDIA"] :is(.visits-panel .primary-button, .guardia-boton-secundario.dejar-para-despues) {
+    padding-inline: 36px;
+    text-wrap: balance;
+  }
   .dashboard-shell[data-role="GUARDIA"] .guard-points-page .guard-checkpoints li { grid-template-columns: 2rem minmax(0, 1fr); row-gap: .2rem; }
   .dashboard-shell[data-role="GUARDIA"] .guard-points-page .guard-checkpoints small { grid-column: 2; font-size: .78rem; }
   .dashboard-shell[data-role="GUARDIA"] .topbar { display: flex; flex-flow: row wrap; }

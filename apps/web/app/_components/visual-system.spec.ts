@@ -85,7 +85,9 @@ describe('sistema visual de uso diario (#292)', () => {
   });
 
   it('simplifica el guardia sin reducir sus objetivos táctiles', () => {
-    expect(css).toMatch(/\.dashboard-shell\[data-role="GUARDIA"\] \{[^}]*--guardia-azul: var\(--marca-secundario/);
+    expect(css).toMatch(/\.dashboard-shell\[data-role="GUARDIA"\] \{[^}]*--guardia-azul: var\(--guardia-verde/);
+    expect(css).toMatch(/\.guardia-boton-panico \{[^}]*background: var\(--guardia-rojo/);
+    expect(css).not.toContain('height: calc(100dvh - 78px');
     expect(css).toMatch(/--guardia-toque: 3rem/);
     expect(css).toMatch(/\.guardia-boton-escanear \{[^}]*min-height: 4\.75rem/);
     expect(css).toMatch(/\.guard-shift-grid \{[^}]*grid-template-columns: repeat\(3/);
