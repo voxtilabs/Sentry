@@ -129,7 +129,7 @@ export class QrService {
   async issueForCheckpoint(checkpointId: string, actorId: string): Promise<EtiquetaQr> {
     const reglas = await this.rules.effective();
     if (!reglas.allowQrFallback) {
-      throw new ConflictException('El respaldo por QR está deshabilitado en las reglas del tenant');
+      throw new ConflictException('El respaldo por QR está deshabilitado para esta empresa');
     }
 
     const puntos = await this.tenantContext.manager.query<PuntoRow[]>(
@@ -182,6 +182,10 @@ export class QrService {
    * decide si llama a issueForCheckpoint por cada faltante.
    */
   async sheetForSite(siteId: string): Promise<PlanillaQr> {
+    const reglas = await this.rules.effective();
+    if (!reglas.allowQrFallback) {
+      throw new ConflictException('El respaldo por QR está deshabilitado para esta empresa');
+    }
     const recintos = await this.tenantContext.manager.query<RecintoRow[]>(
       `SELECT recinto.id, recinto.name, recinto.branch_name, recinto.timezone,
               tenant.display_name AS tenant_name
@@ -205,7 +209,6 @@ export class QrService {
       [siteId],
     );
 
-    const reglas = await this.rules.effective();
     const labels: EtiquetaPlanilla[] = puntos.map((punto) => ({
       checkpointId: punto.id,
       checkpointName: punto.name,

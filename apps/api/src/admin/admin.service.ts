@@ -1351,6 +1351,13 @@ export class AdminService {
   async registerTag(checkpointId: string, input: RegisterTagDto, contexto?: ContextoEscritura) {
     const punto = await this.ensureCheckpoint(checkpointId);
     const tech = input.tech ?? 'nfc';
+    if (tech === 'qr') {
+      const [grant] = await this.tenantContext.manager.query<Array<{ enabled: boolean }>>(
+        `SELECT grants @> '{"qrFallback":true}'::jsonb AS enabled
+           FROM tenant_feature_grants WHERE tenant_id=app_tenant_id()`,
+      );
+      if (!grant?.enabled) throw new ForbiddenException('La plataforma no ha habilitado el respaldo QR para esta empresa.');
+    }
     // Se normaliza a la forma que produce la app al leer el chip. Ver uid-nfc.ts:
     // sin esto, un UID pegado como `04:AA:BB:CC` se guarda con los dos puntos y
     // no coincide con ningun escaneo, nunca.

@@ -8,6 +8,7 @@ export function subirFotoPersistida(
   apiUrl: string,
   clientEventId: string,
   serverId: string,
+  anticipar?: { patrolId: string; checkpointId: string },
 ): Promise<boolean | undefined> {
   // Una sola subida por foto aunque la pidan dos caminos a la vez: el del
   // veredicto de la cola y el de la foto recien tomada se cruzan justo cuando la
@@ -15,7 +16,10 @@ export function subirFotoPersistida(
   return conSubidaExclusiva(clientEventId, async () => {
     const guardada = await leerFoto(clientEventId);
     if (!guardada || guardada.destino === 'tarea') return undefined;
-    if (guardada.destino === 'escaneo' && guardada.patrolId &&
+    if (anticipar && (guardada.destino !== 'escaneo' || !anticipar.checkpointId ||
+      guardada.patrolId !== anticipar.patrolId || guardada.checkpointId !== anticipar.checkpointId ||
+      (guardada.serverId && guardada.serverId !== serverId))) return false;
+    if (!anticipar && guardada.destino === 'escaneo' && guardada.patrolId &&
       !cargarEstadoTareas(guardada.patrolId).envioSolicitado) return false;
     // Algunas fotos anteriores no incluyen el punto de captura. Si se corrigió
     // la etiqueta, el origen que conservó la reconciliación evita atribuirlas a

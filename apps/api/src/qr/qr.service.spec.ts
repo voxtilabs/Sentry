@@ -167,6 +167,14 @@ describe('QrService.sheetForSite — #135', () => {
   const planilla = () =>
     jest.fn().mockResolvedValueOnce([RECINTO]).mockResolvedValueOnce(puntos);
 
+  it('no expone QR previos en pantalla ni PDF cuando se retira el permiso', async () => {
+    const query = jest.fn();
+    const qr = servicio(query, reglas(false));
+    await expect(qr.sheetForSite('site-1')).rejects.toThrow('deshabilitado');
+    await expect(qr.sheetPdf('site-1')).rejects.toThrow('deshabilitado');
+    expect(query).not.toHaveBeenCalled();
+  });
+
   it('incluye TODOS los puntos activos del recinto, tengan etiqueta o no', async () => {
     const query = planilla();
     const resultado = await servicio(query).sheetForSite('site-1');

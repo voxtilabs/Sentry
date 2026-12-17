@@ -92,12 +92,12 @@ export class PlatformRulesService {
 
     return {
       scope: 'platform' as const,
-      effective: rules,
+      effective: { ...rules, allowQrFallback: false },
       // Crudos: el SUPERADMIN tiene que ver lo que quedo guardado, invalidos
       // incluidos, para poder corregirlo.
       overrides: raw,
       sources,
-      editable: ruleCatalogForScope('platform'),
+      editable: ruleCatalogForScope('platform').filter(rule => rule.key !== 'allowQrFallback'),
       updatedAt: row?.updated_at ?? null,
       updatedBy: row?.updated_by ?? null,
     };

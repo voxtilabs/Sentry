@@ -82,7 +82,7 @@ export function GuardTareasPunto({ nombrePunto, checkpointId, clientScanId, scan
       if ((tarea.responseType === 'ok_falla' || tarea.responseType === 'si_no') && value) {
         await completar(tarea, value);
       }
-      setAviso('Foto guardada en el teléfono. Se enviará al terminar la ronda.');
+      setAviso('Foto guardada en el teléfono.');
     } catch {
       setAviso('No pudimos guardar la foto. Vuelve a tomarla antes de continuar.');
     } finally {
@@ -93,7 +93,7 @@ export function GuardTareasPunto({ nombrePunto, checkpointId, clientScanId, scan
 
   return <section className="guardia-tareas-punto" aria-labelledby="guardia-tareas-titulo">
     <h2 id="guardia-tareas-titulo">Tareas de {nombrePunto}</h2>
-    <p className="guardia-nota">{pendientes.length} {pendientes.length === 1 ? 'tarea pendiente' : 'tareas pendientes'}. Las fotos se enviarán al terminar la ronda.</p>
+    <p className="guardia-nota">{pendientes.length} {pendientes.length === 1 ? 'tarea pendiente' : 'tareas pendientes'}.</p>
     <TareaPuntoFormulario key={item.id} item={item} borrador={borrador} ocupada={ocupada}
       onFoto={(archivo) => void capturar(item, archivo)}
       onTexto={(value) => { void anotar(item, { value }).catch(() => setAviso('No pudimos guardar el texto en el teléfono. Intenta de nuevo.')); }}

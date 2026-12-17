@@ -226,19 +226,14 @@ export function GuardCheckpointList({
         * darle una forma de fingir que recorrio.
         */}
       {siguiente && onDejarParaDespues ? (
-        <>
-          <button
-            className="guardia-boton-secundario ancho dejar-para-despues"
-            type="button"
-            onClick={onDejarParaDespues}
-            disabled={ocupado}
-          >
-            Dejar {siguiente.name} para después
-          </button>
-          <p className="guardia-nota">
-            Sigue con el punto que tienes delante. Este vuelve a aparecer al final.
-          </p>
-        </>
+        <button
+          className="guardia-boton-secundario ancho dejar-para-despues"
+          type="button"
+          onClick={onDejarParaDespues}
+          disabled={ocupado}
+        >
+          Dejar {siguiente.name} para después
+        </button>
       ) : null}
 
       <ol className="guardia-puntos">

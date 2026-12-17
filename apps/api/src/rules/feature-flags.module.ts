@@ -1,5 +1,6 @@
 import { Module } from '@nestjs/common';
 
+import { RulesModule } from './rules.module';
 import { DatabaseModule } from '../database/database.module';
 import { FeatureFlagsPlatformController } from './feature-flags-platform.controller';
 import { FeatureFlagsPlatformService } from './feature-flags-platform.service';
@@ -23,7 +24,7 @@ import { FeatureFlagsService } from './feature-flags.service';
  * leer la base a mano.
  */
 @Module({
-  imports: [DatabaseModule],
+  imports: [DatabaseModule, RulesModule],
   controllers: [FeatureFlagsController, FeatureFlagsPlatformController],
   providers: [FeatureFlagsService, FeatureFlagsPlatformService, FeatureFlagsInterceptor],
   exports: [FeatureFlagsService, FeatureFlagsInterceptor],

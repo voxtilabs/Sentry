@@ -1,6 +1,6 @@
 import { BadRequestException, type PipeTransform } from '@nestjs/common';
 import { type FeatureFlags } from '@sentrycore/shared';
-import { IsUUID, Matches } from 'class-validator';
+import { IsBoolean, IsUUID, Matches } from 'class-validator';
 import { modulosParciales } from './partial-settings';
 
 export type UpdateFeatureFlagsDto = Partial<FeatureFlags>;
@@ -42,6 +42,11 @@ export class PlanKeyParam {
     message: 'planKey: el plan se identifica con una clave corta en minusculas',
   })
   planKey!: string;
+}
+
+export class UpdateTenantQrDto {
+  @IsBoolean()
+  enabled!: boolean;
 }
 
 export class FeatureTenantIdParam {

@@ -1,5 +1,6 @@
 import { ForbiddenException, Injectable, Logger, NotFoundException } from '@nestjs/common';
 import type { FeatureFlags } from '@sentrycore/shared';
+import { RulesLayersCache } from './rules-layers.cache';
 import { DataSource, type EntityManager, QueryFailedError } from 'typeorm';
 
 import {
@@ -24,6 +25,7 @@ interface TenantFeaturesRow {
   plan_name: string;
   plan_flags: unknown;
   tenant_grants: unknown;
+  qr_enabled: boolean;
   tenant_preferences: unknown;
 }
 
@@ -42,7 +44,10 @@ interface TenantFeaturesRow {
 export class FeatureFlagsPlatformService {
   private readonly logger = new Logger(FeatureFlagsPlatformService.name);
 
-  constructor(private readonly dataSource: DataSource) {}
+  constructor(
+    private readonly dataSource: DataSource,
+    private readonly cache: RulesLayersCache = new RulesLayersCache(),
+  ) {}
 
   /** Que modulos incluye hoy cada plan, con cuantas empresas lo tienen. */
   async plans(actorId: string) {
@@ -78,13 +83,29 @@ export class FeatureFlagsPlatformService {
   async tenantFeatures(actorId: string, tenantId: string) {
     const filas = await this.consultar<TenantFeaturesRow>(
       `SELECT tenant_id, display_name, plan_key, plan_name,
-              plan_flags, tenant_grants, tenant_preferences
+              plan_flags, tenant_grants - 'qrFallback' AS tenant_grants, tenant_preferences,
+              tenant_grants @> '{"qrFallback":true}'::jsonb AS qr_enabled
        FROM platform_tenant_features($1, $2)`,
       [actorId, tenantId],
     );
     const fila = filas?.[0];
     if (!fila) throw new NotFoundException('La empresa no existe');
     return this.vistaDeEmpresa(fila);
+  }
+
+  /** El QR queda reservado a plataforma y se habilita por empresa, nunca por plan. */
+  async setTenantQr(actorId: string, tenantId: string, enabled: boolean) {
+    await this.escribir(
+      actorId,
+      `SELECT platform_set_tenant_features($1, $2::uuid,
+          COALESCE((SELECT tenant_grants FROM platform_tenant_features($1, $2)), '{}'::jsonb)
+            || jsonb_build_object('qrFallback', $3::boolean))`,
+      [actorId, tenantId, enabled],
+      'La empresa no existe',
+      tenantId,
+    );
+    this.cache.invalidateTenant(tenantId);
+    return { tenantId, enabled };
   }
 
   /**
@@ -97,9 +118,12 @@ export class FeatureFlagsPlatformService {
   async replaceTenantFeatures(actorId: string, tenantId: string, grants: Partial<FeatureFlags>) {
     await this.escribir(
       actorId,
-      `SELECT platform_set_tenant_features($1, $2::uuid, $3::jsonb)`,
+      `SELECT platform_set_tenant_features($1, $2::uuid, ($3::jsonb - 'qrFallback') ||
+          COALESCE((SELECT jsonb_build_object('qrFallback', tenant_grants->'qrFallback')
+            FROM platform_tenant_features($1, $2) WHERE tenant_grants ? 'qrFallback'), '{}'::jsonb))`,
       [actorId, tenantId, JSON.stringify(grants)],
       'La empresa no existe',
+      tenantId,
     );
     // Sin nombres de personas ni datos de la empresa: solo el tenant.
     this.logger.log(
@@ -138,6 +162,7 @@ export class FeatureFlagsPlatformService {
       plan: { key: fila.plan_key, name: fila.plan_name },
       planFlags: fila.plan_flags ?? {},
       grants: fila.tenant_grants ?? {},
+      qrFallback: fila.qr_enabled === true,
       adminPreferences: fila.tenant_preferences ?? {},
       entitlements: resuelto.entitlements,
       entitlementSources: resuelto.entitlementSources,
@@ -160,10 +185,19 @@ export class FeatureFlagsPlatformService {
     sql: string,
     parametros: unknown[],
     noExiste: string,
+    tenantId?: string,
   ): Promise<void> {
     try {
       await this.dataSource.transaction(async (manager: EntityManager) => {
-        await manager.query(`SELECT set_config('app.user_id', $1, true)`, [actorId]);
+        // El PUT de módulos y el de QR leen y escriben el mismo JSON. El bloqueo
+        // se adquiere antes del SELECT para leer los cambios ya confirmados.
+        if (tenantId) {
+          await manager.query(`SELECT set_config('app.user_id', $1, true),
+            pg_advisory_xact_lock(hashtextextended('tenant_features:' || $2::uuid::text, 0))`,
+          [actorId, tenantId]);
+        } else {
+          await manager.query(`SELECT set_config('app.user_id', $1, true)`, [actorId]);
+        }
         await manager.query(sql, parametros);
       });
     } catch (error) {

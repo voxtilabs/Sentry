@@ -1,0 +1,27 @@
+.setting { margin-top: .5rem; overflow-wrap: anywhere; }
+.setting summary { cursor: pointer; }
+.setting p { max-width: 34ch; margin: .5rem 0; color: var(--muted); line-height: 1.5; }
+.setting [role="switch"] {
+  min-height: 44px;
+  display: inline-flex;
+  align-items: center;
+  gap: .5rem;
+  background: transparent;
+  border: none;
+  padding: 0;
+  color: inherit;
+  cursor: pointer;
+}
+.setting [role="switch"]::before {
+  content: '';
+  box-sizing: border-box;
+  width: 2.5rem;
+  height: 1.5rem;
+  border-radius: 1rem;
+  background: radial-gradient(circle at .75rem 50%, white .5rem, transparent .55rem) #687086;
+}
+.setting [aria-checked="true"]::before {
+  background: radial-gradient(circle at 1.75rem 50%, white .5rem, transparent .55rem) #116f51;
+}
+.setting [role="switch"]:disabled { cursor: wait; opacity: .7; }
+.setting [role="alert"] { color: #a93744; }

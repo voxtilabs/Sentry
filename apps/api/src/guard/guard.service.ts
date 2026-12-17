@@ -191,7 +191,9 @@ export const CONSULTA_HOME = `
         GROUP BY p.id, s.id, r.id
         ORDER BY
           CASE p.status WHEN 'en_curso' THEN 0 WHEN 'pausada' THEN 0 WHEN 'pendiente' THEN 2 ELSE 1 END,
-          p.scheduled_start_at DESC
+          -- Si hay dos aperturas históricas, la que recibió marcas también
+          -- debe ser la visible al volver a entrar desde el teléfono.
+          completed_checkpoint_count DESC, p.scheduled_start_at DESC, p.id DESC
         LIMIT 1
       `;
 
@@ -795,6 +797,11 @@ export class GuardService {
       );
     }
 
+    // Los reenvíos confirmados arriba conservan su acuse aunque cambie la licencia.
+    if (input.method === 'qr' && !reglasDelRecinto.allowQrFallback) {
+      throw new ForbiddenException('El escaneo QR no está habilitado para este cliente.');
+    }
+
     // El primer escaneo inicia la ronda si venia pendiente: en terreno el
     // guardia escanea, no aprieta botones.
     if (patrol.status === 'pendiente') {
@@ -835,6 +842,7 @@ export class GuardService {
 
     const resolved = await this.tenantContext.manager.query<Array<{
       tag_id: string;
+      tag_tech: 'qr' | 'nfc';
       checkpoint_id: string;
       checkpoint_name: string;
       kind: 'normal' | 'acceso_critico';
@@ -842,7 +850,7 @@ export class GuardService {
       longitude: string | null;
       is_closing_point: boolean | null;
     }>>(
-      `SELECT tag.id AS tag_id, c.id AS checkpoint_id, c.name AS checkpoint_name,
+      `SELECT tag.id AS tag_id, tag.tech AS tag_tech, c.id AS checkpoint_id, c.name AS checkpoint_name,
               c.kind, c.latitude, c.longitude, rc.is_closing_point
        FROM tags tag
        JOIN checkpoints c ON c.id = tag.checkpoint_id
@@ -857,6 +865,9 @@ export class GuardService {
     );
     const target = resolved[0];
     if (!target) throw new NotFoundException('La etiqueta no resuelve a ningún punto');
+    if (target.tag_tech === 'qr' && !reglasDelRecinto.allowQrFallback) {
+      throw new ForbiddenException('El escaneo QR no está habilitado para este cliente.');
+    }
     if (!patrol.expected_checkpoint_ids.includes(target.checkpoint_id)) {
       this.logger.warn(JSON.stringify({ event: 'escaneo_fuera_de_ruta', patrol_id: patrolId, site_id: patrol.site_id }));
       throw new ConflictException('El punto escaneado no pertenece a esta ronda. Revisa el recinto y la ruta que iniciaste.');
@@ -1270,24 +1281,29 @@ export class GuardService {
     );
     if (puntos.length < 2) throw new ConflictException('La ruta no tiene una secuencia valida');
 
-    /*
-     * Una ronda a la vez.
-     *
-     * `home()` trae UNA sola (`LIMIT 1`, priorizando la que esta en curso), asi
-     * que si el guardia lanza una voluntaria teniendo otra abierta, la segunda
-     * queda invisible en la app y se arrastra hasta vencer sola. Peor: los
-     * escaneos irian a la que el telefono muestre, no a la que el guardia cree
-     * estar haciendo, y el informe acreditaria cualquier cosa.
-     *
-     * Se rechaza aca y no solo en la pantalla: el endpoint es publico para
-     * cualquier cliente con el rol, no solo para nuestro boton.
-     */
-    const abiertas = await this.tenantContext.manager.query<Array<{ id: string }>>(
-      `SELECT id FROM patrols
-       WHERE guard_id = $1 AND status IN ('pendiente', 'en_curso', 'pausada') LIMIT 1`,
-      [guardId],
+    // La petición puede seguir viva cuando el teléfono ya está reintentando.
+    // Usar la misma llave que planificación y otra sentencia para leer las
+    // abiertas. En READ COMMITTED esa lectura ya ve el commit tras la espera.
+    const manager = this.tenantContext.manager;
+    await manager.query('SELECT pg_advisory_xact_lock(hashtextextended($1,0))', [guardId]);
+    const [abierta] = await manager.query<Array<{ id: string; reintento: boolean; puntos: number }>>(
+      `SELECT p.id, jsonb_array_length(p.expected_checkpoint_ids) AS puntos,
+              (p.status = 'en_curso' AND p.is_voluntary AND p.site_id = $2 AND p.route_id = $3) AS reintento
+         FROM patrols p
+        WHERE p.tenant_id = app_tenant_id() AND p.guard_id = $1
+          AND p.status IN ('pendiente', 'en_curso', 'pausada')
+        ORDER BY reintento DESC,
+          (SELECT count(DISTINCT sc.checkpoint_id) FROM scans sc
+            WHERE sc.tenant_id = p.tenant_id AND sc.patrol_id = p.id
+              AND sc.checkpoint_id::text IN (SELECT jsonb_array_elements_text(p.expected_checkpoint_ids))) DESC,
+          p.scheduled_start_at DESC, p.id DESC
+        LIMIT 1 FOR UPDATE OF p`,
+      [guardId, ruta.site_id, ruta.id],
     );
-    if (abiertas.length > 0) {
+    if (abierta) {
+      if (abierta.reintento) {
+        return { id: abierta.id, status: 'en_curso', isVoluntary: true, expectedCheckpoints: abierta.puntos };
+      }
       throw new ConflictException('Ya tienes una ronda abierta: termínala antes de iniciar otra');
     }
 

@@ -43,7 +43,7 @@ const LAYERS_SQL = `
     LEFT JOIN plan_feature_flags flags_del_plan ON flags_del_plan.plan_key = tenant.plan_key
    WHERE tenant.id = app_tenant_id()
   UNION ALL
-  SELECT 'empresa'::text, concesiones.grants, NULL::text, NULL::text
+  SELECT 'empresa'::text, concesiones.grants - 'qrFallback', NULL::text, NULL::text
     FROM tenant_feature_grants concesiones
    WHERE concesiones.tenant_id = app_tenant_id()
   UNION ALL

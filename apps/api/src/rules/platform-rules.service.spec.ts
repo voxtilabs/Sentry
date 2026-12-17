@@ -31,7 +31,7 @@ describe('PlatformRulesService.view', () => {
     const vista = await new PlatformRulesService(fuente(query)).view();
 
     expect(vista.scope).toBe('platform');
-    expect(vista.effective).toEqual(DEFAULT_PATROL_RULES);
+    expect(vista.effective).toEqual({ ...DEFAULT_PATROL_RULES, allowQrFallback: false });
     expect(vista.overrides).toEqual({});
     expect(vista.sources.complianceThreshold).toBe('default');
   });
@@ -72,7 +72,7 @@ describe('PlatformRulesService.view', () => {
   it('sin fila en la tabla igual responde con los defaults', async () => {
     const query = jest.fn().mockResolvedValueOnce([]);
     await expect(new PlatformRulesService(fuente(query)).view()).resolves.toMatchObject({
-      effective: DEFAULT_PATROL_RULES,
+      effective: { ...DEFAULT_PATROL_RULES, allowQrFallback: false },
       overrides: {},
       updatedAt: null,
     });

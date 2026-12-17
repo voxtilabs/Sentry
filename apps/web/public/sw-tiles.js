@@ -60,8 +60,17 @@ async function prepareTiles(urls) {
 
 self.addEventListener('fetch', event => {
   const request=event.request;
-  if (request.method!=='GET') return;
   const url=new URL(request.url);
+  // Mantener el envío en curso si se apaga la pantalla. No se guardan datos
+  // de sesión ni imágenes en CacheStorage. IndexedDB espera el recibo de la API.
+  if (request.method === 'POST' && url.origin === self.location.origin &&
+      /^\/api\/evidence\/scans\/[0-9a-f-]{36}\/photos$/i.test(url.pathname)) {
+    const upload = fetch(request);
+    event.waitUntil(upload.then(() => undefined, () => undefined));
+    event.respondWith(upload);
+    return;
+  }
+  if (request.method!=='GET') return;
   if (staticAsset(url) || (url.origin===self.location.origin && url.pathname==='/worker-foto-v1.js')) {
     event.respondWith(caches.open(CACHE_SCREEN).then(async cache => (await cache.match(request)) ?? fetch(request)));
     return;

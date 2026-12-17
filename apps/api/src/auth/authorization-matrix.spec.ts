@@ -407,6 +407,7 @@ const ENDPOINT_AUTHORIZATION: readonly EndpointAuthorization[] = [
   secured(FeatureFlagsController, 'overview', ['account:sessions:manage'], ALL_ROLES),
   secured(FeatureFlagsController, 'adminView', ['tenant:rules:manage'], ['ADMIN'], true),
   secured(FeatureFlagsController, 'updateAdminPreferences', ['tenant:rules:manage'], ['ADMIN'], true),
+  secured(FeatureFlagsPlatformController, 'updateTenantQr', ['platform:tenants:manage'], ['SUPERADMIN']),
   secured(FeatureFlagsPlatformController, 'plans', ['platform:tenants:manage'], ['SUPERADMIN']),
   secured(FeatureFlagsPlatformController, 'updatePlan', ['platform:tenants:manage'], ['SUPERADMIN']),
   secured(

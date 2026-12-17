@@ -2,7 +2,7 @@
 
 import { normalizarPatente, normalizarRun } from '@sentrycore/shared';
 import { useCallback, useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react';
-import { pedirApi } from './guard-outbox';
+import { deliverVisit, pendingAfterRefresh, visitJson as json, withPendingExits, type PendingVisit } from './visits-delivery';
 import { useGuardBridge, type PuenteGuardia } from './use-guard-bridge';
 
 export interface VisitsContext {
@@ -27,16 +27,8 @@ export interface Visit {
   enteredAt:string;exitedAt:string|null;plate:string|null;vehicleCheck?:VehicleCheck;
   destination?:string|null;originCompany?:string|null;
 }
-type PendingSync = {kind:'visit';clientVisitId:string}|{kind:'exit';visitId:string};
-
-async function json<T>(apiUrl:string,path:string,init?:RequestInit):Promise<T> {
-  const response=await pedirApi(apiUrl,path,init);
-  if(!response.ok) {
-    const error=await response.json().catch(()=>({}));
-    throw Object.assign(new Error(typeof error.message==='string'?error.message:'No pudimos completar la solicitud'),{status:response.status});
-  }
-  return response.json() as Promise<T>;
-}
+const pendingEntryNotice='Visita guardada en la cola cifrada del teléfono. Pendiente de sincronizar cuando vuelva la conexión.';
+const pendingExitNotice='Salida guardada en la cola cifrada. Pendiente de sincronizar.';
 const post=(body:unknown):RequestInit=>({method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});
 const time=(value:string)=>new Date(value).toLocaleString('es-CL',{dateStyle:'short',timeStyle:'short',hourCycle:'h23',timeZone:'America/Santiago'});
 
@@ -82,7 +74,8 @@ export function Visits({apiUrl,context,initialSiteId,bridge,onClose}:{
   const [lookingUp,setLookingUp]=useState(false);
   const [error,setError]=useState('');
   const [notice,setNotice]=useState('');
-  const [pendingSync,setPendingSync]=useState<PendingSync>();
+  const [pendingSync,setPendingSync]=useState<PendingVisit[]>([]);
+  const visibleVisits = withPendingExits(visits, pendingSync);
   const clientId=useRef<string>('');
   const enteredAt=useRef<string>('');
   const formRef=useRef<HTMLFormElement>(null);
@@ -111,6 +104,7 @@ export function Visits({apiUrl,context,initialSiteId,bridge,onClose}:{
     if(!siteId) return [];
     const carga=++ultimaCarga.current;
     const rows=await json<Visit[]>(apiUrl,`/visits/guard/sites/${siteId}`);
+    if (!Array.isArray(rows)) throw new Error('No se pudo consultar el registro.');
     if (carga===ultimaCarga.current) setVisits(rows);
     return rows;
   },[apiUrl,siteId]);
@@ -120,6 +114,7 @@ export function Visits({apiUrl,context,initialSiteId,bridge,onClose}:{
     if(!bridge.conexion.enLinea) return;
     let cancelled=false;
     let retry:ReturnType<typeof setTimeout>|undefined;
+    let retryMs=5_000;
     const refresh=async()=>{
       try {
         // Android puede anunciar conexión antes de que la red ya responda.
@@ -128,16 +123,20 @@ export function Visits({apiUrl,context,initialSiteId,bridge,onClose}:{
         await sincronizarCola().catch(()=>undefined);
         if(cancelled)return;
         const rows=await load();
-        const confirmed=pendingSync&&rows.some(v=>pendingSync.kind==='visit'
-          ? v.clientVisitId===pendingSync.clientVisitId
-          : v.id===pendingSync.visitId&&Boolean(v.exitedAt));
-        if(!cancelled&&confirmed) {
-          setPendingSync(undefined);
-          setNotice(pendingSync.kind==='visit'?'Visita sincronizada.':'Salida sincronizada.');
+        const remaining=pendingAfterRefresh(pendingSync,rows);
+        if(!cancelled&&remaining.length<pendingSync.length) {
+          setPendingSync(current=>pendingAfterRefresh(current,rows));
+          if (!remaining.length) {
+            setNotice(current=>current===pendingEntryNotice ? 'Visita sincronizada.'
+              : current===pendingExitNotice ? 'Salida sincronizada.' : current);
+          }
           return;
         }
       } catch { /* La cola conserva la operación y su reintento. */ }
-      if(!cancelled&&pendingSync) retry=setTimeout(()=>void refresh(),5_000);
+      if(!cancelled&&pendingSync.length) {
+        retry=setTimeout(()=>void refresh(),retryMs);
+        retryMs=Math.min(retryMs*2,60_000);
+      }
     };
     void refresh();
     return()=>{cancelled=true;if(retry)clearTimeout(retry);};
@@ -222,20 +221,11 @@ export function Visits({apiUrl,context,initialSiteId,bridge,onClose}:{
       originCompany,destination,...(vehicle?{plate:normalizarPatente(plate),
         ...(check?.plate===normalizarPatente(plate)?{vehicleCheckId:check.lookupId}:{})}:{})};
     try {
-      let offline=false;
-      try {await json(apiUrl,'/visits/guard',post(body));}
-      catch(e) {
-        const status=(e as {status?:number}).status;
-        if(status&&status<500) throw e;
-        if(!bridge.soportaVisitas) throw new Error('Necesitas conexión o actualizar la app para guardar visitas sin señal.');
-        await bridge.encolarSync({apiUrl:new URL(apiUrl,window.location.origin).href.replace(/\/$/,''),
-          portalOrigin:window.location.origin,operation:{type:'visit',clientId:clientId.current,payload:body,queuedAt:new Date().toISOString()}});
-        setPendingSync({kind:'visit',clientVisitId:clientId.current});
-        offline=true;
-      }
-      setNotice(offline?'Visita guardada en la cola cifrada del teléfono. Pendiente de sincronizar cuando vuelva la conexión.':'Visita registrada.');
+      const offline=await deliverVisit(apiUrl,{type:'visit',payload:body},bridge)==='queued';
+      if (offline) setPendingSync(current=>[...current,{kind:'visit',clientVisitId:body.clientVisitId}]);
+      setNotice(offline?pendingEntryNotice:'Visita registrada.');
       setStep('done');
-      if(!offline) await load().catch(()=>undefined);
+      if(!offline) void load().catch(()=>undefined);
     } catch(e) {setError(e instanceof Error?e.message:'No se pudo guardar la visita');}
     finally {setBusy(false);}
   }
@@ -245,16 +235,12 @@ export function Visits({apiUrl,context,initialSiteId,bridge,onClose}:{
     setBusy(true);setError('');
     const body={visitId:visit.id,expectedActorId:context.actorId,expectedTenantId:context.tenantId,exitedAt:new Date().toISOString()};
     try {
-      try {await json(apiUrl,'/visits/guard/exit',post(body));setNotice('Salida registrada.');}
-      catch(e) {
-        const status=(e as {status?:number}).status;
-        if(status&&status<500)throw e;
-        if(!bridge.soportaVisitas)throw new Error('Necesitas conexión para registrar esta salida.');
-        await bridge.encolarSync({apiUrl:new URL(apiUrl,window.location.origin).href.replace(/\/$/,''),portalOrigin:window.location.origin,
-          operation:{type:'visit-exit',clientId:crypto.randomUUID(),payload:body,queuedAt:new Date().toISOString()}});
-        setPendingSync({kind:'exit',visitId:visit.id});
-        setNotice('Salida guardada en la cola cifrada. Pendiente de sincronizar.');
-      }
+      const queued=await deliverVisit(apiUrl,{type:'visit-exit',payload:body},bridge)==='queued';
+      if (queued) {
+        setPendingSync(current=>[...current,{kind:'exit',visitId:visit.id,exitedAt:body.exitedAt}]);
+        setNotice(pendingExitNotice);
+      } else setNotice('Salida registrada.');
+      ++ultimaCarga.current;
       setVisits(rows=>rows.map(row=>row.id===visit.id?{...row,exitedAt:body.exitedAt}:row));
       return true;
     } catch(e) {setError(e instanceof Error?e.message:'No se pudo registrar la salida');return false;}
@@ -272,7 +258,7 @@ export function Visits({apiUrl,context,initialSiteId,bridge,onClose}:{
     {context?<>
       {site?<p className="section-explanation"><strong>Recinto</strong> · {site.name}</p>:null}
       {!bridge.conexion.enLinea?<p role="status">Sin conexión. Los registros se guardarán cifrados en este teléfono.</p>:null}
-      {step==='identity'&&siteId?<ExitVisitSearch key={siteId} apiUrl={apiUrl} siteId={siteId} localVisits={visits}
+      {step==='identity'&&siteId?<ExitVisitSearch key={siteId} apiUrl={apiUrl} siteId={siteId} localVisits={visibleVisits} pending={pendingSync}
         offline={!bridge.conexion.enLinea} busy={busy} onExit={exit}/>:null}
       {step==='identity'?<form ref={formRef} onSubmit={next}>
         <details><summary>Aviso para la visita</summary><p>{context.notice}</p><p>Plazo de conservación: {context.retentionDays} días.</p></details>
@@ -320,13 +306,13 @@ export function Visits({apiUrl,context,initialSiteId,bridge,onClose}:{
       {notice?<p className="visits-notice" role="status">{notice}</p>:null}
       {error&&step!=='vehicle'?<p className="visits-error" role="alert">{error}</p>:null}
       <div className="visits-heading"><h3>Últimas visitas del recinto</h3><button type="button" className="text-button" disabled={busy||!bridge.conexion.enLinea} onClick={()=>void load().catch(()=>setError('No se pudo actualizar el listado'))}>Actualizar</button></div>
-      <VisitList visits={visits} exit={visit=>void exit(visit)} disabled={busy}/>
+      <VisitList visits={visibleVisits} exit={visit=>void exit(visit)} disabled={busy}/>
     </>:<p role="alert">No se pudo cargar el registro. Vuelve a abrirlo cuando tengas conexión.</p>}
   </section>;
 }
 
-function ExitVisitSearch({apiUrl,siteId,localVisits,offline,busy,onExit}:{
-  apiUrl:string;siteId:string;localVisits:Visit[];offline:boolean;busy:boolean;onExit:(visit:Visit)=>Promise<boolean>;
+function ExitVisitSearch({apiUrl,siteId,localVisits,pending,offline,busy,onExit}:{
+  apiUrl:string;siteId:string;localVisits:Visit[];pending:PendingVisit[];offline:boolean;busy:boolean;onExit:(visit:Visit)=>Promise<boolean>;
 }) {
   const [run,setRun]=useState('');
   const [result,setResult]=useState<{run:string;rows:Visit[];error?:string}>();
@@ -334,7 +320,8 @@ function ExitVisitSearch({apiUrl,siteId,localVisits,offline,busy,onExit}:{
   const normalized=normalizarRun(run);
   const current=result?.run===normalized?result:undefined;
   const local=normalized?localVisits.filter(visit=>visit.run===normalized&&!visit.exitedAt):[];
-  const rows=current&&!current.error?current.rows:local;
+  const rows=current&&!current.error?withPendingExits(current.rows,pending)
+    .filter(row=>!row.exitedAt&&!localVisits.some(visit=>visit.id===row.id&&visit.exitedAt)):local;
 
   useEffect(()=>{
     if(!normalized||offline)return;
@@ -343,6 +330,7 @@ function ExitVisitSearch({apiUrl,siteId,localVisits,offline,busy,onExit}:{
       void json<Visit[]>(apiUrl,'/visits/guard/find-exit',{
         ...post({siteId,run:normalized}),cache:'no-store',signal:controller.signal,
       }).then(rows=>{
+        if(!Array.isArray(rows)) throw new Error('No se pudo consultar el ingreso.');
         if(!controller.signal.aborted)setResult({run:normalized,rows});
       }).catch(()=>{
         if(!controller.signal.aborted)setResult({run:normalized,rows:[],error:'No se pudo consultar el ingreso. Revisa la conexión e intenta otra vez.'});

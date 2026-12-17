@@ -27,7 +27,7 @@ export interface RuleContext {
 type RawLayers = Partial<Record<RuleScope, Record<string, unknown>>>;
 
 interface LayerRow {
-  scope: RuleScope;
+  scope: RuleScope | 'qrGrant';
   overrides: unknown;
 }
 
@@ -42,6 +42,9 @@ interface LayerRow {
  * devuelven filas — falla cerrada, igual que las politicas RLS.
  */
 const CASCADE_SQL = `
+  SELECT 'qrGrant' AS scope, grants->'qrFallback' AS overrides
+  FROM tenant_feature_grants WHERE tenant_id = app_tenant_id()
+  UNION ALL
   SELECT 'platform' AS scope, overrides FROM platform_rules WHERE id
   UNION ALL
   SELECT 'tenant' AS scope, overrides FROM tenant_rules WHERE tenant_id = app_tenant_id()
@@ -200,7 +203,7 @@ export class RulesService {
       overrides: raw[scope] ?? {},
       sources,
       layers,
-      editable: ruleCatalogForScope(scope),
+      editable: ruleCatalogForScope(scope).filter(rule => rule.key !== 'allowQrFallback'),
     };
   }
 
@@ -225,10 +228,19 @@ export class RulesService {
     ]);
 
     const layers: RawLayers = {};
+    let qrEnabled = false;
     for (const row of rows ?? []) {
       if (!row?.scope) continue;
-      layers[row.scope] = overridesComoObjeto(row.overrides, row.scope, this.logger);
+      if (row.scope === 'qrGrant') {
+        qrEnabled = row.overrides === true;
+        continue;
+      }
+      const values = { ...overridesComoObjeto(row.overrides, row.scope, this.logger) };
+      // Anular incluso overrides antiguos escritos directamente en la base.
+      delete values.allowQrFallback;
+      layers[row.scope] = values;
     }
+    layers.platform = { ...layers.platform, allowQrFallback: qrEnabled };
 
     if (cacheKey && generation) {
       try {

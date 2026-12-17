@@ -39,7 +39,7 @@ export function GuardBottomNav({ items }: { items: readonly ItemGuardia[] }) {
                 menu.current?.close();
                 if ('href' in item) {
                   router.push(item.href, { scroll: true });
-                  window.scrollTo({ top: 0, behavior: 'instant' });
+                  volverAlInicio({ top: 0, behavior: 'instant' });
                 } else item.onSelect();
               }}
               type="button"
@@ -80,4 +80,10 @@ function Icono({ name }: { name: IconoGuardia }) {
     return <svg viewBox="0 0 24 24"><rect x="6.5" y="3.5" width="11" height="17" rx="2" /><path d="M10 17.5h4" /></svg>;
   }
   return <svg viewBox="0 0 24 24"><path d="M7 4.5h10v15H7z" /><path d="M9.5 8h5M9.5 11.5h5M9.5 15h3" /></svg>;
+}
+
+export function volverAlInicio(options: ScrollToOptions) {
+  const shell = document.querySelector<HTMLElement>('.dashboard-shell[data-role="GUARDIA"]');
+  if (shell && shell.scrollHeight > shell.clientHeight) shell.scrollTo(options);
+  else window.scrollTo(options);
 }

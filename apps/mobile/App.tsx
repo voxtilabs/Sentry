@@ -3,7 +3,7 @@ import { crearConsultaPublica, VistaConsultaPublica } from './src/visits/public-
 import { crearCamaraOcr, VistaCamaraOcr } from './src/visits/ocr-camera';
 import { StatusBar } from 'expo-status-bar';
 import { SafeAreaProvider, SafeAreaView, initialWindowMetrics } from 'react-native-safe-area-context';
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ActivityIndicator,
   AppState,
@@ -222,6 +222,8 @@ function AppShell({ portal }: { portal: URL }) {
   const reintentado = useRef(false);
   const cargadoInicialmente = useRef(false);
   const falloDeCarga = useRef(false);
+  const falloHttpDocumento = useRef(false);
+  const falloTransitorio = useRef(false);
   const [intentoInicial, setIntentoInicial] = useState(0);
   const [urlActual, setUrlActual] = useState(portal.href);
   const [bloqueo, setBloqueo] = useState<{
@@ -290,18 +292,43 @@ function AppShell({ portal }: { portal: URL }) {
     void registrarSincronizacionBackground().catch(() => undefined);
   }, []);
 
+  const reabrir = useCallback((automatico: boolean) => {
+    falloDeCarga.current = false;
+    falloTransitorio.current = false;
+    falloHttpDocumento.current = false;
+    reintentado.current = automatico;
+    setMotivoFallo(undefined);
+    setFailed(false);
+    setRutaOffline(undefined);
+    cargadoInicialmente.current = false;
+    setLoading(true);
+    // Un renderizador muerto no responde a reload().
+    setGeneracionWebView(actual => actual + 1);
+  }, []);
+
+  // La señal puede haber vuelto antes de que Android notifique el fallo DNS.
+  // Una sola oportunidad adicional aunque ya no llegue ningún evento de red.
+  useEffect(() => {
+    if (!failed || !falloTransitorio.current || reintentado.current) return undefined;
+    let vigente = true;
+    const timer = setTimeout(() => {
+      if (AppState.currentState !== 'active') return;
+      void Network.getNetworkStateAsync().then(estado => {
+        if (vigente && falloDeCarga.current && falloTransitorio.current && !reintentado.current &&
+            AppState.currentState === 'active' && estado.isConnected && estado.isInternetReachable !== false) {
+          reabrir(true);
+        }
+      }).catch(() => undefined);
+    }, 2500);
+    return () => { vigente = false; clearTimeout(timer); };
+  }, [failed, reabrir]);
+
   useEffect(() => {
     const avisar = (estado: Network.NetworkState) => {
       puente.notificarConexion(normalizarConexion(estado));
       if (estado.isConnected === true && estado.isInternetReachable !== false) {
         if (falloDeCarga.current && AppState.currentState === 'active') {
-          falloDeCarga.current = false;
-          setMotivoFallo(undefined);
-          setFailed(false);
-          setLoading(true);
-          cargadoInicialmente.current = false;
-          reintentado.current = false;
-          setGeneracionWebView(i => i + 1);
+          reabrir(false);
         }
         void sincronizarCola().catch(() => undefined);
       }
@@ -338,7 +365,7 @@ function AppShell({ portal }: { portal: URL }) {
       subscription.remove();
       alCambiarDeEstado.remove();
     };
-  }, [puente, manejadores]);
+  }, [puente, manejadores, reabrir]);
 
   // Escaneo continuo NFC en la pantalla de Login
   useEffect(() => {
@@ -379,19 +406,12 @@ function AppShell({ portal }: { portal: URL }) {
   };
 
   const retry = () => {
-    falloDeCarga.current = false;
     setBloqueo(null);
-    reintentado.current = false;
-    setMotivoFallo(undefined);
-    setFailed(false);
-    setRutaOffline(undefined);
-    cargadoInicialmente.current = false;
-    setLoading(true);
-    // Un renderizador muerto no responde a reload(): hay que reemplazar la vista.
-    setGeneracionWebView((actual) => actual + 1);
+    reabrir(false);
   };
 
-  const mostrarFallo = () => {
+  const mostrarFallo = (transitorio = false) => {
+    falloTransitorio.current = transitorio;
     falloDeCarga.current = true;
     setLoading(false);
     setFailed(true);
@@ -435,6 +455,7 @@ function AppShell({ portal }: { portal: URL }) {
           try { if (!new URL(navState.url).pathname.startsWith('/app/supervisor')) stopReference(); } catch { stopReference(); }
         }}
         onLoadStart={() => {
+          falloHttpDocumento.current = false;
           puente.cerrarLecturaDocumento();
           if (!cargadoInicialmente.current) {
             setLoading(true);
@@ -442,6 +463,8 @@ function AppShell({ portal }: { portal: URL }) {
           }
         }}
         onLoad={() => {
+          // Android también emite onPageFinished al terminar de pintar el 5xx.
+          if (falloHttpDocumento.current) return;
           falloDeCarga.current = false;
           setFailed(false);
           cargadoInicialmente.current = true;
@@ -463,13 +486,15 @@ function AppShell({ portal }: { portal: URL }) {
             return;
           }
           setMotivoFallo(`${nativeEvent.description ?? 'error del WebView'} (codigo ${nativeEvent.code})`);
-          mostrarFallo();
+          // Android WebViewClient: DNS, conexión, E/S o tiempo agotado.
+          mostrarFallo([-2, -6, -7, -8].includes(nativeEvent.code));
         }}
         onHttpError={({ nativeEvent }) => {
           if (esErrorHttpFatalPortal(nativeEvent.url, nativeEvent.statusCode, portal.origin)) {
             if (!cargadoInicialmente.current) {
+              falloHttpDocumento.current = true;
               setMotivoFallo(`El portal respondio HTTP ${nativeEvent.statusCode}`);
-              mostrarFallo();
+              mostrarFallo(true);
             }
           }
         }}

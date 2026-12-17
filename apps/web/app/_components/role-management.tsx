@@ -7,6 +7,7 @@ import { FormEvent, useEffect, useDeferredValue, useMemo, useRef, useState, useT
 import { useRouter } from 'next/navigation';
 import { SummaryStats } from './summary-stats';
 import { formatearEntero } from './stats-charts-data';
+import { PlatformQrSetting } from './platform-qr-setting';
 import { CompanyCardSettings } from './company-card-settings';
 import { IconPlus, IconX } from '@tabler/icons-react';
 
@@ -242,9 +243,12 @@ export function PlatformManagement({
                 {(nearUserLimit || nearSiteLimit) ? <span className="limit-warning">Cerca del límite del plan</span> : null}
               </div>
               <span className={`state-chip ${tenant.status}`}>{tenant.status === 'active' ? 'Activa' : 'Suspendida'}</span>
-              <details open={Boolean(generatedCodes[tenant.id])}><summary>Código y tarjeta de empresa</summary>
-                <CompanyCardSettings apiUrl={apiUrl} role="superadmin" tenantId={tenant.id} initialCode={generatedCodes[tenant.id]} />
-              </details>
+              <div>
+                <details open={Boolean(generatedCodes[tenant.id])}><summary>Código y tarjeta de empresa</summary>
+                  <CompanyCardSettings apiUrl={apiUrl} role="superadmin" tenantId={tenant.id} initialCode={generatedCodes[tenant.id]} />
+                </details>
+                <PlatformQrSetting apiUrl={apiUrl} tenantId={tenant.id} name={tenant.displayName} />
+              </div>
               <button className="secondary-button" onClick={() => toggle(tenant)} disabled={pending}>
                 {tenant.status === 'active' ? 'Suspender' : 'Reactivar'}
               </button>
