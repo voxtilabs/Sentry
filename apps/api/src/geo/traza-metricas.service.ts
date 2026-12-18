@@ -1,3 +1,4 @@
+import { NEAR_SIGNED_SCAN_SQL } from './track-scan-support';
 import { Injectable, NotFoundException } from '@nestjs/common';
 
 import type { AuthenticatedUser } from '../auth/auth.guard';
@@ -142,9 +143,9 @@ export class TrazaMetricasService {
     const parametros = parametrosTraza(reglas);
 
     const filas = await this.tenantContext.manager.query<FilaTrazaCruda[]>(
-      `SELECT recorded_at_device, latitude, longitude, accuracy_m, battery_pct
+      `SELECT recorded_at_device, latitude, longitude, accuracy_m, battery_pct, ${NEAR_SIGNED_SCAN_SQL}
        FROM patrol_tracks
-       WHERE patrol_id = $1
+       WHERE patrol_id = $1 AND tenant_id = app_tenant_id()
        ORDER BY recorded_at_device`,
       [patrolId],
     );
@@ -254,7 +255,7 @@ export class TrazaMetricasService {
                 FROM patrols p
                 LEFT JOIN shift_assignments a
                   ON a.tenant_id = p.tenant_id AND a.id = p.shift_assignment_id
-                WHERE p.site_id = $1::uuid
+                WHERE p.site_id = $1::uuid AND p.tenant_id = app_tenant_id()
                   -- Banda -1/+2 dias: una ronda cuyo dia de servicio es el
                   -- anterior puede empezar de madrugada del siguiente. El corte
                   -- fino lo hace app_stats_service_day(); esto solo acota el
@@ -344,9 +345,9 @@ export class TrazaMetricasService {
     if (patrolIds.length === 0) return porRonda;
 
     const filas = await this.tenantContext.manager.query<FilaTrazaConRonda[]>(
-      `SELECT patrol_id, recorded_at_device, latitude, longitude, accuracy_m, battery_pct
+      `SELECT patrol_id, recorded_at_device, latitude, longitude, accuracy_m, battery_pct, ${NEAR_SIGNED_SCAN_SQL}
        FROM patrol_tracks
-       WHERE patrol_id = ANY($1::uuid[])
+       WHERE patrol_id = ANY($1::uuid[]) AND tenant_id = app_tenant_id()
        ORDER BY patrol_id, recorded_at_device`,
       [[...patrolIds]],
     );

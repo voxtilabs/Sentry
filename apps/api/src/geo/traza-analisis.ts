@@ -1,3 +1,4 @@
+import { nearSignedScanTimes, type TrackRowTime } from './track-scan-support';
 import { haversineM } from './haversine';
 import { DEFAULT_PATROL_RULES } from '@sentrycore/shared';
 import { splitTrack, measuredDistance } from './track-segments';
@@ -44,7 +45,7 @@ import { splitTrack, measuredDistance } from './track-segments';
  * STRING. `battery_pct` es smallint y llega como number. Aceptar las dos formas
  * evita que un cambio de cast en la consulta se convierta en NaN silencioso.
  */
-export interface FilaTrazaCruda {
+export interface FilaTrazaCruda extends TrackRowTime {
   readonly recorded_at_device: Date | string;
   readonly latitude: string | number;
   readonly longitude: string | number;
@@ -212,6 +213,7 @@ export function analizarTraza(entrada: EntradaTraza): AnalisisTraza {
   const { enHuecos } = distancias(confiables, parametros);
   const segments = splitTrack(puntos.map(p => ({ ...p, recordedAt: p.instante })), {
     maxAccuracyM: parametros.maxAccuracyM,
+    nearSignedScanTimes: nearSignedScanTimes(entrada.filas),
     maxGapSeconds: parametros.measurementGapSeconds ?? parametros.gapMinSeconds,
     maxSpeedKmh: parametros.maxSpeedKmh ?? DEFAULT_PATROL_RULES.impossibleSpeedKmh,
   });

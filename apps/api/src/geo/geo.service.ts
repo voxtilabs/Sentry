@@ -1,3 +1,4 @@
+import { NEAR_SIGNED_SCAN_SQL, nearSignedScanTimes, type TrackRowTime } from './track-scan-support';
 import {
   ConflictException,
   ForbiddenException,
@@ -23,7 +24,7 @@ const TRAZA_DESACTIVADA =
 const FUERA_DE_RONDA =
   'Solo se registra recorrido mientras la ronda está en curso';
 
-interface FilaPunto {
+interface FilaPunto extends TrackRowTime {
   recorded_at_device: Date;
   latitude: string;
   longitude: string;
@@ -146,7 +147,7 @@ export class GeoService {
     >(
       `SELECT recorded_at_device, latitude, longitude
          FROM patrol_tracks
-        WHERE patrol_id = $1
+        WHERE patrol_id = $1 AND tenant_id = app_tenant_id()
         ORDER BY recorded_at_device DESC
         LIMIT 1`,
       [patrolId],
@@ -308,9 +309,9 @@ export class GeoService {
     }
 
     const filas = await this.tenantContext.manager.query<FilaPunto[]>(
-      `SELECT recorded_at_device, latitude, longitude, accuracy_m, battery_pct
+      `SELECT recorded_at_device, latitude, longitude, accuracy_m, battery_pct, ${NEAR_SIGNED_SCAN_SQL}
        FROM patrol_tracks
-       WHERE patrol_id = $1
+       WHERE patrol_id = $1 AND tenant_id = app_tenant_id()
        ORDER BY recorded_at_device`,
       [patrolId],
     );
@@ -330,7 +331,7 @@ export class GeoService {
       punto.accuracyM === null || punto.accuracyM <= maximoError;
 
     const paraDistancia = points.filter(confiable);
-    const segments = splitTrack(points, { maxAccuracyM: maximoError,
+    const segments = splitTrack(points, { maxAccuracyM: maximoError, nearSignedScanTimes: nearSignedScanTimes(filas),
       maxGapSeconds: reglas.gpsTrackGapMinSeconds, maxSpeedKmh: reglas.impossibleSpeedKmh });
     const distancia = measuredDistance(segments);
 

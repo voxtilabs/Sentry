@@ -128,11 +128,17 @@ describe('dibujarMapaRecorrido', () => {
   });
 
   it('un recorrido de miles de posiciones se dibuja simplificado y sale igual', async () => {
+    // 4.000 mediciones dentro del encuadre, sin superar la velocidad admisible.
+    const filas = Array.from({ length: 4000 }, (_, i) => ({
+      ...traza(i),
+      latitude: (RECINTO.lat + Math.sin(i / 60) * 0.0006).toFixed(6),
+      longitude: (RECINTO.lng + Math.cos(i / 60) * 0.0006).toFixed(6),
+    }));
     const mapa = construirMapaRecorrido(
       entrada({
         puntos: [punto(1)],
         coordenadas: [coordenada('cp-1', RECINTO.lat, RECINTO.lng)],
-        traza: Array.from({ length: 4000 }, (_, i) => traza(i)),
+        traza: filas,
         maxPuntosTraza: 800,
       }),
     );
@@ -140,8 +146,26 @@ describe('dibujarMapaRecorrido', () => {
     const pdf = await generar((doc) => dibujarMapaRecorrido(doc, mapa));
 
     expect(mapa.trazaSubmuestreada).toBe(true);
-    expect(mapa.traza.length).toBeLessThanOrEqual(801);
+    expect(mapa.traza).toHaveLength(800);
+    expect(mapa.trazaFueraDelPlano).toBe(0);
     expect(esPdf(pdf)).toBe(true);
+  });
+
+  it('distingue salir del plano, descartar saltos y reducir por densidad', async () => {
+    const mapa = construirMapaRecorrido(entrada({
+      puntos: [punto(1)],
+      coordenadas: [coordenada('cp-1', RECINTO.lat, RECINTO.lng)],
+      traza: Array.from({ length: 4000 }, (_, i) => traza(i)), maxPuntosTraza: 800,
+    }));
+    expect(mapa.trazaSubmuestreada).toBe(false);
+    expect(mapa.traza.length).toBeLessThanOrEqual(800);
+    expect(mapa.trazaFueraDelPlano).toBeGreaterThan(0);
+    expect(mapa.trazaDescartadaPorSalto).toBeGreaterThan(0);
+    const notas = armarNotas(mapa).join(' ');
+    expect(notas).toContain('fuera del plano');
+    expect(notas).toContain('saltos de GPS');
+    expect(notas).not.toContain('selección de posiciones');
+    expect(esPdf(await generar(doc => dibujarMapaRecorrido(doc, mapa)))).toBe(true);
   });
 
   it('una traza de un solo punto no intenta dibujar una línea', async () => {

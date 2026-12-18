@@ -1,3 +1,4 @@
+import { NEAR_SIGNED_SCAN_SQL } from '../geo/track-scan-support';
 import { Injectable, NotFoundException } from '@nestjs/common';
 
 import type { AuthenticatedUser } from '../auth/auth.guard';
@@ -115,9 +116,9 @@ export class MapaRecorridoService {
     const coordenadas = await this.coordenadasDePuntos(puntos);
     const traza = await this.tenantContext.manager.query<TrazaRow[]>(
       `
-        SELECT recorded_at_device, latitude, longitude, accuracy_m, guard_id
+        SELECT recorded_at_device, latitude, longitude, accuracy_m, guard_id, ${NEAR_SIGNED_SCAN_SQL}
         FROM patrol_tracks
-        WHERE patrol_id = $1
+        WHERE patrol_id = $1 AND tenant_id = app_tenant_id()
         ORDER BY recorded_at_device
       `,
       [patrolId],
