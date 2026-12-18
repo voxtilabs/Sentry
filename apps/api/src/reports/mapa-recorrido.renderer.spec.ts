@@ -233,6 +233,13 @@ describe('dibujarMapaRecorrido', () => {
 });
 
 describe('armarNotas', () => {
+  it('explica las posiciones sin tramo y distingue el corte más largo del tiempo total', () => {
+    const texto = armarNotas({ ...mapaCompleto(), trazaFueraDelPlano: 1,
+      aisladasFueraDelPlano: 1, cortesMedicionSeg: [30, 720] }).join(' ');
+    expect(texto).toContain('posición aislada fuera del plano');
+    expect(texto).not.toContain('tramos medidos fuera');
+    expect(texto).toContain('El corte más largo duró 12 min');
+  });
   it('explica el retraso y la incertidumbre por separado sin declarar una desviación', () => {
     const notas = armarNotas({
       ...mapaCompleto(), escaneosGpsImprecisos: 1, escaneosGpsSinPosicion: 1,

@@ -637,6 +637,37 @@ describe('Fidelidad de la línea GPS', () => {
     expect(mapa).toMatchObject({ trazaFueraDelPlano: 1 });
   });
 
+  it('una posición sola entre dos cortes no aleja el plano del recinto ni inventa metros', () => {
+    const base = {
+      puntos: [punto(1), punto(2)],
+      coordenadas: [coordenada('cp-1', RECINTO.lat, RECINTO.lng),
+        coordenada('cp-2', RECINTO.lat + 0.0009, RECINTO.lng + 0.0009)],
+      maxGapSeconds: 120,
+    };
+    const filas = [posicion(0, 0), posicion(15, 10), posicion(200, 132, -70),
+      posicion(340, 60), posicion(500, 75), posicion(515, 85)];
+    const mapa = construirMapaRecorrido(entrada({ ...base, traza: filas }));
+    expect(mapa.traza.map(p => p.instante.getTime())).toEqual([0, 15000, 340000, 500000, 515000]);
+    expect(mapa.traza[2]).toMatchObject({ aislada: true });
+    expect(mapa).toMatchObject({ trazaTotalRegistrada: 6, tramosMedidos: 2, trazaFueraDelPlano: 1,
+      aisladasFueraDelPlano: 1, cortesMedicionSeg: [185, 140, 160] });
+    expect(mapa.distanciaTrazaM).toBeCloseTo(20, 0);
+    // Con una marca firmada sí interesa situar la muestra aunque esté sola.
+    filas[2] = posicion(200, 132, -70, true);
+    const conMarca = construirMapaRecorrido(entrada({ ...base, traza: filas }));
+    expect(conMarca.traza).toHaveLength(6);
+    expect(conMarca.distanciaTrazaM).toBe(mapa.distanciaTrazaM);
+  });
+
+  it('mantiene la ventana temporal original aunque un extremo no quepa en el plano', () => {
+    const mapa = construirMapaRecorrido(entrada({
+      puntos: [punto(1)], coordenadas: [coordenada('cp-1', RECINTO.lat, RECINTO.lng)],
+      traza: [posicion(0, 250), posicion(100, 10), posicion(115, 20), posicion(215, 250)],
+    }));
+    expect(mapa.traza.map(p => p.instante.getTime())).toEqual([100000, 115000]);
+    expect(mapa).toMatchObject({ inicioGps: new Date(0), finGps: new Date(215000) });
+  });
+
   it('respeta el tope, ambos extremos, el cambio de dirección y el corte real en recorridos largos', () => {
     const filas = [posicion(0, 0), posicion(15, 0, 6), posicion(30, 0, 11),
       posicion(45, 0, 20), posicion(60, 7, 20), posicion(75, 15, 20), posicion(90, 23, 20),

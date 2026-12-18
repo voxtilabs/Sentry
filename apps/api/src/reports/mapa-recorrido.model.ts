@@ -164,6 +164,8 @@ export interface MarcaEscaneoMapa extends PosicionMapa {
 export interface PuntoTrazaMapa extends PosicionMapa {
   readonly instante: Date;
   readonly segment?: number;
+  /** Posición sin un tramo medido a ninguno de sus lados. */
+  readonly aislada?: boolean;
 }
 
 /** Caja del encuadre en metros locales. Los lados nunca son cero. */
@@ -224,6 +226,9 @@ export interface MapaRecorrido {
   readonly trazaDescartadaPorSalto?: number;
   /** Mediciones válidas que no caben en el plano del recinto. */
   readonly trazaFueraDelPlano?: number;
+  readonly aisladasFueraDelPlano?: number;
+  readonly inicioGps?: Date;
+  readonly finGps?: Date;
   /** Calculados antes de recortar el plano y reducir el dibujo. */
   readonly tramosMedidos?: number;
   readonly cortesMedicionSeg?: readonly number[];
@@ -309,8 +314,9 @@ export function construirMapaRecorrido(entrada: EntradaMapa): MapaRecorrido {
   const rawSamples = traza.map(fila => ({ recordedAt: fila.recorded_at_device, guardId: fila.guard_id,
     latitude: Number(fila.latitude), longitude: Number(fila.longitude), accuracyM: aNumero(fila.accuracy_m) }));
   const maxGapSeconds = entrada.maxGapSeconds ?? DEFAULT_PATROL_RULES.gpsTrackGapMinSeconds;
+  const marcasCercanas = nearSignedScanTimes(traza);
   const segments = splitTrack(rawSamples, { maxAccuracyM: maxErrorTrazaM, maxGapSeconds,
-    nearSignedScanTimes: nearSignedScanTimes(traza),
+    nearSignedScanTimes: marcasCercanas,
     maxSpeedKmh: entrada.maxSpeedKmh ?? DEFAULT_PATROL_RULES.impossibleSpeedKmh });
   const cortesMedicionSeg = segments.slice(1).map((group, i) =>
     (group[0]!.recordedAt.getTime() - segments[i]!.at(-1)!.recordedAt.getTime()) / 1000);
@@ -428,6 +434,7 @@ export function construirMapaRecorrido(entrada: EntradaMapa): MapaRecorrido {
     ...proyectar(coord.lat, coord.lng, origen),
     instante,
     segment,
+    aislada: segments[segment]!.length === 1,
   }));
   const marcasEscaneo: MarcaEscaneoMapa[] = desviados.map((d) => ({
     ...proyectar(d.coord.lat, d.coord.lng, origen),
@@ -451,11 +458,24 @@ export function construirMapaRecorrido(entrada: EntradaMapa): MapaRecorrido {
   // La traza se acota contra el mismo nucleo: un salto de GPS con buena
   // precision declarada pasa el filtro de error y estiraria el plano igual.
   const limites = puntosDelNucleo.length ? encuadreDe(puntosDelNucleo, spanMinimoM) : null;
+  // Una muestra solitaria entre cortes no debe alejar todo el plano. Solo
+  // ajustamos el dibujo cuando hay controles y al menos un tramo de referencia.
+  // Los extremos y las observaciones junto a un escaneo mantienen el criterio
+  // normal. Nunca se alteran el registro, los tiempos ni los metros.
+  const acotarAisladas = limites && puntosDelNucleo.length >= 2 &&
+    segments.some(grupo => grupo.length > 1);
+  let aisladasFueraDelPlano = 0;
   const visibles: PuntoTrazaMapa[] = [];
   let anterior: PuntoTrazaMapa | undefined;
   let segmento = -1;
   for (const marca of marcasTraza) {
-    if (limites && !cabeEnElPlano(marca, limites)) {
+    const aisladaLejana = acotarAisladas && marca.aislada &&
+      marca !== marcasTraza[0] && marca !== marcasTraza.at(-1) &&
+      !marcasCercanas.has(marca.instante.getTime()) &&
+      (marca.este < limites.esteMin || marca.este > limites.esteMax ||
+        marca.norte < limites.norteMin || marca.norte > limites.norteMax);
+    if (aisladaLejana || (limites && !cabeEnElPlano(marca, limites))) {
+      if (marca.aislada) aisladasFueraDelPlano++;
       anterior = undefined;
       continue;
     }
@@ -494,6 +514,11 @@ export function construirMapaRecorrido(entrada: EntradaMapa): MapaRecorrido {
     trazaDescartadaPorError,
     trazaDescartadaPorSalto,
     trazaFueraDelPlano,
+    aisladasFueraDelPlano,
+    ...(marcasTraza.length ? {
+      inicioGps: marcasTraza[0]!.instante,
+      finGps: marcasTraza[marcasTraza.length - 1]!.instante,
+    } : {}),
     tramosMedidos: segments.filter(group => group.length > 1).length,
     cortesMedicionSeg,
     trazaSubmuestreada: trazaDelNucleo.length < visibles.length,
