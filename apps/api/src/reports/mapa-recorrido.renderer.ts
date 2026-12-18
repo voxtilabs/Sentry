@@ -131,7 +131,7 @@ export function altoDelPlano(
 }
 /** Lo que consume dibujarTituloSeccion: su propio margen mas la linea de texto. */
 const ALTO_TITULO = 40;
-const ALTO_LEYENDA = 34;
+const ALTO_LEYENDA = 49;
 const ALTO_NOTA = 10;
 
 /** Aire entre el marco y el contenido: el radio de una marca mas un respiro. */
@@ -349,11 +349,11 @@ function dibujarResumenTraza(
   mapa: MapaRecorrido,
   caja: { x: number; y: number; ancho: number },
 ): number {
-  if (!mapa.hayDatos || mapa.traza.length < 2) return 0;
-
-  const primero = mapa.traza[0]!;
-  const ultimo = mapa.traza[mapa.traza.length - 1]!;
-  const minutos = (ultimo.instante.getTime() - primero.instante.getTime()) / 60_000;
+  if (!mapa.hayDatos) return 0;
+  const primero = mapa.inicioGps ?? mapa.traza[0]?.instante;
+  const ultimo = mapa.finGps ?? mapa.traza.at(-1)?.instante;
+  if (!primero || !ultimo) return 0;
+  const minutos = (ultimo.getTime() - primero.getTime()) / 60_000;
   if (!Number.isFinite(minutos) || minutos <= 0) return 0;
 
   const breaks = new Set(huecosDeTraza(mapa).map(h => h.desde));
@@ -467,8 +467,12 @@ function dibujarTraza(doc: PDFKit.PDFDocument, mapa: MapaRecorrido, ajuste: Ajus
       const radio = radioPosicion(puntos.length);
       doc.save();
       doc.fillColor(PALETA.tinta);
-      for (const punto of puntos) {
-        doc.circle(punto.x, punto.y, radio).fill();
+      for (const [indice, punto] of puntos.entries()) {
+        if (mapa.traza[indice]!.aislada) {
+          dibujarPosicionAislada(doc, punto.x, punto.y);
+        } else {
+          doc.circle(punto.x, punto.y, radio).fill(PALETA.tinta);
+        }
       }
       doc.restore();
     }
@@ -477,9 +481,21 @@ function dibujarTraza(doc: PDFKit.PDFDocument, mapa: MapaRecorrido, ajuste: Ajus
   // Inicio: triangulo relleno. Fin: cuadrado relleno. Formas distintas de las de
   // los puntos de control, para que nadie las confunda con un checkpoint.
   const ultimo = puntos[puntos.length - 1]!;
-  dibujarTriangulo(doc, primero, 5, PALETA.tinta);
+  // Si el extremo real está fuera del plano, no etiquetar como inicio o fin
+  // a la muestra siguiente sólo porque quedó dentro.
+  if (!mapa.inicioGps || mapa.inicioGps.getTime() === mapa.traza[0]!.instante.getTime()) {
+    dibujarTriangulo(doc, primero, 5, PALETA.tinta);
+  }
+  if (!mapa.finGps || mapa.finGps.getTime() === mapa.traza.at(-1)!.instante.getTime()) {
+    doc.save();
+    doc.rect(ultimo.x - 4, ultimo.y - 4, 8, 8).fill(PALETA.tinta);
+    doc.restore();
+  }
+}
+
+function dibujarPosicionAislada(doc: PDFKit.PDFDocument, x: number, y: number): void {
   doc.save();
-  doc.rect(ultimo.x - 4, ultimo.y - 4, 8, 8).fill(PALETA.tinta);
+  doc.lineWidth(1).circle(x, y, 2.7).fillAndStroke(BLANCO, PALETA.gris);
   doc.restore();
 }
 
@@ -696,6 +712,7 @@ const LEYENDA: readonly ItemLeyenda[] = [
       doc.rect(x - 4, y - 4, 8, 8).fill(PALETA.tinta);
     },
   },
+  { texto: 'Posición aislada, sin tramo', dibujar: dibujarPosicionAislada },
 ];
 
 function dibujarLeyenda(doc: PDFKit.PDFDocument, x0: number, ancho: number): void {
@@ -800,8 +817,14 @@ export function armarNotas(mapa: MapaRecorrido, fondo: FondoCartografico | null 
     notas.push((n === 1 ? 'Se aisló una posición con un salto de GPS.' :
       `Se aislaron ${n} posiciones con saltos de GPS.`) + ' Los saltos se conservan en el registro y no suman distancia.');
   }
-  if (mapa.trazaFueraDelPlano) {
-    const n = mapa.trazaFueraDelPlano;
+  const aisladas = mapa.aisladasFueraDelPlano ?? 0;
+  if (aisladas > 0) {
+    notas.push(aisladas === 1
+      ? 'Hay una posición aislada fuera del plano. Se conserva en el registro y no suma distancia.'
+      : `Hay ${aisladas} posiciones aisladas fuera del plano. Se conservan en el registro y no suman distancia.`);
+  }
+  if (mapa.trazaFueraDelPlano && mapa.trazaFueraDelPlano > aisladas) {
+    const n = mapa.trazaFueraDelPlano - aisladas;
     const muestras = n === 1 ? 'una muestra' : `${n} muestras`;
     notas.push(`Hay ${muestras} fuera del plano. La distancia incluye los tramos medidos fuera del encuadre.`);
   }
@@ -814,9 +837,11 @@ export function armarNotas(mapa: MapaRecorrido, fondo: FondoCartografico | null 
   const huecos = mapa.cortesMedicionSeg ?? huecosDeTraza(mapa).map(h => h.segundos);
   if (huecos.length > 0) {
     const total = huecos.reduce((suma, segundos) => suma + segundos, 0);
+    const mayor = huecos.reduce((max, segundos) => Math.max(max, segundos), 0);
+    const detalle = huecos.length > 1 ? ` El corte más largo duró ${formatearDuracion(mayor)}.` : '';
     notas.push(
       `El trazado se interrumpió ${huecos.length === 1 ? 'una vez' : `${huecos.length} veces`} ` +
-        `(${formatearDuracion(total)} en total). En esos intervalos no se dibujan líneas ni flechas y no se suman metros.`,
+        `(${formatearDuracion(total)} en total).${detalle} En esos intervalos no se dibujan líneas ni flechas y no se suman metros.`,
     );
   }
 
