@@ -600,3 +600,51 @@ describe('regresión: posiciones aisladas no acreditan el camino entre ellas', (
     expect(mapa.distanciaTrazaM).toBeLessThan(10);
   });
 });
+
+describe('Fidelidad de la línea GPS', () => {
+  const posicion = (seg: number, norte: number, este = 0, cerca = false): TrazaRow => ({
+    ...traza(RECINTO.lat + norte / 111190, RECINTO.lng + este / 93000, 0, 3),
+    recorded_at_device: new Date(1000 * seg),
+    near_signed_scan: cerca,
+  });
+
+  it('un salto de ida y vuelta interrumpe la línea, sin sumar distancia ni mover la muestra siguiente', () => {
+    const lecturas = [posicion(0, 0), posicion(15, 10), posicion(34, 62), posicion(47, 6), posicion(62, 16)];
+    const mapa = construirMapaRecorrido(entrada({ traza: lecturas }));
+    expect(mapa.traza.map(p => p.instante.getTime())).toEqual([0, 15000, 47000, 62000]);
+    expect(mapa.traza.map(p => p.segment)).toEqual([0, 0, 1, 1]);
+    expect(mapa.distanciaTrazaM).toBeCloseTo(20, 0);
+    expect(mapa.trazaSubmuestreada).toBe(false);
+    expect(mapa.trazaTotalRegistrada).toBe(5);
+    expect(mapa).toMatchObject({ trazaDescartadaPorSalto: 1 });
+  });
+
+  it('una marca firmada en el vértice distingue el regreso de un salto aislado', () => {
+    const mapa = construirMapaRecorrido(entrada({
+      traza: [posicion(0, 0), posicion(15, 35, 0, true), posicion(30, 0)],
+    }));
+    expect(mapa.traza).toHaveLength(3);
+    expect(mapa.distanciaTrazaM).toBeCloseTo(70, 0);
+  });
+
+  it('no une con una recta los dos lados de una salida del encuadre', () => {
+    const puntos = [punto(1)];
+    const coordenadas = [coordenada('cp-1', RECINTO.lat, RECINTO.lng)];
+    const mapa = construirMapaRecorrido(entrada({ puntos, coordenadas,
+      traza: [posicion(0, 0), posicion(60, 195), posicion(120, 20)] }));
+    expect(mapa.traza).toHaveLength(2);
+    expect(mapa.traza[0]!.segment).not.toBe(mapa.traza[1]!.segment);
+    expect(mapa).toMatchObject({ trazaFueraDelPlano: 1 });
+  });
+
+  it('respeta el tope, ambos extremos, el cambio de dirección y el corte real en recorridos largos', () => {
+    const filas = [posicion(0, 0), posicion(15, 0, 6), posicion(30, 0, 11),
+      posicion(45, 0, 20), posicion(60, 7, 20), posicion(75, 15, 20), posicion(90, 23, 20),
+      posicion(300, 30, 35), posicion(315, 35, 40), posicion(330, 41, 47)];
+    const mapa = construirMapaRecorrido(entrada({ traza: filas, maxPuntosTraza: 5, maxGapSeconds: 120 }));
+    expect(mapa.traza.map(p => p.instante.getTime())).toEqual([0, 45000, 90000, 300000, 330000]);
+    expect(mapa.traza.map(p => p.segment)).toEqual([0, 0, 0, 1, 1]);
+    const completo = construirMapaRecorrido(entrada({ traza: filas, maxGapSeconds: 120 }));
+    expect(mapa.distanciaTrazaM).toBe(completo.distanciaTrazaM);
+  });
+});

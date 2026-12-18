@@ -361,10 +361,11 @@ function dibujarResumenTraza(
   const celdas: Array<{ rotulo: string; valor: string }> = [
     { rotulo: 'DISTANCIA MEDIDA', valor: formatearDistancia(mapa.distanciaTrazaM) },
     { rotulo: 'VENTANA GPS', valor: `${formatearEntero(Math.round(minutos))} min` },
-    { rotulo: 'POSICIONES', valor: formatearEntero(mapa.trazaTotalRegistrada) },
+    { rotulo: 'GPS EN PLANO / TOTAL', valor: formatearEntero(mapa.traza.length) + ' / ' +
+      formatearEntero(mapa.trazaTotalRegistrada) },
     {
       rotulo: 'TRAMOS MEDIDOS',
-      valor: String(measuredSegments),
+      valor: String(mapa.tramosMedidos ?? measuredSegments),
     },
   ];
 
@@ -644,7 +645,7 @@ interface ItemLeyenda {
 
 const LEYENDA: readonly ItemLeyenda[] = [
   {
-    texto: 'Punto marcado',
+    texto: 'Punto de control marcado',
     dibujar: (doc, x, y) => {
       doc.lineWidth(0.8);
       doc.circle(x, y, 5).fillAndStroke(PALETA.tinta, PALETA.tinta);
@@ -677,7 +678,7 @@ const LEYENDA: readonly ItemLeyenda[] = [
   {
     // Va JUNTO al recorrido y no al final de la lista: los dos hablan del mismo
     // trazo, y lo que hay que entender es que la linea une posiciones medidas.
-    texto: 'Cada posición registrada',
+    texto: 'Posiciones GPS del teléfono',
     dibujar: (doc, x, y) => {
       doc.fillColor(PALETA.tinta);
       for (const dx of [-6, -2, 2, 6]) doc.circle(x + dx, y, 1.9).fill();
@@ -731,11 +732,8 @@ export function armarNotas(mapa: MapaRecorrido, fondo: FondoCartografico | null 
     notas.push(`Cartografía: ${fondo.atribucion}.`);
   }
 
-  if (mapa.hayDatos) {
-    notas.push(
-      `Distancia de los tramos medidos: ${formatearDistancia(mapa.distanciaTrazaM)} · ` +
-        `${formatearEntero(mapa.trazaTotalRegistrada)} posición(es) de GPS.`,
-    );
+  if (mapa.puntos.length && mapa.traza.length > 0) {
+    notas.push('Los números indican la ubicación configurada de los puntos. La línea une las posiciones GPS del teléfono.');
   }
 
   // Un punto que la ronda incluye pero el plano no muestra tiene que decirse
@@ -792,10 +790,20 @@ export function armarNotas(mapa: MapaRecorrido, fondo: FondoCartografico | null 
   }
 
   if (mapa.trazaDescartadaPorError > 0) {
-    notas.push(
-      `Se dejaron fuera del dibujo ${mapa.trazaDescartadaPorError} posición(es) con error de ` +
-        'GPS sobre el máximo configurado; esas posiciones no suman distancia.',
-    );
+    const n = mapa.trazaDescartadaPorError;
+    notas.push(n === 1
+      ? 'Se excluyó una posición por baja precisión. Esta muestra no suma distancia.'
+      : `Se excluyeron ${n} posiciones por baja precisión. Estas muestras no suman distancia.`);
+  }
+  if (mapa.trazaDescartadaPorSalto) {
+    const n = mapa.trazaDescartadaPorSalto;
+    notas.push((n === 1 ? 'Se aisló una posición con un salto de GPS.' :
+      `Se aislaron ${n} posiciones con saltos de GPS.`) + ' Los saltos se conservan en el registro y no suman distancia.');
+  }
+  if (mapa.trazaFueraDelPlano) {
+    const n = mapa.trazaFueraDelPlano;
+    const muestras = n === 1 ? 'una muestra' : `${n} muestras`;
+    notas.push(`Hay ${muestras} fuera del plano. La distancia incluye los tramos medidos fuera del encuadre.`);
   }
 
   /*
@@ -803,20 +811,18 @@ export function armarNotas(mapa: MapaRecorrido, fondo: FondoCartografico | null 
    * unico que cambia lo que el informe acredita. Sin el, la distancia total y
    * la linea del plano se leen como recorrido comprobado de punta a punta.
    */
-  const huecos = huecosDeTraza(mapa);
+  const huecos = mapa.cortesMedicionSeg ?? huecosDeTraza(mapa).map(h => h.segundos);
   if (huecos.length > 0) {
-    const total = huecos.reduce((suma, h) => suma + h.segundos, 0);
+    const total = huecos.reduce((suma, segundos) => suma + segundos, 0);
     notas.push(
-      `El registro se interrumpió ${huecos.length === 1 ? 'una vez' : `${huecos.length} veces`} ` +
-        `durante la ronda, ${formatearDuracion(total)} en total. Entre esas posiciones no hay recorrido ` +
-        'medido: no se dibujan líneas ni flechas y no se suman metros. La traza es parcial.',
+      `El trazado se interrumpió ${huecos.length === 1 ? 'una vez' : `${huecos.length} veces`} ` +
+        `(${formatearDuracion(total)} en total). En esos intervalos no se dibujan líneas ni flechas y no se suman metros.`,
     );
   }
 
   if (mapa.trazaSubmuestreada) {
     notas.push(
-      'El recorrido se dibuja simplificado para que se lea; el detalle completo está en el ' +
-        'seguimiento de la ronda en el panel.',
+      'El plano muestra una selección de posiciones. La distancia se calculó antes de simplificar el dibujo.',
     );
   }
 

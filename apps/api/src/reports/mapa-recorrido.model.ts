@@ -1,3 +1,4 @@
+import { nearSignedScanTimes, type TrackRowTime } from '../geo/track-scan-support';
 import { DEFAULT_PATROL_RULES, type ScanAnomaly } from '@sentrycore/shared';
 import { splitTrack, measuredDistance } from '../geo/track-segments';
 
@@ -102,7 +103,7 @@ export interface CoordenadaPuntoRow {
 }
 
 /** patrol_tracks. latitude/longitude son NOT NULL; accuracy_m puede faltar. */
-export interface TrazaRow {
+export interface TrazaRow extends TrackRowTime {
   guard_id?: string;
   recorded_at_device: Date;
   latitude: string;
@@ -219,7 +220,14 @@ export interface MapaRecorrido {
   };
   /** Posiciones descartadas del dibujo por error GPS sobre el maximo del tenant. */
   readonly trazaDescartadaPorError: number;
-  /** true cuando se dibuja una de cada N posiciones por el tope configurado. */
+  /** Saltos aislados o velocidades incompatibles. Se conserva la serie original. */
+  readonly trazaDescartadaPorSalto?: number;
+  /** Mediciones válidas que no caben en el plano del recinto. */
+  readonly trazaFueraDelPlano?: number;
+  /** Calculados antes de recortar el plano y reducir el dibujo. */
+  readonly tramosMedidos?: number;
+  readonly cortesMedicionSeg?: readonly number[];
+  /** Solo cuando se reduce el número de posiciones por el tope configurado. */
   readonly trazaSubmuestreada: boolean;
   /** Posiciones guardadas para esta ronda, antes de filtrar y submuestrear. */
   readonly trazaTotalRegistrada: number;
@@ -302,13 +310,15 @@ export function construirMapaRecorrido(entrada: EntradaMapa): MapaRecorrido {
     latitude: Number(fila.latitude), longitude: Number(fila.longitude), accuracyM: aNumero(fila.accuracy_m) }));
   const maxGapSeconds = entrada.maxGapSeconds ?? DEFAULT_PATROL_RULES.gpsTrackGapMinSeconds;
   const segments = splitTrack(rawSamples, { maxAccuracyM: maxErrorTrazaM, maxGapSeconds,
+    nearSignedScanTimes: nearSignedScanTimes(traza),
     maxSpeedKmh: entrada.maxSpeedKmh ?? DEFAULT_PATROL_RULES.impossibleSpeedKmh });
+  const cortesMedicionSeg = segments.slice(1).map((group, i) =>
+    (group[0]!.recordedAt.getTime() - segments[i]!.at(-1)!.recordedAt.getTime()) / 1000);
   const trazaSinSaltos = segments.flatMap((group, segment) => group.map(point => ({
     coord: { lat: point.latitude, lng: point.longitude }, instante: point.recordedAt, segment,
   })));
   const trazaDescartadaPorError = rawSamples.filter(p => p.accuracyM !== null && p.accuracyM > maxErrorTrazaM).length;
   const trazaDescartadaPorSalto = Math.max(0, traza.length - trazaDescartadaPorError - trazaSinSaltos.length);
-  const trazaDibujable = submuestrear(trazaSinSaltos, maxPuntosTraza);
 
   // Escaneos con anomalia de posicion. Los que no dejaron coordenada se cuentan
   // aparte: "no se sabe donde estaba" es informacion, y borrarla del informe
@@ -373,7 +383,7 @@ export function construirMapaRecorrido(entrada: EntradaMapa): MapaRecorrido {
   // malo: son ellos los que tienen que caber en el plano, y no al reves.
   const baseGeografica: Coordenada[] = [
     ...puntosConCoord.map((p) => p.coord),
-    ...trazaDibujable.map((p) => p.coord),
+    ...trazaSinSaltos.map((p) => p.coord),
   ];
   const geograficas =
     baseGeografica.length > 0 ? baseGeografica : desviados.map((d) => d.coord);
@@ -398,6 +408,8 @@ export function construirMapaRecorrido(entrada: EntradaMapa): MapaRecorrido {
       escaneosGpsSinPosicion,
       escaneosGpsImprecisos,
       trazaDescartadaPorError,
+      trazaDescartadaPorSalto,
+      trazaFueraDelPlano: 0,
       trazaSubmuestreada: false,
       trazaTotalRegistrada: traza.length,
       distanciaTrazaM,
@@ -412,7 +424,7 @@ export function construirMapaRecorrido(entrada: EntradaMapa): MapaRecorrido {
     omitido: fila.omitido,
     esCritico: fila.esCritico,
   }));
-  const marcasTraza: PuntoTrazaMapa[] = trazaDibujable.map(({ coord, instante, segment }) => ({
+  const marcasTraza: PuntoTrazaMapa[] = trazaSinSaltos.map(({ coord, instante, segment }) => ({
     ...proyectar(coord.lat, coord.lng, origen),
     instante,
     segment,
@@ -438,13 +450,21 @@ export function construirMapaRecorrido(entrada: EntradaMapa): MapaRecorrido {
   }));
   // La traza se acota contra el mismo nucleo: un salto de GPS con buena
   // precision declarada pasa el filtro de error y estiraria el plano igual.
-  const trazaDelNucleo =
-    puntosDelNucleo.length > 0
-      ? marcasTraza.filter((marca) =>
-          cabeEnElPlano(marca, encuadreDe(puntosDelNucleo, spanMinimoM)),
-        )
-      : marcasTraza;
-  const trazaFueraDelPlano = marcasTraza.length - trazaDelNucleo.length;
+  const limites = puntosDelNucleo.length ? encuadreDe(puntosDelNucleo, spanMinimoM) : null;
+  const visibles: PuntoTrazaMapa[] = [];
+  let anterior: PuntoTrazaMapa | undefined;
+  let segmento = -1;
+  for (const marca of marcasTraza) {
+    if (limites && !cabeEnElPlano(marca, limites)) {
+      anterior = undefined;
+      continue;
+    }
+    if (!anterior || anterior.segment !== marca.segment) segmento++;
+    visibles.push({ ...marca, segment: segmento });
+    anterior = marca;
+  }
+  const trazaFueraDelPlano = marcasTraza.length - visibles.length;
+  const trazaDelNucleo = submuestrear(visibles, maxPuntosTraza);
 
   // Se separa lo que cabe de lo que no contra el encuadre del recinto. Cuando
   // NO hay recinto que dibujar —ni puntos ni recorrido—, los escaneos son lo
@@ -472,8 +492,11 @@ export function construirMapaRecorrido(entrada: EntradaMapa): MapaRecorrido {
     escaneosGpsImprecisos,
     ...(contextoGpsInicial ? { contextoGpsInicial } : {}),
     trazaDescartadaPorError,
-    trazaSubmuestreada:
-      trazaDibujable.length < trazaSinSaltos.length || trazaFueraDelPlano > 0 || trazaDescartadaPorSalto > 0,
+    trazaDescartadaPorSalto,
+    trazaFueraDelPlano,
+    tramosMedidos: segments.filter(group => group.length > 1).length,
+    cortesMedicionSeg,
+    trazaSubmuestreada: trazaDelNucleo.length < visibles.length,
     trazaTotalRegistrada: traza.length,
     distanciaTrazaM,
   };
@@ -585,11 +608,18 @@ export function proyectar(lat: number, lng: number, origen: Coordenada): Posicio
 
 /** Centro de la caja que contiene todo. Es el origen de la proyeccion. */
 function centroGeografico(coordenadas: readonly Coordenada[]): Coordenada {
-  const lats = coordenadas.map((c) => c.lat);
-  const lngs = coordenadas.map((c) => c.lng);
+  // El recorte de la traza ocurre después de proyectar. Una ronda extensa
+  // puede superar el número de argumentos que admite Math.min(...valores).
+  let sur = Infinity, norte = -Infinity, oeste = Infinity, este = -Infinity;
+  for (const { lat, lng } of coordenadas) {
+    sur = Math.min(sur, lat);
+    norte = Math.max(norte, lat);
+    oeste = Math.min(oeste, lng);
+    este = Math.max(este, lng);
+  }
   return {
-    lat: (Math.min(...lats) + Math.max(...lats)) / 2,
-    lng: (Math.min(...lngs) + Math.max(...lngs)) / 2,
+    lat: (sur + norte) / 2,
+    lng: (oeste + este) / 2,
   };
 }
 
@@ -744,18 +774,60 @@ function aCoordenada(latitud: string | null, longitud: string | null): Coordenad
 }
 
 /**
- * Deja como maximo `maximo` posiciones, conservando SIEMPRE la primera y la
- * ultima. Una ronda offline de ocho horas puede sincronizar miles de puntos, y
- * dibujarlos todos en 250 puntos de alto no agrega informacion: agrega tinta.
+ * Reducir solo el dibujo. Los cambios de dirección se representan con una
+ * observación real de cada ventana, la de mayor área de triángulo. Se procesa
+ * cada tramo por separado para no trazar un atajo sobre una interrupción.
  */
-function submuestrear<T>(posiciones: readonly T[], maximo: number): readonly T[] {
+function submuestrear(posiciones: readonly PuntoTrazaMapa[], maximo: number): readonly PuntoTrazaMapa[] {
   const techo = Math.max(2, Math.floor(maximo));
   if (posiciones.length <= techo) return posiciones;
-  const paso = Math.ceil(posiciones.length / techo);
-  const salida: T[] = [];
-  for (let i = 0; i < posiciones.length; i += paso) salida.push(posiciones[i]!);
-  const ultimo = posiciones[posiciones.length - 1]!;
-  if (salida[salida.length - 1] !== ultimo) salida.push(ultimo);
+  const tramos: PuntoTrazaMapa[][] = [];
+  for (const punto of posiciones) {
+    const ultimo = tramos[tramos.length - 1];
+    if (!ultimo || ultimo[0]!.segment !== punto.segment) tramos.push([punto]);
+    else ultimo.push(punto);
+  }
+
+  const extremos = tramos.flatMap(t => t.length === 1 ? t : [t[0]!, t[t.length - 1]!]);
+  if (extremos.length >= techo) {
+    // Incluso si no caben todos los extremos, las muestras conservan su tramo.
+    return Array.from({ length: techo }, (_, i) =>
+      extremos[Math.round(i * (extremos.length - 1) / (techo - 1))]!);
+  }
+
+  const salida: PuntoTrazaMapa[] = [];
+  const disponibles = techo - extremos.length;
+  const interiores = posiciones.length - extremos.length;
+  let visitados = 0, asignados = 0;
+  for (const tramo of tramos) {
+    if (tramo.length <= 2) {
+      salida.push(...tramo);
+      continue;
+    }
+    const n = tramo.length - 2;
+    visitados += n;
+    const total = Math.round(visitados * disponibles / interiores);
+    const cuota = total - asignados;
+    asignados = total;
+    salida.push(tramo[0]!);
+    for (let i = 0; i < cuota; i++) {
+      const desde = 1 + Math.floor(i * n / cuota);
+      const hasta = 1 + Math.floor((i + 1) * n / cuota);
+      const a = salida[salida.length - 1]!, c = tramo[hasta]!;
+      let elegido = tramo[desde]!, mayor = -1;
+      for (let j = desde; j < hasta; j++) {
+        const b = tramo[j]!;
+        const area = Math.abs((c.este - a.este) * (b.norte - a.norte) -
+          (c.norte - a.norte) * (b.este - a.este));
+        if (area > mayor) {
+          mayor = area;
+          elegido = b;
+        }
+      }
+      salida.push(elegido);
+    }
+    salida.push(tramo[tramo.length - 1]!);
+  }
   return salida;
 }
 
