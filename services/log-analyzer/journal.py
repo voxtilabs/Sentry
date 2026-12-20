@@ -5,6 +5,7 @@ import sqlite3
 import time
 from zoneinfo import ZoneInfo
 
+from pressure import MAX_SPAN, PG, PSI
 from records import compact, digest, event, number, SERVICES, tag, when
 
 DIR = Path("/var/lib/sentrycore-log-analyzer")
@@ -13,6 +14,9 @@ ZONE = ZoneInfo("America/Santiago")
 DAY = 86400000
 KEEP = 14 * DAY
 LIMIT = 90000
+SAMPLE_LIMIT = 6000
+MAX_DELAY = 120000
+PG_SKEW = 2000
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS state (name TEXT PRIMARY KEY, at INTEGER NOT NULL, value TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS cases (
@@ -31,6 +35,8 @@ CREATE INDEX IF NOT EXISTS by_time ON events(at);
 CREATE INDEX IF NOT EXISTS by_patrol ON events(tenant,patrol,at);
 CREATE INDEX IF NOT EXISTS by_pattern ON events(pattern);
 CREATE INDEX IF NOT EXISTS by_ref ON events(ref);
+CREATE INDEX IF NOT EXISTS by_api_incident ON events(seen) WHERE source='api' AND level>0;
+CREATE TABLE IF NOT EXISTS samples (at INTEGER PRIMARY KEY, span INTEGER NOT NULL, metrics TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS budget (at INTEGER PRIMARY KEY, outcome TEXT, tokens INTEGER);
 """
 
@@ -162,13 +168,40 @@ def retention(conn):
         state(conn, "recorte", {"cantidad": count})
     conn.execute("DELETE FROM cases WHERE NOT EXISTS(SELECT 1 FROM events WHERE events.pattern=cases.pattern)")
     conn.execute("DELETE FROM budget WHERE at<?", (cutoff,))
+    # Las muestras sin incidencia son efímeras. Las demás quedan asociadas al
+    # intervalo de la petición, incluso si el log llegó unos segundos después.
+    conn.execute("""DELETE FROM samples WHERE at<? AND NOT EXISTS (
+        SELECT 1 FROM events e WHERE e.source='api' AND e.level>0
+          AND e.seen BETWEEN samples.at-samples.span AND samples.at+?+?
+          AND e.seen-min(?,coalesce(json_extract(e.details,'$.ms'),0))<=samples.at+?)""",
+                 (now() - 900000, MAX_DELAY, PG_SKEW, MAX_DELAY, PG_SKEW))
+    conn.execute("DELETE FROM samples WHERE at IN (SELECT at FROM samples ORDER BY at DESC LIMIT -1 OFFSET ?)",
+                 (SAMPLE_LIMIT,))
+
+
+def sample(conn, msg):
+    at, span, raw = msg.get("at"), msg.get("span"), msg.get("metrics")
+    if (type(at) is not int or abs(now() - at) > 30000 or type(span) is not int
+            or not 0 < span <= MAX_SPAN or not isinstance(raw, dict)):
+        return
+    data = {k: raw[k] for k in PSI if type(raw.get(k)) is int and 0 <= raw[k] <= span}
+    # Una lectura incompleta de PostgreSQL es desconocida, nunca cero esperas.
+    if (type(raw.get("pg_at")) is int and at <= raw["pg_at"] <= at + PG_SKEW
+            and all(type(raw.get(k)) is int and 0 <= raw[k] <= 100000 for k in PG)):
+        data.update({k: raw[k] for k in ("pg_at", *PG)})
+    if data:
+        conn.execute("INSERT OR IGNORE INTO samples VALUES(?,?,?)", (at, span, dump(data)))
 
 
 def control(conn, msg):
     svc = tag(msg.get("source"), (*SERVICES, "feed"))
     action = tag(msg.get("state"), ("read_ok", "read_failed", "following", "reconnecting", "oversize",
-                                    "status", "missing", "inspect_failed", "heartbeat"))
+                                    "status", "missing", "inspect_failed", "heartbeat", "sample"))
     if not svc or not action:
+        return
+    if action == "sample":
+        if svc == "feed":
+            sample(conn, msg)
         return
     if action == "heartbeat":
         state(conn, "feed", {s: msg.get(s) is True for s in ("api", "web")})

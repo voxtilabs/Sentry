@@ -16,6 +16,7 @@ sudo sentrycore-logs --horas 48 --nivel revisar
 sudo sentrycore-logs --recinto "Patio" --desde "2026-12-19 22:20" --hasta "2026-12-19 23:00"
 sudo sentrycore-logs --recepcion --horas 12 --codigo GuardScan --version 0.3.11
 sudo sentrycore-logs --ficha 0123456789ab
+sudo sentrycore-logs --ficha 0123456789ab --json
 sudo sentrycore-logs --todos --peticion 00000000-0000-4000-8000-000000000000
 ```
 
@@ -62,6 +63,50 @@ atribuir. Las cargas de fotos de un escaneo se enlazan por referencia interna y 
 El alias es local y solo se lee al presentar el informe. Una empresa o recinto sin alias
 aparece con una referencia corta. `--version` solo filtra señales donde el teléfono
 declaró la versión. Carecer de señales no garantiza que un teléfono funcionó bien.
+
+### Reconstruir un envío o una demora
+
+Un error de la aplicación y la terminación de la petición pueden ser dos señales
+del mismo intento. Se vinculan si hay un único cierre de la misma empresa con la
+misma referencia en un margen de cinco segundos. Ante una carga de foto interrumpida,
+se busca un POST aceptado para la misma marca en los 90 segundos siguientes. El vínculo
+prueba que llegó una foto de esa marca. No identifica los bytes del archivo ni confirma
+que todas las fotos esperadas hayan llegado.
+
+Cuando la aplicación y el lector emiten avisos distintos a menos de un segundo en
+la misma ronda, la ficha indica si hay una única señal compañera. Muestra también
+la próxima marca NFC registrada en esa ronda, sin atribuirle el punto que generó
+el aviso. Los relojes inciertos se excluyen de esta comparación.
+
+En `--estado`, revisar `muestreo.vigente`, `presion` y `esperas_pg`. Cada cinco segundos
+el lector toma [contadores PSI de Linux](https://docs.kernel.org/accounting/psi.html)
+del host y los grupos de control de los contenedores API y PostgreSQL. La columna
+`some` mide intervalos con alguna tarea en espera de CPU, memoria o E/S. Se descartan
+saltos de contador y cambios de contenedor. El detalle de `--ficha … --json` muestra
+intervalos que se solapan con la petición, hasta los últimos 120 segundos. El porcentaje
+máximo de espera usa como denominador la duración de cada intervalo de medición.
+
+Una conexión de solo lectura con el rol de aplicación cuenta las sesiones activas,
+transacciones inactivas, bloqueos y esperas de E/S de ese rol en
+[`pg_stat_activity`](https://www.postgresql.org/docs/17/monitoring-stats.html).
+Se distingue entre escritura o sincronización del registro de transacciones (WAL),
+archivos de datos y transacciones de más de dos segundos en espera de E/S.
+No consulta el texto de las sentencias. No mantiene una transacción entre mediciones.
+Ante un fallo, la fuente continúa con los demás contadores y reintenta al minuto.
+La ficha solo incorpora instantes de PostgreSQL dentro del plazo de la petición.
+Cero mediciones deja la causa abierta. La presión y las esperas se comparten con
+otras operaciones, y el tiempo de transacción incluye trabajo de la aplicación.
+
+Si fallan a la vez las cuatro inspecciones de contenedores, revisar el lector antes
+de diagnosticar una caída. `systemctl show sentrycore-log-feed -p TasksCurrent -p TasksMax`
+y el contador `max` de `pids.events` de su grupo de control permiten detectar si el
+CLI de Docker agotó la reserva de hilos. Se limita a dos el paralelismo de Go en
+ese servicio y se reservan hasta 128 tareas para los procesos y sus hilos.
+
+Las muestras se quedan en el servidor. Se purgan después de 15 minutos salvo las
+que acompañan incidencias de la API. Se conservan como máximo las 6 000 más recientes
+y se retiran al caducar sus incidencias. La consulta de la ficha puede ganar datos
+durante los primeros segundos posteriores al suceso.
 
 ## Qué se conserva y qué sale
 
