@@ -194,6 +194,9 @@ class LogTest(unittest.TestCase):
         self.assertEqual(len(hits), 3)
         self.assertTrue(all(s["ia"]["modelo"] == gemma.MODEL for s in hits))
         self.assertEqual(self.count("budget"), 1)
+        status = report.health(self.db, journal.now())
+        self.assertEqual(status["patrones"], {"total": 1, "listos": 1, "pendientes": 0})
+        self.assertEqual(status["senales"], {"total": 3, "con_hipotesis": 3, "pendientes": 0})
 
     def test_503_persists_queue_and_does_not_affect_observations(self):
         self.add(self.api(status_code=503))
@@ -221,6 +224,12 @@ class LogTest(unittest.TestCase):
         gemma.tick(self.db, "test", lambda *a: self.fail("Sobrepasó el tope"))
         self.assertEqual(report.health(self.db, t)["ia"], "cuota local")
         self.assertEqual(self.entries()[0]["ia"]["estado"], "pendiente")
+        retry = t - 110000 * gemma.LIMIT_PER_DAY + journal.DAY
+        self.assertEqual(report.health(self.db, t)["fuentes"]["gemma"]["reintentar_desde"], report.local(retry))
+        with self.db:
+            journal.state(self.db, "gemma", {"limite": gemma.LIMIT_PER_DAY, "pausa": retry + 10000})
+        self.assertEqual(report.health(self.db, t)["fuentes"]["gemma"]["reintentar_desde"],
+                         report.local(retry + 10000))
 
     def test_backlog_keeps_only_unanswered_cases(self):
         self.add(*(self.api(status_code=c) for c in (500, 501, 502, 503, 504, 505)))
@@ -383,6 +392,86 @@ class LogTest(unittest.TestCase):
         with patch.object(gemma, "now", return_value=when):
             gemma.tick(self.db, "fake", lambda *a: ({1: analysis()}, "ok", 12))
         self.assertEqual(journal.state(self.db, "gemma")[1]["fallos_seguidos"], 0)
+
+    def test_token_limit_preserves_only_complete_and_valid_replies(self):
+        cases = [journal.projection(self.api(status_code=s)) for s in (500, 501, 502, 503)]
+        valid = json.dumps(dict(id=1, **analysis()))
+        invalid = json.dumps(dict(id=2, **{**analysis(), "verificar": "https://invalid.example"}))
+        cut = "[" + valid + ", " + invalid + ', {"id":3,"hipotesis":"sin completar'
+        def answer(reason, text):
+            with patch.object(gemma.http.client, "HTTPSConnection") as client:
+                reply = client.return_value.getresponse.return_value
+                reply.status = 200
+                parts = [{"thought": True, "text": "[" + valid + "]"}, {"text": text}]
+                reply.read.return_value = json.dumps(dict(
+                    candidates=[dict(finishReason=reason, content=dict(parts=parts))],
+                    usageMetadata={"totalTokenCount": 2120})).encode()
+                return gemma.request("test", cases)
+        self.assertEqual(answer("MAX_TOKENS", cut), ({1: analysis()}, "limite_salida", 2120))
+        self.assertEqual(answer("STOP", cut), ({}, "incompleta", 2120))
+        self.assertEqual(answer("SAFETY", "[" + valid + "]"), ({}, "respuesta_interrumpida", 2120))
+        self.assertEqual(answer("MAX_TOKENS", "[" + valid + "," + valid + ",")[0], {})
+        self.assertEqual(answer("MAX_TOKENS", '[{"anidado":' + valid)[0], {})
+        self.assertEqual(answer("MAX_TOKENS", "texto " + cut)[0], {})
+        self.assertEqual(answer("STOP", '[{"id":2,' + valid[1:] + ']')[0], {})
+
+    def test_incomplete_generation_halves_the_next_batch_and_retains_cooldown(self):
+        self.add(*(self.api(status_code=s) for s in range(500, 516)))
+        self.ready()
+        t = journal.now()
+        sizes = []
+        def call(key, cases):
+            sizes.append(len(cases))
+            if len(sizes) <= 2:
+                return {}, "incompleta" if len(sizes) == 1 else "limite_salida", 2120
+            return {n+1: analysis() for n in range(len(cases))}, "ok", 150
+        for dt in [0, 30000, 60001, 120001, 180002, 240003]:
+            with patch.object(gemma, "now", return_value=t + dt):
+                gemma.tick(self.db, "test", call)
+        self.assertEqual(sizes, [4, 2, 1, 4])
+        self.assertEqual(self.count("budget"), 4)
+        self.assertEqual(report.health(self.db, journal.now())["patrones"]["listos"], 5)
+
+    def test_refresh_retry_recovered_only_trusts_authenticated_source(self):
+        nested = json.dumps(dict(event="guard_refresh_recovered", tenant_id=self.tenant))
+        head = stamp() + " "
+        line = head + json.dumps(dict(context="AuthService", message=nested, tenant_id=None))
+        valid = records.logrow("api", line)
+        self.assertEqual(valid["tenant"], self.tenant)
+        self.add({**valid, "tenant": ""}, valid, valid)
+        entry, = self.entries(empresa="Prueba")
+        self.assertIn("recuperó la sesión", entry["lectura"])
+        self.assertEqual(entry["recinto"], "sin atribuir")
+        self.assertNotIn(self.tenant, journal.dump(journal.projection(valid)))
+        other = records.logrow("api", head + json.dumps(dict(context="Otro", message=nested)))
+        self.assertEqual(other["tenant"], "")
+        first = uid()
+        explicit = records.logrow("api", head + json.dumps(dict(context="AuthService", tenant_id=first,
+                                                               message=nested)))
+        self.assertEqual(explicit["tenant"], first)
+
+    def test_distant_fixes_explain_gaps_but_do_not_count_as_in_range(self):
+        gps = [dict(phase="marca", dt=0, distance=598.2), dict(phase="antes_distante", dt=-46.91, distance=21.8),
+               dict(phase="despues", dt=4.24, distance=10.4)]
+        row = self.row(flags=["fuera_de_radio_gps"], gps=gps, radius=50)
+        self.add(row)
+        self.assertEqual(journal.projection(row)["antes"], "sin_muestra")
+        self.assertNotIn("46.91", journal.dump(journal.projection(row)))
+        item, = self.entries()
+        self.assertIn("46,91 s", item["lectura"])
+        self.assertNotIn("salto aislado", item["lectura"])
+        self.assertNotIn("antes", item["datos"]["gps"])
+        gps[1] = dict(phase="antes", dt=-9.8, distance=26)
+        self.add(self.row(flags=["fuera_de_radio_gps"], gps=gps, radius=50))
+        fixed, = self.entries()
+        self.assertNotIn("antes_distante", fixed["datos"]["gps"])
+        self.assertIn("salto aislado", fixed["lectura"])
+
+    def test_local_explanation_for_every_supported_signal_without_google(self):
+        for code in gemma.MODEL_CODES:
+            event = {"datos": {}, "evento": code, "nivel": "revisar", "origen": "api"}
+            self.assertTrue(report.describe(event), code)
+        self.assertEqual(report.describe({"evento": "http_ok", "datos": {}, "nivel": "contexto"}), "")
 
 
     def test_slow_provider_does_not_hold_the_capture(self):

@@ -23,6 +23,9 @@ sudo sentrycore-logs --todos --peticion 00000000-0000-4000-8000-000000000000
 1. Comprobar `captura`, la antigüedad de `feed`, `db`, `ingest` y el estado de los cuatro
    contenedores. `cobertura` muestra reconexiones, descartes o fallos de lectura recientes.
    Si faltan latidos durante 150 segundos, el estado pasa a «revisar».
+   `senales` cuenta las incidencias y cuántas tienen una hipótesis de Gemma.
+   `patrones` cuenta los grupos de incidentes equivalentes. Así se distingue una
+   consulta que explica varias señales de una serie de respuestas independientes.
 2. Filtrar por `--empresa` o `--recinto` y hora del suceso. Con `--recepcion` se filtra
    por cuándo llegó al servidor. Una caída antigua puede llegar al recuperar la red.
    Las fechas incluyen milisegundos y desplazamiento UTC. Un reloj incoherente aparece
@@ -54,7 +57,15 @@ consulta. Una muestra antes y otra después ayudan a investigar un salto aislado
 Incluso si Google está en espera, la lectura local indica si ambas posiciones vecinas
 estaban dentro del radio, si faltaba una o si el desvío continuaba. Una medición
 simultánea o redondeada en el borde no basta para asegurar el cruce. La decisión de
-interfaz sigue en la API. El bot desconoce qué vio la pantalla.
+interfaz sigue en la API. El bot desconoce qué vio la pantalla. Si la muestra
+más próxima queda a más de 15 segundos, se conserva hasta un minuto de distancia
+con el sufijo `_distante` para explicar huecos de la traza. Esa muestra queda
+fuera de la decisión y se trata como ausente en el patrón enviado al modelo.
+
+`guard_refresh_recovered` indica que el servidor pudo recuperar la renovación de
+la sesión. Si el contexto de petición aún no tiene empresa, el lector acepta solo
+la referencia de empresa validada por AuthService en ese evento. El recinto queda
+sin atribuir cuando la señal no lo identifica.
 
 Para interpretar la ubicación se usa una única ronda activa en el momento del suceso,
 una marca próxima identificada o una jornada inequívoca. Se excluyen rondas vencidas
@@ -182,10 +193,15 @@ adicional. Si un patrón deja de tener ocurrencias se elimina su hipótesis.
 Las consultas usan [Gemma en la API de Google](https://ai.google.dev/gemma/docs/core/gemma_on_gemini_api),
 modelo `gemma-4-31b-it`. Un patrón nuevo espera 30 segundos para absorber datos tardíos.
 Hay un límite local de 24 solicitudes en una ventana móvil de 24 horas, incluidos
-los intentos fallidos, y un mínimo de un minuto entre solicitudes. Una respuesta parcial
-deja pendientes solo los patrones sin diagnóstico válido. Los fallos sucesivos aumentan
-la espera. La cuota y los reintentos sobreviven a reinicios. La cuota del proveedor y sus
-eventuales costos son independientes de este límite.
+los intentos fallidos, y un mínimo de un minuto entre solicitudes. Ante una respuesta
+incompleta se reduce el siguiente lote. Si la API señala explícitamente el
+[límite de salida](https://ai.google.dev/api/generate-content#FinishReason), solo se
+aprovechan objetos completos y validados antes del corte. Las respuestas bloqueadas
+por el proveedor se descartan. Los casos sin diagnóstico siguen pendientes.
+Los fallos sucesivos aumentan la espera. El límite y las pausas sobreviven a
+reinicios. Si se agota la cuota local, `fuentes.gemma.reintentar_desde` indica
+cuándo puede liberarse la primera consulta. Los límites y costos del proveedor
+son independientes. El análisis local queda disponible en todos estos casos.
 
 ## Instalar o actualizar
 

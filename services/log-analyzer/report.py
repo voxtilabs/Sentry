@@ -53,7 +53,9 @@ def health(db, current):
     metrics = db.execute("""SELECT count(*) AS total, sum(result IS NOT NULL) AS listos,
       sum(result IS NULL) AS pendientes FROM cases WHERE EXISTS
         (SELECT 1 FROM events WHERE events.pattern=cases.pattern)""").fetchone()
-    cost = db.execute("SELECT count(*),coalesce(sum(tokens),0) FROM budget WHERE at>?",
+    count, ready = db.execute("""SELECT count(*), count(c.result) FROM events e
+        LEFT JOIN cases c ON c.pattern=e.pattern WHERE e.pattern IS NOT NULL""").fetchone()
+    cost = db.execute("SELECT count(*),coalesce(sum(tokens),0),min(at) FROM budget WHERE at>?",
                       (current - DAY,)).fetchone()
     counters = {k: int(metrics[k] or 0) for k in metrics.keys()}
     flags = [{"evento": s[0], "hora": local(s[1])} for s in db.execute(
@@ -72,11 +74,12 @@ def health(db, current):
     status_ai = "activa" if age("gemma") else "revisar"
     if ai.get("procesando") and running_until >= current:
         status_ai = "procesando"
+    elif age("gemma") and counters["pendientes"] and cost[0] >= ai.get("limite", 1):
+        status_ai = "cuota local"
+        ai["reintentar_desde"] = local(max(until, cost[2] + DAY))
     elif age("gemma") and until > current:
         status_ai = "en espera"
         ai["reintentar_desde"] = local(until)
-    elif age("gemma") and counters["pendientes"] and cost[0] >= ai.get("limite", 1):
-        status_ai = "cuota local"
     elif age("gemma") and counters["pendientes"] and ai.get("resultado") != "ok":
         status_ai = "procesando" if not since else "con pendientes"
     _, backfill = state(db, "backfill")
@@ -98,7 +101,8 @@ def health(db, current):
     return {"captura": "activa" if live else "revisar", "santiago": local(current),
             "ia": status_ai, "fuentes": active, "contenedores": containers,
             "muestreo": sampling, "redis_24h": persistence,
-            "patrones": counters, "llamadas_24h": cost[0], "tokens_reportados_24h": cost[1],
+            "patrones": counters, "senales": {"total": count, "con_hipotesis": ready, "pendientes": count-ready},
+            "llamadas_24h": cost[0], "tokens_reportados_24h": cost[1],
             "cobertura": flags, "base_mib": round(db.execute("PRAGMA page_count").fetchone()[0] / 256, 2)}
 
 
@@ -168,6 +172,14 @@ def gps_readout(gps):
     # al de la marca ni una distancia en el borde sirven para asegurar el cruce.
     a = before.get("distancia_m") if (before.get("s") or 0) < 0 else None
     b = after.get("distancia_m") if (after.get("s") or 0) > 0 else None
+    outside = []
+    for key, label in (("antes", "anterior"), ("despues", "posterior")):
+        seconds = gps.get(key + "_distante", {}).get("s")
+        if seconds is not None:
+            offset = f"{abs(seconds):.2f}".replace(".", ",")
+            outside.append(f"La muestra {label} está a {offset} s del escaneo.")
+    if outside:
+        return " ".join(outside) + " El contraste necesita una muestra en los 15 s de cada lado."
     if a is None and b is None:
         return "Faltan las dos muestras vecinas para contrastar el GPS."
     if a is None or b is None:
@@ -187,6 +199,9 @@ def gps_readout(gps):
 
 def describe(e):
     d, code = e["datos"], e["evento"]
+    if code == "guard_refresh_recovered":
+        return ("El servidor reconoció un reintento de renovación y recuperó la sesión del guardia. "
+                "Comprobar si hubo peticiones posteriores con error de autenticación.")
     if code in ("api_lenta", "espera_bd"):
         facts = [f"{label} {d[key]} ms" for key, label in (
             ("ms", "total"), ("espera_bd_ms", "espera por conexión"), ("transaccion_ms", "transacción"))
@@ -241,6 +256,28 @@ def describe(e):
         return "El servidor reconoció el reenvío de una operación que ya estaba registrada."
     if code in ("vencida", "incompleta", "cierre_sin_marcas"):
         return "Resultado de la ronda. No permite atribuir por sí solo un fallo técnico."
+    if code in ("http_4xx", "http_5xx"):
+        return (f"Respuesta HTTP {d.get('http', 'sin estado')}. Revisar la petición y los reintentos "
+                "antes de concluir si se registró la operación.")
+    if code == "GuardScan.rechazo":
+        return "El teléfono informó un rechazo. Contrastar la respuesta HTTP con las marcas de la ronda."
+    if code == "NfcReaderRecovered":
+        return "El lector informó una recuperación. Comprobar si luego se recibió la marca NFC."
+    if code == "AndroidANR":
+        return "Android detectó que la app dejó de responder. Revisar la secuencia anterior y el siguiente arranque."
+    if code == "marca_tardia":
+        return "La marca llegó con retraso. Comparar hora de captura, recepción y estado del cierre."
+    if code == "copia_redis_fallida":
+        return "Redis informó que el guardado falló. Revisar el almacenamiento y la siguiente copia."
+    if e.get("nivel") in ("aviso", "revisar", "critico"):
+        return {
+            "app": "Hay una señal del teléfono. Contrastar la versión, la secuencia y el estado de la ronda.",
+            "api": "Aviso del servidor. Buscar el resultado de la petición y los reintentos asociados.",
+            "scan": "Marca registrada con una observación. Revisar las condiciones de la lectura.",
+            "mail": "Incidencia de correo. Verificar la entrega antes de reenviar.",
+            "host": "Incidencia del servidor. Contrastar el estado del contenedor con sus reinicios.",
+            "web": "El servidor web registró un error. Revisar el estado del servicio en ese intervalo."
+        }.get(e.get("origen"), "Señal sin causa confirmada. Contrastar con el resto de la ficha.")
     return ""
 
 
@@ -422,6 +459,8 @@ def print_note(item):
                   "http_429": "límite temporal del proveedor",
                   "proyeccion_local": "solo local, campos sin aprobar para el envío",
                   "tiempo_agotado": "pendiente de reintento por demora",
+                  "limite_salida": "el modelo alcanzó el límite de salida, queda pendiente",
+                  "respuesta_interrumpida": "respuesta interrumpida por el proveedor",
                   "incompleta": "pendiente de una respuesta válida"}
         print("  Gemma ·", reason.get(ai["estado"], ai["estado"]))
 

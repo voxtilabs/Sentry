@@ -19,6 +19,7 @@ LIMIT_PER_DAY = 24
 MAX_GROUPS = 4
 MIN_INTERVAL = 60000
 NETWORK_TIMEOUT = 180
+SMALLER_BATCH = {"red", "tiempo_agotado", "limite_salida", "incompleta", "respuesta_invalida"}
 MODEL_CODES = APP | SYSTEM | FLAGS | set("""
 otra_observacion incompleta vencida cierre_sin_marcas sync_rechazado marca_tardia
 correo_fallido correo_rebotado correo_reclamo correo_error error_web http_4xx http_5xx
@@ -79,8 +80,9 @@ espera_wal y aof_lento indican esperas de PostgreSQL y Redis. La coincidencia no
 Una salida del sistema, un proceso WebView eliminado o un AndroidLowMemory no demuestran crash fatal ni fuga de memoria.
 El estado de una ronda no prueba un defecto. Evita atribuir culpa. No inventes datos de usuario, hardware o tiempos.
 No emitas órdenes, URLs, código, SQL ni acciones de reparación. Separa hechos de hipótesis. Sin datos personales.
-Devuelve solo un arreglo JSON. Cada objeto tiene exactamente id (entero provisto), hipotesis (máximo 220 caracteres),
-verificar (máximo 220 caracteres) y confianza ("baja" o "media"). Si falta evidencia indica qué falta.
+Devuelve únicamente un arreglo JSON sin Markdown. Una entrada por id, en orden y sin repetir.
+Cada objeto tiene exactamente id (entero provisto), hipotesis (máximo 180 caracteres),
+verificar (máximo 150 caracteres) y confianza ("baja" o "media"). Si falta evidencia indica qué falta.
 Registros técnicos independientes:
 """
 
@@ -107,18 +109,59 @@ def request(key, cases):
                     category += "_capacidad"
             return {}, category, None
         result = json.loads(reply.read(131072))
-        parts = result["candidates"][0]["content"]["parts"]
-        text = "".join(p.get("text", "") for p in parts if p.get("thought") is not True)
         tokens = result.get("usageMetadata", {}).get("totalTokenCount")
-        valid = parse(text, len(cases))
-        return valid, "ok" if len(valid) == len(cases) else "incompleta", tokens if type(tokens) is int else None
+        tokens = tokens if type(tokens) is int else None
+        candidate = result["candidates"][0]
+        reason = candidate.get("finishReason")
+        if reason not in (None, "STOP", "MAX_TOKENS"):
+            return {}, "respuesta_interrumpida", tokens
+        parts = candidate.get("content", {}).get("parts", [])
+        text = "".join(p.get("text", "") for p in parts if p.get("thought") is not True)
+        limited = reason == "MAX_TOKENS"
+        valid = parse(text, len(cases), limited=limited)
+        if len(valid) == len(cases):
+            return valid, "ok", tokens
+        return valid, "limite_salida" if limited else "incompleta", tokens
     finally:
         client.close()
 
 
-def parse(text, count):
+def unique_fields(pairs):
+    fields = dict(pairs)
+    if len(fields) != len(pairs):
+        raise ValueError("campo_repetido")
+    return fields
+
+
+def decoded_rows(text, limited):
+    """Con MAX_TOKENS conservar solo objetos JSON completos del inicio del arreglo."""
+    start = text.index("[")
+    decoder = json.JSONDecoder(object_pairs_hook=unique_fields)
+    if not limited:
+        return decoder.decode(text[start:text.rindex("]") + 1])
+    if text[:start].strip().lower() not in ("", "```json", "```"):
+        return []
+    rows = []
+    rest = text[start + 1:].lstrip()
+    while rest.startswith("{"):
+        try:
+            row, end = decoder.raw_decode(rest)
+        except json.JSONDecodeError:
+            # El fragmento final se descarta. No completar ni buscar objetos interiores.
+            break
+        rows.append(row)
+        rest = rest[end:].lstrip()
+        if not rest or rest.startswith("]"):
+            break
+        if not rest.startswith(","):
+            return []
+        rest = rest[1:].lstrip()
+    return rows
+
+
+def parse(text, count, *, limited=False):
     try:
-        result = json.loads(text[text.index("["):text.rindex("]") + 1])
+        result = decoded_rows(text, limited)
     except (TypeError, ValueError):
         return {}
     if not isinstance(result, list):
@@ -134,7 +177,7 @@ def parse(text, count):
             valid.pop(key, None)
             continue
         taken.add(key)
-        if row.get("confianza") not in ("baja", "media"):
+        if set(row) != {"id", "hipotesis", "verificar", "confianza"} or row.get("confianza") not in ("baja", "media"):
             continue
         note = {"confianza": row["confianza"]}
         for field in ("hipotesis", "verificar"):
@@ -162,9 +205,10 @@ def tick(db, key, call=request):
         state(db, "gemma", {**stats, "modelo": MODEL, "uso_24h": used, "limite": LIMIT_PER_DAY})
         if used >= LIMIT_PER_DAY or (last and current - last < MIN_INTERVAL) or stats.get("pausa", 0) > current:
             return
-        # Si una generación anterior excedió el tiempo disponible, reducir el
-        # siguiente lote sin perder las incidencias ni pagar más al día.
-        batch_size = 2 if stats.get("resultado") in ("tiempo_agotado", "red") else MAX_GROUPS
+        # Ante un corte, reducir sucesivamente el lote sin relajar pausas ni cuota.
+        batch_size = MAX_GROUPS
+        if stats.get("resultado") in SMALLER_BATCH:
+            batch_size = max(1, min(MAX_GROUPS, stats.get("enviados", MAX_GROUPS)) // 2)
         rows = db.execute("""SELECT pattern,evidence,attempts FROM cases c
             WHERE result IS NULL AND due<=? AND EXISTS
              (SELECT 1 FROM events e WHERE e.pattern=c.pattern)
