@@ -5,7 +5,7 @@ import sqlite3
 import time
 from zoneinfo import ZoneInfo
 
-from pressure import MAX_SPAN, PG, PSI
+from pressure import DISK, MAX_SPAN, PG, PSI, valid_disk
 from records import compact, digest, event, number, SERVICES, tag, when
 import storage
 
@@ -37,6 +37,7 @@ CREATE INDEX IF NOT EXISTS by_patrol ON events(tenant,patrol,at);
 CREATE INDEX IF NOT EXISTS by_pattern ON events(pattern);
 CREATE INDEX IF NOT EXISTS by_ref ON events(ref);
 CREATE INDEX IF NOT EXISTS by_api_incident ON events(seen) WHERE source='api' AND level>0;
+CREATE INDEX IF NOT EXISTS by_redis_delay ON events(seen) WHERE code='copia_redis_con_demora';
 CREATE TABLE IF NOT EXISTS samples (at INTEGER PRIMARY KEY, span INTEGER NOT NULL, metrics TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS redis_marks (at INTEGER NOT NULL, kind TEXT NOT NULL, PRIMARY KEY(at,kind))
   WITHOUT ROWID;
@@ -184,8 +185,12 @@ def retention(conn):
     conn.execute("""DELETE FROM samples WHERE at<? AND NOT EXISTS (
         SELECT 1 FROM events e WHERE e.source='api' AND e.level>0
           AND e.seen BETWEEN samples.at-samples.span AND samples.at+?+?
-          AND e.seen-min(?,coalesce(json_extract(e.details,'$.ms'),0))<=samples.at+?)""",
-                 (now() - 900000, MAX_DELAY, PG_SKEW, MAX_DELAY, PG_SKEW))
+          AND e.seen-min(?,coalesce(json_extract(e.details,'$.ms'),0))<=samples.at+?)
+        AND NOT EXISTS (
+        SELECT 1 FROM events e WHERE e.code='copia_redis_con_demora'
+          AND e.seen BETWEEN samples.at-samples.span AND samples.at+?
+          AND json_extract(e.details,'$.inicio')<samples.at)""",
+                 (now() - 900000, MAX_DELAY, PG_SKEW, MAX_DELAY, PG_SKEW, storage.WINDOW))
     conn.execute("DELETE FROM samples WHERE at IN (SELECT at FROM samples ORDER BY at DESC LIMIT -1 OFFSET ?)",
                  (SAMPLE_LIMIT,))
 
@@ -196,6 +201,8 @@ def sample(conn, msg):
             or not 0 < span <= MAX_SPAN or not isinstance(raw, dict)):
         return
     data = {k: raw[k] for k in PSI if type(raw.get(k)) is int and 0 <= raw[k] <= span}
+    if valid_disk(raw):
+        data.update({k: raw[k] for k in DISK})
     # Una lectura incompleta de PostgreSQL es desconocida, nunca cero esperas.
     if (type(raw.get("pg_at")) is int and at <= raw["pg_at"] <= at + PG_SKEW
             and all(type(raw.get(k)) is int and 0 <= raw[k] <= 100000 for k in PG)):

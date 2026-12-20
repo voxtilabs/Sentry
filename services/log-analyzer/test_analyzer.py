@@ -737,3 +737,82 @@ class LogTest(unittest.TestCase):
         with patch("journal.now", return_value=journal.now()+journal.KEEP+3000):
             journal.retention(self.db)
         self.assertEqual(self.count("redis_marks"), 0)
+
+    def test_block_counters_do_not_add_lvm_to_underlying_device(self):
+        probe = feed.pressure
+        dev = self.path.parent / "block"
+        groups = {name: self.path.parent / name for name in ("postgres", "redis")}
+        for idx, root in enumerate(groups.values(), start=1):
+            root.mkdir()
+            (root / "io.stat").write_text(f"252:0 rbytes=7 wbytes={idx*50} rios=4\n"
+                                          f"8:0 wbytes={idx*50}\n../../otro wbytes=111\n")
+        for disk in ("252:0", "8:0"):
+            (dev / disk / "slaves").mkdir(parents=True)
+            (dev / disk / "stat").write_text("0 0 0 0 0 0 64 0 0 0 0 0 0 0 0 3 11832\n")
+        with patch.object(probe, "DEVICES", dev):
+            self.assertEqual(probe.disk_totals(groups), {})  # Más de un candidato.
+            (dev / "252:0/slaves/sda3").touch()
+            reading = probe.disk_totals(groups)
+            self.assertEqual(reading, {"dispositivo": "8:0", "escritura_disco_bytes": 64*512,
+                "escritura_postgres_bytes": 50, "escritura_redis_bytes": 100,
+                "sincronizaciones": 3, "sincronizacion_ms": 11832})
+            (dev / "8:0/stat").write_text("10 30 invalid\n")
+            self.assertEqual(probe.disk_totals(groups), {})
+            (groups["redis"] / "io.stat").unlink()
+            self.assertEqual(probe.disk_totals(groups), {})
+            self.assertEqual(probe.disk_totals({"postgres": groups["postgres"]}), {})
+
+    def test_disk_change_reset_or_partial_sample_never_creates_a_spike(self):
+        probe = feed.pressure
+        before = {k: ("disk", 1000) for k in probe.DISK}
+        latest = {k: ("disk", 1040) for k in probe.DISK}
+        latest["sincronizacion_ms"] = ("disk", 12832)
+        self.assertEqual(probe.delta(before, latest, 5000)["sincronizacion_ms"], 11832)
+        for value in (("otro", 1040), ("disk", 999), ("disk", 2**60)):
+            self.assertEqual(probe.delta(before, {**latest, "escritura_redis_bytes": value}, 5000), {})
+        t = journal.now()
+        counters = dict.fromkeys(probe.DISK, 1)
+        for value in (True, 2**65, -1, "sin dato"):
+            self.capture(t, **{**counters, "sincronizaciones": value})
+        self.assertEqual(self.count("samples"), 0)
+        self.capture(t, **counters, dispositivo="secreto")
+        self.assertTrue(report.health(self.db, t)["muestreo"]["disco_compartido"])
+        fields = self.db.execute("SELECT metrics FROM samples").fetchone()[0]
+        self.assertEqual(json.loads(fields), counters)
+
+    def test_redis_copy_keeps_writes_that_preceded_slow_request(self):
+        req = self.api(duration_ms=5600)
+        t = req["seen"]
+        self.add(req)
+        self.redis_mark(-19000, "Background saving started by pid 1")
+        self.redis_mark(-500, "Background saving terminated with success")
+        counters = {"escritura_redis_bytes": 2**27, "escritura_postgres_bytes": 512,
+                    "escritura_disco_bytes": 2**27+512, "sincronizaciones": 0, "sincronizacion_ms": 0}
+        self.capture(t-24000, **counters)
+        self.capture(t-16000, **counters)
+        self.capture(t-2100, **{**counters, "escritura_redis_bytes": 0,
+                              "sincronizaciones": 1, "sincronizacion_ms": 11832})
+        with patch("journal.now", return_value=t + 1000000):
+            journal.retention(self.db)
+        self.assertEqual(self.count("samples"), 2)
+        r, = self.entries(ficha=req["id"][:12])
+        ctx = r["recursos"]
+        self.assertEqual(ctx["disco_compartido"]["escritura_redis_bytes"], 0)
+        self.assertEqual(ctx["disco_compartido"]["intervalos"], 1)
+        cycle, = self.entries(ficha=ctx["copia_redis"]["ficha"])
+        disk = cycle["recursos"]["disco_compartido"]
+        self.assertEqual(disk["intervalos"], 2)
+        self.assertEqual(disk["muestreo_ms"], 10000)
+        self.assertEqual(disk["escritura_redis_bytes"], 2**27)
+        self.assertEqual(disk["sincronizacion_ms"], 11832)
+        self.assertNotIn("copia_redis", cycle["recursos"])
+        self.assertEqual(len(cycle["recursos"]["detalle"]), 2)
+        with patch("builtins.print") as prints:
+            report.print_note(cycle)
+        self.assertIn("Redis 128,00 MiB", str(prints.call_args_list))
+        for row in self.db.execute("SELECT evidence FROM cases"):
+            self.assertTrue(gemma.approved(json.loads(row[0])))
+            self.assertNotIn("escritura", row[0])
+        with patch("journal.now", return_value=t+journal.KEEP+10000):
+            journal.retention(self.db)
+        self.assertEqual(self.count("samples"), 0)
