@@ -11,7 +11,7 @@ import unicodedata
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from journal import DB, DAY, MAX_DELAY, PG_SKEW, ZONE, connect, now, state
-from pressure import GROUPS, MAX_SPAN, PG, PSI
+from pressure import DISK, GROUPS, MAX_SPAN, PG, PSI, valid_disk
 from records import LEVELS, compact, uid
 import storage
 
@@ -86,6 +86,7 @@ def health(db, current):
     recent = json.loads(last["metrics"]) if last else {}
     counters_ok = {g: all(k in recent for k in PSI if k.endswith("_" + g + "_ms")) for g in GROUPS}
     sampling = {"hace_s": (current - last["at"]) // 1000 if last else None, "presion": counters_ok,
+                "disco_compartido": valid_disk(recent),
                 "esperas_pg": "pg_at" in recent, "vigente": bool(last and 0 <= current-last["at"] <= 20000)}
     persistence, _ = storage.analysis(db, current-DAY, current)
     persistence["lector_conectado"] = age("feed") and active["feed"].get("redis") is True
@@ -101,10 +102,11 @@ def health(db, current):
             "cobertura": flags, "base_mib": round(db.execute("PRAGMA page_count").fetchone()[0] / 256, 2)}
 
 
-def resources(db, end, duration, series=False):
+def resources(db, end, duration, series=False, redis_cycle=False):
     """PSI por intervalos solapados y esperas PG solo en instantes de la petición."""
-    start = end - min(MAX_DELAY, duration or 0)
+    start = end - min(storage.WINDOW if redis_cycle else MAX_DELAY, duration or 0)
     peaks, waits, intervals = {}, {}, []
+    disk = collections.Counter()
     fields = ("pg_wal_sync", "pg_wal_write", "pg_datafile")
     n, observed = 0, 0
     for row in db.execute("SELECT * FROM samples WHERE at BETWEEN ? AND ? ORDER BY at",
@@ -112,7 +114,13 @@ def resources(db, end, duration, series=False):
         at, span = row["at"], row["span"]
         data = json.loads(row["metrics"])
         item = {}
-        if at > start and at - span < end and any(k in data for k in PSI):
+        overlap = at > start and at - span < end
+        if overlap and valid_disk(data):
+            counters = {k: data[k] for k in DISK}
+            item.update(fin=local(at), intervalo_ms=span, disco=counters)
+            disk.update(counters)
+            disk.update(intervalos=1, muestreo_ms=span)
+        if overlap and any(k in data for k in PSI):
             sample = {k: data[k] for k in PSI if k in data}
             for k, value in sample.items():
                 name = k.removesuffix("_ms")
@@ -136,12 +144,17 @@ def resources(db, end, duration, series=False):
     if waits.get("pg_io_sin_desglose"):
         waits = {k: v for k, v in waits.items() if k not in fields or v}
     info = {"intervalos": n, "presion_max_pct": peaks, "instantes_pg": observed, "maximo_pg": waits}
+    if disk:
+        info["disco_compartido"] = dict(disk)
     if intervals:
         info["detalle"] = intervals
-    copy = storage.overlap(db, end, duration)
+    copy = None if redis_cycle else storage.overlap(db, end, duration)
     if copy:
         begin, finish, delayed = copy
         info["copia_redis"] = {"inicio": local(begin), "fin": local(finish), "avisos_aof": delayed}
+        cycle = storage.linked_id(begin, finish)
+        if db.execute("SELECT 1 FROM events WHERE id=?", (cycle,)).fetchone():
+            info["copia_redis"]["ficha"] = cycle[:12]
     return info
 
 
@@ -339,6 +352,9 @@ def select_events(db, args, labels, *, group_keys=False):
         item["datos"] = details
         if with_samples and e["source"] == "api" and e["level"] > 0 and details.get("ms") is not None:
             item["recursos"] = resources(db, e["seen"], details["ms"], series=bool(args.ficha))
+        elif with_samples and e["code"] == "copia_redis_con_demora":
+            item["recursos"] = resources(db, e["seen"], details["duracion_copia_ms"],
+                                         series=bool(args.ficha), redis_cycle=True)
         note = describe(item)
         if note:
             item["lectura"] = note
@@ -377,15 +393,25 @@ def print_note(item):
         if copy:
             print("  Coincide con copia de Redis ·", copy["inicio"], "a", copy["fin"],
                   "· avisos de demora AOF durante la copia", copy["avisos_aof"])
+            if copy.get("ficha"):
+                print("  Ficha de la copia ·", copy["ficha"])
+        disk = data.get("disco_compartido")
+        if disk:
+            def mib(group):
+                return f"{disk['escritura_' + group + '_bytes']/1048576:.2f}".replace(".", ",")
+            print(f"  Escrituras en {disk['intervalos']} intervalos ({disk['muestreo_ms']} ms) ·",
+                  f"disco {mib('disco')} MiB · Redis {mib('redis')} MiB · PostgreSQL {mib('postgres')} MiB")
+            print(f"  Sincronizaciones del disco finalizadas {disk['sincronizaciones']} ·",
+                  f"tiempo acumulado {disk['sincronizacion_ms']} ms")
         if data["intervalos"]:
             peaks = ", ".join(f"{k} {v} %" for k, v in data["presion_max_pct"].items() if v > 0)
             print("  Presión máxima por intervalo ·", peaks or "sin espera medible en los contadores disponibles")
         if data["instantes_pg"]:
             print("  PostgreSQL · muestras", data["instantes_pg"], "· máximos", data["maximo_pg"])
-        if data["intervalos"] or data["instantes_pg"]:
+        if data["intervalos"] or data["instantes_pg"] or disk:
             print("  Datos compartidos con otras peticiones. La coincidencia temporal no prueba la causa.")
         if not data["instantes_pg"]:
-            print("  Sin medición de PostgreSQL durante la petición.")
+            print("  Sin medición de PostgreSQL durante el intervalo.")
     ai = item.get("ia")
     if ai and ai.get("hipotesis"):
         print(f"  Hipótesis de Gemma ({ai['confianza']})", ai["hipotesis"])

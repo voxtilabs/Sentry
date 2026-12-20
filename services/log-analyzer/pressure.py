@@ -11,6 +11,11 @@ MAX_SPAN = PERIOD * 4000
 GROUPS = ("host", "api", "postgres", "redis")
 RESOURCES = {"io": "io", "memory": "memoria", "cpu": "cpu"}
 PSI = tuple(f"{k}_{group}_ms" for group in GROUPS for k in RESOURCES.values())
+DEVICES = Path("/sys/dev/block")
+# Se valida la muestra completa en ambos extremos del socket. Son incrementos
+# del contador, no porcentajes ni tamaños totales de archivos.
+DISK = {"escritura_disco_bytes": 1 << 50, "escritura_postgres_bytes": 1 << 50,
+        "escritura_redis_bytes": 1 << 50, "sincronizaciones": 10**8, "sincronizacion_ms": 10**9}
 PG = ("pg_activas", "pg_tx_inactivas", "pg_bloqueos", "pg_lwlock", "pg_io", "pg_tx_2s",
       "pg_io_tx_2s", "pg_wal_sync", "pg_wal_write", "pg_datafile")
 # Una sola conexión, sin transacción abierta entre consultas. La hora de la
@@ -37,14 +42,52 @@ QUERY = b"""SELECT floor(extract(epoch FROM statement_timestamp()) * 1000)::bigi
 """
 
 
+def writes(root):
+    stats = {}
+    for line in (root / "io.stat").read_bytes().splitlines():
+        match = re.fullmatch(rb"(\d{1,9}:\d{1,9}) .*?\bwbytes=(\d{1,20})(?: .*|)", line)
+        if match:
+            stats[match[1].decode("ascii")] = int(match[2])
+    return stats
+
+
+def disk_totals(groups):
+    """Un solo dispositivo compartido. LVM y su disco cuentan los mismos bytes."""
+    if set(groups) != {"postgres", "redis"}:
+        return {}
+    try:
+        pg = writes(groups["postgres"])
+        redis = writes(groups["redis"])
+        shared = []
+        for device in pg.keys() & redis.keys():
+            disk = DEVICES / device
+            if not (disk / "partition").is_file() and not any((disk / "slaves").iterdir()):
+                shared.append(disk)
+        if len(shared) != 1:
+            return {}
+        disk, = shared
+        fields = (disk / "stat").read_bytes().split()
+        if len(fields) < 17 or any(not n.isdigit() or len(n) > 20 for n in fields[:17]):
+            return {}
+        # stat usa sectores de 512 bytes, incluso si el dispositivo usa bloques de 4 KiB.
+        return {"escritura_disco_bytes": int(fields[6]) * 512, "escritura_postgres_bytes": pg[disk.name],
+                "escritura_redis_bytes": redis[disk.name], "sincronizaciones": int(fields[15]),
+                "sincronizacion_ms": int(fields[16]), "dispositivo": disk.name}
+    except OSError:
+        return {}
+
+
 def totals(identities):
     result = {}
+    groups = {}
     for group in GROUPS:
         identity = identities.get(group, "")
         if group == "host":
             root = Path("/proc/pressure")
         elif re.fullmatch("[a-f0-9]{64}", identity):
             root = Path("/sys/fs/cgroup/system.slice") / f"docker-{identity}.scope"
+            if group in ("postgres", "redis"):
+                groups[group] = root
         else:
             continue
         for resource, label in RESOURCES.items():
@@ -56,6 +99,11 @@ def totals(identities):
             m = re.search(rb"^some .* total=(\d{1,20})$", line, re.MULTILINE)
             if m:
                 result[f"{label}_{group}_ms"] = (identity, int(m[1]))
+    disk = disk_totals(groups)
+    if disk:
+        # El identificador solo se usa en memoria para validar dos lecturas seguidas.
+        key = (disk.pop("dispositivo"), groups["postgres"], groups["redis"])
+        result.update({k: (key, v) for k, v in disk.items()})
     return result
 
 
@@ -65,11 +113,22 @@ def delta(previous, latest, span):
         return {}
     result = {}
     for key, (identity, current) in latest.items():
+        if key not in PSI:
+            continue
         if key in previous and previous[key][0] == identity:
             value = round((current - previous[key][1]) / 1000)
             if current >= previous[key][1] and 0 <= value <= span + 100:
                 result[key] = min(span, value)
+    disk = {k: latest[k][1] - previous[k][1] for k in DISK
+            if k in previous and k in latest and latest[k][0] == previous[k][0]}
+    if valid_disk(disk):
+        result.update(disk)
     return result
+
+
+def valid_disk(data):
+    # Una sincronización que termina en esta muestra puede haber empezado antes.
+    return all(type(data.get(k)) is int and 0 <= data[k] <= limit for k, limit in DISK.items())
 
 
 def decode(raw):

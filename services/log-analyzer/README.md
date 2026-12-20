@@ -126,11 +126,26 @@ Una copia abierta todavía no cuenta. La comparación usa como máximo los últi
 
 `--codigo copia_redis_con_demora` agrupa las coincidencias por copia, sin mezclar
 los datos de las empresas. `--ficha … --json` indica el intervalo de guardado
-para cada petición afectada. Se puede ver un recuento de alertas AOF y si se
-observó una espera de sincronización del registro de transacciones de PostgreSQL
-durante esa copia. La presencia de simultaneidad orienta la investigación.
-Confirmar primero si los volúmenes comparten dispositivo y revisar las escrituras
-por contenedor. Estas señales no autorizan a reducir la durabilidad de la base.
+para cada petición afectada. Si existe la ficha de la copia, abrir la referencia
+de `recursos.copia_redis.ficha` para ver también los intervalos anteriores al inicio
+de la petición. Incluye el recuento de esperas AOF y si se observó una espera de
+sincronización del registro de transacciones de PostgreSQL durante esa copia.
+
+Cuando Redis y PostgreSQL comparten un único disco identificable,
+`muestreo.disco_compartido` confirma que el lector pudo medir sus escrituras.
+Se cruza [io.stat de cada grupo](https://docs.kernel.org/admin-guide/cgroup-v2.html)
+con los [contadores del dispositivo](https://docs.kernel.org/block/stat.html).
+Se excluyen particiones y capas intermedias como LVM para evitar el doble conteo.
+Si cambia el contenedor, cambia el disco, se reinicia un contador o hay varios
+discos candidatos, se omite la medición. Los identificadores permanecen en memoria.
+
+`recursos.disco_compartido` suma los intervalos de medición que se solapan con
+la petición o la copia. Se conservan intervalos completos, incluso cuando la espera
+comenzó antes. El total del disco incluye otros procesos. La escritura contabilizada
+a un contenedor puede completarse en otro intervalo y una sincronización puede
+acumular más tiempo que la muestra en la que termina. Revisar `recursos.detalle`
+para ver la cobertura. Estos contadores quedan en el servidor. La coincidencia
+orienta la investigación y no justifica reducir la durabilidad de la base.
 
 ## Qué se conserva y qué sale
 
