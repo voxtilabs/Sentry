@@ -108,18 +108,43 @@ que acompañan incidencias de la API. Se conservan como máximo las 6 000 más r
 y se retiran al caducar sus incidencias. La consulta de la ficha puede ganar datos
 durante los primeros segundos posteriores al suceso.
 
+### Detectar demoras periódicas de almacenamiento
+
+El lector sigue también la salida normal del contenedor Redis. Solo guarda el
+instante y el tipo de inicio, fin, fallo de guardado RDB o espera de sincronización
+de AOF. No se conecta a Redis ni obtiene el contenido de claves o trabajos.
+Las marcas se conservan hasta 14 días o 24 000 filas. Las muestras de presión
+incluyen el grupo de control de Redis.
+
+`--estado` muestra `redis_24h`. Revisar `lector_conectado` y
+`primera_api_disponible` antes de interpretar el conteo. La API y Redis pueden
+tener ventanas históricas diferentes. Se comparan peticiones observadas de al
+menos cuatro segundos, incluidas las interrumpidas, con las copias que terminaron.
+Se exige un inicio y un fin exitoso en un intervalo de hasta cinco minutos.
+Una copia abierta todavía no cuenta. La comparación usa como máximo los últimos
+120 segundos de una petición.
+
+`--codigo copia_redis_con_demora` agrupa las coincidencias por copia, sin mezclar
+los datos de las empresas. `--ficha … --json` indica el intervalo de guardado
+para cada petición afectada. Se puede ver un recuento de alertas AOF y si se
+observó una espera de sincronización del registro de transacciones de PostgreSQL
+durante esa copia. La presencia de simultaneidad orienta la investigación.
+Confirmar primero si los volúmenes comparten dispositivo y revisar las escrituras
+por contenedor. Estas señales no autorizan a reducir la durabilidad de la base.
+
 ## Qué se conserva y qué sale
 
 | Proceso | Acceso y alcance |
 | --- | --- |
-| `sentrycore-log-feed` | Lector local de Docker sin red IP. Sigue la API y web, consulta estado de API, web, Redis y PostgreSQL, y lee la regla base del paquete compartido al cambiar el contenedor API. |
+| `sentrycore-log-feed` | Lector local de Docker sin red IP. Sigue la API, la web y los mensajes de persistencia de Redis, consulta estado de API, web, Redis y PostgreSQL, y lee la regla base del paquete compartido al cambiar el contenedor API. |
 | `sentrycore-log-analyzer` | Recibe únicamente por un socket UNIX de root. Descarta los textos y rutas originales antes de persistir campos permitidos. Usuario `sentrycore-logs`, sin red IP ni acceso a Docker. |
 | `sentrycore-gemma` | Usuario sin acceso a Docker ni al directorio de Dokploy. Extrae patrones de la bitácora y usa la credencial cifrada de systemd. La respuesta se valida como datos y nunca se ejecuta. |
 | `sentrycore-logs` | Consulta local de solo lectura con alias de operaciones. No se concede acceso a clientes o supervisores. |
 
 La única carga a Google es una lista de hasta cuatro patrones con un número de orden
 efímero por consulta. Se permiten categorías técnicas, versión de app, pasos enumerados,
-bandas de demora, códigos HTTP/SQLSTATE y señales como «dentro», «fuera» o «sin muestra».
+bandas de demora, códigos HTTP/SQLSTATE, dos indicadores de espera de escritura
+y señales como «dentro», «fuera» o «sin muestra».
 No se incluyen horas absolutas, ubicaciones, nombres, empresas, identificadores, RUT,
 texto libre, capturas, fotos, coordenadas, valores de etiquetas ni credenciales de la app.
 Una segunda lista de campos y valores permitidos bloquea cualquier dimensión desconocida.

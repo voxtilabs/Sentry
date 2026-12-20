@@ -13,6 +13,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from journal import DB, DAY, MAX_DELAY, PG_SKEW, ZONE, connect, now, state
 from pressure import GROUPS, MAX_SPAN, PG, PSI
 from records import LEVELS, compact, uid
+import storage
 
 LABELS = Path("/etc/sentrycore-log-analyzer/places.json")
 
@@ -86,9 +87,16 @@ def health(db, current):
     counters_ok = {g: all(k in recent for k in PSI if k.endswith("_" + g + "_ms")) for g in GROUPS}
     sampling = {"hace_s": (current - last["at"]) // 1000 if last else None, "presion": counters_ok,
                 "esperas_pg": "pg_at" in recent, "vigente": bool(last and 0 <= current-last["at"] <= 20000)}
+    persistence, _ = storage.analysis(db, current-DAY, current)
+    persistence["lector_conectado"] = age("feed") and active["feed"].get("redis") is True
+    first_api = db.execute("SELECT min(seen) FROM events WHERE source='api' AND seen>=?",
+                           (current-DAY,)).fetchone()[0]
+    persistence["primera_api_disponible"] = local(first_api) if first_api else None
+    if "ultima_copia" in persistence:
+        persistence["ultima_copia"] = local(persistence["ultima_copia"])
     return {"captura": "activa" if live else "revisar", "santiago": local(current),
             "ia": status_ai, "fuentes": active, "contenedores": containers,
-            "muestreo": sampling,
+            "muestreo": sampling, "redis_24h": persistence,
             "patrones": counters, "llamadas_24h": cost[0], "tokens_reportados_24h": cost[1],
             "cobertura": flags, "base_mib": round(db.execute("PRAGMA page_count").fetchone()[0] / 256, 2)}
 
@@ -130,6 +138,10 @@ def resources(db, end, duration, series=False):
     info = {"intervalos": n, "presion_max_pct": peaks, "instantes_pg": observed, "maximo_pg": waits}
     if intervals:
         info["detalle"] = intervals
+    copy = storage.overlap(db, end, duration)
+    if copy:
+        begin, finish, delayed = copy
+        info["copia_redis"] = {"inicio": local(begin), "fin": local(finish), "avisos_aof": delayed}
     return info
 
 
@@ -195,6 +207,11 @@ def describe(e):
         return note
     if code in ("lectura_bd_fallida", "inspeccion_inconclusa"):
         return "El monitor no pudo consultar la fuente. Esto no demuestra una caída de la aplicación."
+    if code == "copia_redis_con_demora":
+        note = "Durante una copia de Redis hubo peticiones de 4 s o más."
+        if d.get("espera_wal"):
+            note += " PostgreSQL esperaba que el disco confirmara la escritura del registro de transacciones."
+        return note + " Comprobar si el almacenamiento es compartido."
     if code == "AndroidLowMemory":
         return "Android atribuyó una salida a presión de memoria. Esto no demuestra una fuga."
     if code == "AndroidSystemExit":
@@ -356,6 +373,10 @@ def print_note(item):
         print(" ", prefix, "·", item["lectura"])
     data = item.get("recursos")
     if data:
+        copy = data.get("copia_redis")
+        if copy:
+            print("  Coincide con copia de Redis ·", copy["inicio"], "a", copy["fin"],
+                  "· avisos de demora AOF durante la copia", copy["avisos_aof"])
         if data["intervalos"]:
             peaks = ", ".join(f"{k} {v} %" for k, v in data["presion_max_pct"].items() if v > 0)
             print("  Presión máxima por intervalo ·", peaks or "sin espera medible en los contadores disponibles")
