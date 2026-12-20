@@ -475,3 +475,170 @@ class LogTest(unittest.TestCase):
         with patch("builtins.print") as prints:
             report.print_note(summary)
         self.assertIn("capacidad de Google", str(prints.call_args_list))
+
+    def test_counters_drop_resets_and_replaced_containers(self):
+        old = {"io_host_ms": ("", 12345), "cpu_api_ms": ("foo", 900), "io_postgres_ms": ("p", 8)}
+        new = {"io_host_ms": ("", 62345), "cpu_api_ms": ("bar", 9001), "io_postgres_ms": ("p", 0)}
+        self.assertEqual(feed.pressure.delta(old, new, 5000), {"io_host_ms": 50})
+        self.assertEqual(feed.pressure.delta(old, new, 60000), {})
+        with patch.object(Path, "read_bytes", return_value=b"some avg10=0.10 total=120\nfull total=11\n"):
+            values = feed.pressure.totals(dict(api="a"*64, postgres="../../otro"))
+        self.assertEqual(len(values), 6)
+        self.assertEqual(values["io_api_ms"], ("a"*64, 120))
+
+    def test_statistics_are_fixed_and_readonly(self):
+        probe = feed.pressure
+        self.assertIn(b"default_transaction_read_only = on", probe.INIT)
+        self.assertIn(b"usename=current_user", probe.QUERY)
+        self.assertNotIn(b"query", probe.QUERY.lower())
+        sample = probe.decode(b"10000|7|3|1|0|1|1|1|1|0|0\n")
+        self.assertEqual(sample["pg_activas"], 7)
+        self.assertEqual(sample["pg_wal_sync"], 1)
+        for raw in (b"100|1|2|3", b"100|1|2|3|4|5|6", b"100|1|2|3|4|5|email\n", b"1|2\n1|2\n"):
+            with self.assertRaises(ValueError):
+                probe.decode(raw)
+        pg = probe.Postgres("/no/hay/docker", "test")
+        with patch("subprocess.Popen", side_effect=OSError) as call:
+            self.assertEqual(pg.read(), {})
+            self.assertEqual(pg.read(), {})
+            self.assertEqual(call.call_count, 1)
+
+    def capture(self, at, span=5000, source="feed", **metrics):
+        journal.control(self.db, dict(state="sample", source=source, at=at, span=span, metrics=metrics))
+
+    def test_only_numbers_enter_the_pressure_report(self):
+        t = journal.now()
+        self.capture(t, io_host_ms=2, source="api")
+        self.capture(t-60000, io_host_ms=2)
+        self.capture(t, span=0, io_host_ms=2)
+        self.capture(t, nombre="sensible", cpu_api_ms=True, io_postgres_ms="EMAIL", io_host_ms=9999,
+                     pg_at=t, pg_activas=1)
+        self.assertEqual(self.count("samples"), 0)
+        self.capture(t, io_api_ms=10, io_host_ms=-7, pg_at=t, pg_activas=5, clave="secreto")
+        self.capture(t, io_api_ms=1)
+        self.assertEqual(self.db.execute("SELECT metrics FROM samples").fetchone()[0], '{"io_api_ms":10}')
+        self.assertEqual(self.count("cases"), 0)
+        self.assertEqual(self.count("events"), 0)
+        check = report.health(self.db, t)["muestreo"]
+        self.assertTrue(check["vigente"])
+        self.assertFalse(check["esperas_pg"])
+        self.assertFalse(report.health(self.db, t+25000)["muestreo"]["vigente"])
+
+    def test_overlapping_psi_does_not_fabricate_waits_during_the_request(self):
+        slow = self.api(duration_ms=8000, tenant_transaction_ms=7900, tenant_connection_wait_ms=0)
+        t = slow["seen"]
+        self.add(slow)
+        self.assertEqual(self.entries()[0]["recursos"]["intervalos"], 0)
+        pg = dict.fromkeys(feed.pressure.PG, 0)
+        self.capture(t-9000, io_host_ms=4900, pg_at=t-8998, **pg)
+        self.capture(t-4000, io_host_ms=200, io_api_ms=0, pg_at=t-3990, **{**pg, "pg_bloqueos": 2})
+        self.capture(t+1000, io_host_ms=30, io_api_ms=30, pg_at=t+1010, **{**pg, "pg_bloqueos": 6})
+        self.capture(t+6000, io_host_ms=4000, **pg)
+        row, = self.entries(ficha=slow["id"][:10])
+        data = row["recursos"]
+        self.assertEqual(data["intervalos"], 2)
+        self.assertEqual(data["presion_max_pct"], {"io_host": 4, "io_api": 0.6})
+        self.assertEqual(data["instantes_pg"], 1)
+        self.assertEqual(data["maximo_pg"]["pg_bloqueos"], 2)
+        self.assertNotIn("pg", data["detalle"][1])
+        self.assertIn("transacción 7900 ms", row["lectura"])
+        self.assertNotIn("detalle", self.entries()[0]["recursos"])
+        self.assertNotIn("pg_bloqueos", self.db.execute("SELECT evidence FROM cases").fetchone()[0])
+
+    def test_rotate_samples_unless_correlated_with_an_api_problem(self):
+        slow = self.api(duration_ms=8000)
+        t = slow["seen"]
+        self.add(slow)
+        for dt in (-20000, -4000, 1000, 8000):
+            self.capture(t+dt, io_host_ms=50)
+        with patch("journal.now", return_value=t+1000000):
+            journal.retention(self.db)
+            self.assertEqual([r[0] for r in self.db.execute("SELECT at FROM samples ORDER BY at")],
+                             [t-4000, t+1000])
+            with patch("journal.SAMPLE_LIMIT", 1):
+                journal.retention(self.db)
+                self.assertEqual(self.count("samples"), 1)
+            self.db.execute("DELETE FROM events")
+            journal.retention(self.db)
+            self.assertEqual(self.count("samples"), 0)
+
+    def photo_pair(self):
+        path = "/api/evidence/scans/" + self.scan + "/photos"
+        aborted = self.api(path=path, event="request_aborted", status_code=None, duration_ms=82)
+        error = records.logrow("api", stamp() + " " + json.dumps(
+            dict(level="error", message="Error restringido", request_id=aborted["ref"], tenant_id=self.tenant)))
+        self.add(self.row(), error, aborted)
+        return path, aborted, error
+
+    def test_photo_abort_error_and_subsequent_success_share_only_the_intended_scan(self):
+        path, aborted, error = self.photo_pair()
+        success = self.api(path=path, duration_ms=4800)
+        success["seen"] = aborted["seen"] + 5000
+        self.add(success, self.api(path=path, tenant_id=uid(), request_id=aborted["ref"]))
+        for event in (aborted, error, success):
+            rows = self.entries(ficha=event["id"][:12])
+            self.assertEqual(len(rows), 4)
+            self.assertTrue(all(e["recinto"] == "Portería" and e["punto"] == 1 for e in rows))
+            self.assertNotIn(self.scan, str(rows))
+            err, = (e for e in rows if e["evento"] == "error_api")
+            self.assertEqual(err["datos"]["peticion_asociada"], aborted["id"][:12])
+            attempt, = (e for e in rows if e["evento"] == "conexion_interrumpida")
+            self.assertEqual(attempt["datos"]["otra_carga"], success["id"][:12])
+            self.assertEqual(attempt["datos"]["otra_carga_ms"], 5000)
+            self.assertIn("mismo archivo", attempt["lectura"])
+
+    def test_ambiguous_or_late_request_does_not_assign_error_to_patrol(self):
+        path, aborted, error = self.photo_pair()
+        self.add(self.api(request_id=aborted["ref"], path="/api/guard/home"))
+        err, = self.entries(codigo="error_api")
+        self.assertEqual(err["recinto"], "sin atribuir")
+        self.assertNotIn("peticion_asociada", err["datos"])
+        self.db.execute("DELETE FROM events WHERE area='inicio'")
+        error["seen"] = aborted["seen"] + 6000
+        self.add(error)
+        self.assertEqual(self.entries(codigo="error_api")[0]["recinto"], "sin atribuir")
+        for link, status, gap, tenant in (
+                (path, 500, 400, self.tenant), (path, 201, 95000, self.tenant),
+                (path, 201, 3500, uid()), (path.replace(self.scan, uid()), 201, 400, self.tenant)):
+            other = self.api(path=link, status_code=status, tenant_id=tenant)
+            other["seen"] = aborted["seen"] + gap
+            self.add(other)
+        a, = self.entries(codigo="conexion_interrumpida")
+        self.assertNotIn("otra_carga", a["datos"])
+
+    def test_old_journal_readable_before_first_ingest_after_upgrade(self):
+        self.add(self.api(duration_ms=4321))
+        self.db.execute("DROP TABLE samples")
+        self.assertFalse(report.health(self.db, journal.now())["muestreo"]["vigente"])
+        row, = self.entries()
+        self.assertIn("4321 ms", row["lectura"])
+        self.assertNotIn("recursos", row)
+
+    def test_nfc_bridge_and_guard_event_are_context_not_a_second_failed_point(self):
+        reader = self.row(src="app", id=uid(), point=None, code="NfcBridgeError",
+                          detail="timeout", at=stamp(-11800), place="ronda")
+        warning = self.row(src="app", id=uid(), point=None, code="GuardScan.lector_error",
+                           at=stamp(-11780), place="ronda")
+        self.add(reader, warning, self.row(tenant=uid()), self.row(id=uid(), patrol=uid()),
+                 self.row(method="qr", id=uid()), self.row(id=uid(), at=stamp(-13000)))
+        signal, = self.entries(codigo="NfcBridgeError")
+        self.assertIn("Venció la espera", signal["lectura"])
+        self.assertIn("aviso_cercano", signal["datos"])
+        self.assertNotIn("siguiente_nfc", signal["datos"])
+        self.assertNotIn("punto", signal)
+        accepted = self.row(point=3)
+        self.add(accepted)
+        signal, = self.entries(codigo="NfcBridgeError")
+        self.assertEqual(signal["datos"]["siguiente_nfc"], accepted["id"][:12])
+        self.assertEqual(signal["datos"]["siguiente_punto"], 3)
+        self.assertNotIn("punto", signal)
+        self.add(self.row(src="app", id=uid(), point=None, code="GuardScan.lector_error", at=stamp(-11770)))
+        self.assertNotIn("aviso_cercano", self.entries(codigo="NfcBridgeError")[0]["datos"])
+
+    def test_legacy_sample_does_not_suggest_zero_wal_waits(self):
+        t = journal.now()
+        before = journal.dump(dict(pg_at=t, pg_activas=1, pg_io=1))
+        self.db.execute("INSERT INTO samples VALUES(?,?,?)", (t, 5000, before))
+        r = report.resources(self.db, t+100, 200, series=True)
+        self.assertEqual(r["maximo_pg"]["pg_io"], 1)
+        self.assertNotIn("pg_wal_sync", r["maximo_pg"])

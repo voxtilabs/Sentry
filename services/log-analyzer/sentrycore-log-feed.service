@@ -13,6 +13,8 @@ EnvironmentFile=/etc/sentrycore-log-analyzer/source.env
 Environment=HOME=/nonexistent
 Environment=DOCKER_CONFIG=/nonexistent
 Environment=DOCKER_HOST=unix:///run/docker.sock
+# El CLI de Docker emplea hilos por CPU incluso para seguir un único stream.
+Environment=GOMAXPROCS=2
 WorkingDirectory=/opt/sentrycore-log-analyzer
 ExecStart=/usr/bin/python3 -I -B /opt/sentrycore-log-analyzer/feed.py
 Restart=always
@@ -43,7 +45,7 @@ RestrictAddressFamilies=AF_UNIX AF_NETLINK
 InaccessiblePaths=-/etc/dokploy -/var/lib/docker -/etc/credstore.encrypted -/var/lib/sentrycore-log-analyzer
 MemoryMax=190M
 CPUQuota=20%
-TasksMax=64
+TasksMax=128
 Nice=10
 IOSchedulingClass=idle
 

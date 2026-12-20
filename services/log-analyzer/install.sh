@@ -20,7 +20,7 @@ install -d -m 0755 "$src"
 install -d -m 0700 "$cfg"
 printf 'SC_PROJECT=%s\n' "$project" > "$cfg/source.env"
 chmod 0600 "$cfg/source.env"
-install -m 0644 feed.py records.py journal.py ingest.py gemma.py snapshot.sql "$src/"
+install -m 0644 feed.py pressure.py records.py journal.py ingest.py gemma.py snapshot.sql "$src/"
 install -m 0755 gemma-from-dokploy.sh "$src/"
 install -m 0644 sentrycore-log-analyzer.socket sentrycore-{log-feed,log-analyzer,gemma}.service /etc/systemd/system/
 install -m 0755 report.py "$src/"
@@ -30,5 +30,26 @@ units=(sentrycore-log-analyzer.socket sentrycore-log-analyzer.service sentrycore
 systemd-analyze verify "${units[@]}"
 systemctl enable "${units[@]}"
 systemctl start sentrycore-log-analyzer.socket
+start=$(date +%s%3N)
 systemctl restart sentrycore-log-analyzer.service sentrycore-log-feed.service sentrycore-gemma.service
+# systemd puede mostrar active antes de abrir la bitácora y aplicar su esquema.
+python3 -I -B - "$src" "$start" <<'PY'
+import sqlite3, sys, time
+sys.path.insert(0, sys.argv[1])
+import journal, report
+end = time.monotonic() + 60
+while time.monotonic() < end:
+    try:
+        db = journal.connect(journal.DB, readonly=True)
+        try:
+            if report.has_samples(db) and journal.state(db, "ingest")[0] >= int(sys.argv[2]):
+                break
+        finally:
+            db.close()
+    except sqlite3.OperationalError:
+        pass
+    time.sleep(0.5)
+else:
+    sys.exit("El receptor no confirmó la apertura de la bitácora. Revisar el servicio.")
+PY
 systemctl is-active "${units[@]}"

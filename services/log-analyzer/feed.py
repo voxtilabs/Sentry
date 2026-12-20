@@ -8,8 +8,12 @@ import os
 from pathlib import Path
 import socket
 import subprocess
+import sys
 import threading
 import time
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import pressure
 
 PROJECT = os.environ["SC_PROJECT"]
 SOCKET = "/run/sentrycore-log-analyzer.sock"
@@ -21,6 +25,7 @@ MAX_LINE = 16384
 LOOKBACK = 48 * 3600
 INTERVAL = 45
 streams = {name: False for name in STREAMS}
+identities = {}
 
 
 def container(service):
@@ -36,6 +41,11 @@ def connect():
 
 def control(conn, **status):
     conn.sendall(b"control " + json.dumps(status).encode() + b"\n")
+
+
+def sample(at, span, metrics):
+    with connect() as conn:
+        control(conn, source="feed", state="sample", at=at, span=span, metrics=metrics)
 
 
 def relay(conn, service, since):
@@ -120,19 +130,20 @@ def snapshot(conn, seconds, default_radius):
 
 
 def inspect(conn):
+    global identities
     form = ("{{.Name}}|{{.State.Status}}|{{.State.StartedAt}}|{{.RestartCount}}|"
             '{{.State.OOMKilled}}|{{with (index .State "Health")}}{{.Status}}{{else}}none{{end}}|{{.Id}}')
     names = {"/" + container(service): service for service in SERVICES}
     p = subprocess.run([DOCKER, "inspect", "--type", "container", "--format", form,
                         *(n[1:] for n in names)], capture_output=True, timeout=8)
     seen = set()
-    api_id = None
+    running = {}
     for row in p.stdout.decode("ascii", "ignore").splitlines():
         fields = row.split("|")
         if len(fields) == 7 and fields[0] in names:
             name = names[fields[0]]
-            if name == "api" and fields[1] == "running":
-                api_id = fields[-1]
+            if name in ("api", "postgres") and fields[1] == "running":
+                running[name] = fields[-1]
             seen.add(name)
             control(conn, source=name, state="status", values=fields[1:])
     # Un fallo de inspect (incluida una plantilla no compatible) no prueba una caída.
@@ -142,10 +153,13 @@ def inspect(conn):
         control(conn, source=name, state="missing" if missing else "inspect_failed")
     control(conn, source="feed", state="heartbeat",
             api=streams["api"], web=streams["web"])
-    return api_id
+    identities = running
+    return running.get("api")
 
 
 def main():
+    pg = pressure.Postgres(DOCKER, container("postgres"))
+    threading.Thread(target=pressure.monitor, args=(pg, lambda: identities, sample), daemon=True).start()
     for name in STREAMS:
         threading.Thread(target=follow, args=(name,), daemon=True).start()
     last = 0
