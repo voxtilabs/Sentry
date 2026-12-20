@@ -1,0 +1,282 @@
+#!/usr/bin/python3 -I
+"""Consulta local bajo sudo. No se abre un panel ni se emite correo."""
+import argparse
+import collections
+from datetime import datetime, timedelta
+import json
+from pathlib import Path
+import re
+import sys
+import unicodedata
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from journal import DB, DAY, ZONE, connect, now, state
+from records import LEVELS, compact, uid
+
+LABELS = Path("/etc/sentrycore-log-analyzer/places.json")
+
+
+def local(t):
+    return datetime.fromtimestamp(t / 1000, ZONE).isoformat(sep=" ", timespec="milliseconds") if t else "—"
+
+
+def date(text):
+    try:
+        result = datetime.fromisoformat(text)
+        if not result.tzinfo:
+            result = result.replace(tzinfo=ZONE)
+        return int(result.timestamp() * 1000)
+    except (ValueError, OverflowError):
+        raise argparse.ArgumentTypeError("Usa AAAA-MM-DD o 'AAAA-MM-DD HH:MM'.")
+
+
+def fold(s):
+    return "".join(c for c in unicodedata.normalize("NFD", s.casefold()) if not unicodedata.combining(c))
+
+
+def health(db, current):
+    def status(name):
+        stamp, data = state(db, name)
+        return {"hace_s": (current - stamp) // 1000 if stamp else None, **data}
+    active = {name: status(name) for name in ("feed", "db", "ingest", "gemma")}
+    def age(n):
+        return active[n]["hace_s"] is not None and -5 <= active[n]["hace_s"] < 150
+    live = all(age(n) for n in ("feed", "db", "ingest")) and all(
+        active["feed"].get(s) is True for s in ("api", "web"))
+    metrics = db.execute("""SELECT count(*) AS total, sum(result IS NOT NULL) AS listos,
+      sum(result IS NULL) AS pendientes FROM cases WHERE EXISTS
+        (SELECT 1 FROM events WHERE events.pattern=cases.pattern)""").fetchone()
+    cost = db.execute("SELECT count(*),coalesce(sum(tokens),0) FROM budget WHERE at>?",
+                      (current - DAY,)).fetchone()
+    counters = {k: int(metrics[k] or 0) for k in metrics.keys()}
+    flags = [{"evento": s[0], "hora": local(s[1])} for s in db.execute(
+        "SELECT name,at FROM state WHERE (name LIKE 'ultimo_%' OR name IN ('lineas_invalidas','recorte')) "
+        "AND at>? ORDER BY at DESC", (current - DAY,))]
+    containers = {s: status("container_" + s) for s in ("api", "web", "postgres", "redis")}
+    for values in containers.values():
+        if values.get("inicio"):
+            values["inicio"] = local(values["inicio"])
+    ai = active["gemma"]
+    since = ai.pop("ultima", 0)
+    until = ai.pop("pausa", 0)
+    running_until = ai.pop("esperar_hasta", 0)
+    if since:
+        ai["ultima_solicitud"] = local(since)
+    status_ai = "activa" if age("gemma") else "revisar"
+    if ai.get("procesando") and running_until >= current:
+        status_ai = "procesando"
+    elif age("gemma") and until > current:
+        status_ai = "en espera"
+        ai["reintentar_desde"] = local(until)
+    elif age("gemma") and counters["pendientes"] and cost[0] >= ai.get("limite", 1):
+        status_ai = "cuota local"
+    elif age("gemma") and counters["pendientes"] and ai.get("resultado") != "ok":
+        status_ai = "procesando" if not since else "con pendientes"
+    _, backfill = state(db, "backfill")
+    if backfill:
+        active["carga_inicial"] = status("backfill")
+    return {"captura": "activa" if live else "revisar", "santiago": local(current),
+            "ia": status_ai, "fuentes": active, "contenedores": containers,
+            "patrones": counters, "llamadas_24h": cost[0], "tokens_reportados_24h": cost[1],
+            "cobertura": flags, "base_mib": round(db.execute("PRAGMA page_count").fetchone()[0] / 256, 2)}
+
+
+def describe(e):
+    d, code = e["datos"], e["evento"]
+    if code == "GuardScan.sin_acuse":
+        if d.get("reenvio_marca") == "duplicado":
+            return ("El servidor ya tenía la marca NFC cercana al recibir su reintento. "
+                    "El vínculo con el aviso es temporal.")
+        if d.get("nfc_cercano_s") is not None:
+            return "Faltó la confirmación. Hay un NFC firmado cercano, que podría ser otro intento."
+        return "El teléfono no recibió confirmación a tiempo. Revisar marcas y sincronización."
+    if code in ("NfcBridgeError", "GuardScan.lector_error"):
+        return "Aviso del lector. Puede acompañar a otro aviso del mismo intento."
+    if code == "AndroidLowMemory":
+        return "Android atribuyó una salida a presión de memoria. Esto no demuestra una fuga."
+    if code == "AndroidSystemExit":
+        return "Salida registrada por el sistema. No fue clasificada como caída fatal."
+    if code == "WebViewRendererKilled":
+        return "Android terminó el proceso de renderizado del WebView. La causa requiere contraste."
+    if code == "fuera_de_radio_gps":
+        return "NFC/QR aceptado con observación. Las medidas del entorno sirven para verificar un posible salto."
+    if code in ("sin_fix_gps", "gps_impreciso"):
+        return "Se aceptó la marca. La posición GPS faltaba o tenía precisión insuficiente."
+    if code == "sync_rechazado":
+        return "La operación sincronizada fue rechazada. Verificar si hubo un reintento válido."
+    if code in ("vencida", "incompleta", "cierre_sin_marcas"):
+        return "Resultado de la ronda. No permite atribuir por sí solo un fallo técnico."
+    return ""
+
+
+JOIN_SCAN = """ LEFT JOIN events s ON e.source='api' AND e.area IN ('foto','validar_gps')
+    AND s.id=json_extract(e.details,'$.vinculo') AND s.source='scan' AND s.tenant=e.tenant
+    AND (e.patrol='' OR e.patrol=s.patrol) """
+
+
+def select_events(db, args, labels, *, group_keys=False):
+    start = args.desde if args.desde is not None else now() - int(args.horas * 3600000)
+    end = args.hasta if args.hasta is not None else now() + 60000
+    stamp = "e.seen" if args.recepcion else "e.at"
+    filters = [stamp + ">=?", stamp + "<?"]
+    params = [start, end]
+    if args.ficha:
+        if not re.fullmatch("[0-9a-f]{8,32}", args.ficha):
+            raise SystemExit("Indica al menos 8 caracteres de la referencia.")
+        matches = db.execute("SELECT e.id,e.tenant,coalesce(s.patrol,e.patrol) patrol,e.ref FROM events e"
+                             + JOIN_SCAN + "WHERE e.id LIKE ? LIMIT 2",
+                             (args.ficha + "%",)).fetchall()
+        if len(matches) != 1:
+            raise SystemExit("Referencia inexistente o ambigua.")
+        m = matches[0]
+        filters, params = ["e.id=?"], [m["id"]]
+        if m["tenant"] and m["patrol"]:
+            filters = ["e.tenant=? AND coalesce(s.patrol,e.patrol)=?"]
+            params = [m["tenant"], m["patrol"]]
+        elif m["ref"]:
+            filters = ["e.tenant=? AND e.ref=?"]
+            params = [m["tenant"], m["ref"]]
+    elif not args.todos:
+        filters.append("e.level>=?")
+        params.append(LEVELS.index(args.nivel))
+    if args.codigo:
+        filters.append("e.code LIKE ?")
+        params.append("%" + args.codigo + "%")
+    if args.version:
+        filters.append("e.version=?")
+        params.append(args.version)
+    if args.peticion:
+        if not uid(args.peticion):
+            raise SystemExit("Se necesita el UUID de la petición.")
+        filters.append("e.ref=?")
+        params.append(args.peticion)
+    sql = """SELECT e.*,coalesce(nullif(e.site,''),s.site,p.site,'') AS site_id,
+        coalesce(s.patrol,e.patrol) AS ronda,coalesce(s.point,e.point) AS posicion,
+        c.result,c.model,c.analyzed,c.failure FROM events e""" + JOIN_SCAN + """
+        LEFT JOIN events p ON e.site='' AND e.patrol<>'' AND p.source='round'
+          AND p.tenant=e.tenant AND p.patrol=e.patrol
+        LEFT JOIN cases c ON c.pattern=e.pattern WHERE """ + " AND ".join(filters)
+    sql += " ORDER BY " + stamp + (" ASC" if args.ficha else " DESC")
+    for e in db.execute(sql, params):
+        tenant = labels.get(e["tenant"], e["tenant"][:8] or "sin atribuir")
+        site = labels.get(e["site_id"], e["site_id"][:8] or "sin atribuir")
+        if args.recinto and fold(args.recinto) not in fold(site):
+            continue
+        if args.empresa and fold(args.empresa) not in fold(tenant):
+            continue
+        details = json.loads(e["details"])
+        details.pop("vinculo", None)
+        name = details.get("lugar") or ("ronda" if e["site_id"] else "sin atribuir")
+        if "inicio" in details:
+            details["inicio"] = local(details["inicio"])
+        item = compact(dict(ficha=e["id"][:12], hora=local(e["at"]), recibido=local(e["seen"]),
+                 empresa=tenant, recinto=site, atribucion=name, punto=e["posicion"],
+                 punto_temporal=bool(e["posicion"] and e["source"] == "app"), ronda=e["ronda"][:12],
+                 version=e["version"], origen=e["source"], nivel=LEVELS[e["level"]],
+                 evento=e["code"], flujo=e["area"], peticion=e["ref"]))
+        item["datos"] = details
+        note = describe(item)
+        if note:
+            item["lectura"] = note
+        if e["result"]:
+            item["ia"] = {**json.loads(e["result"]), "modelo": e["model"], "analizado": local(e["analyzed"])}
+        elif e["pattern"]:
+            item["ia"] = {"estado": e["failure"] or "pendiente"}
+        if group_keys:
+            item["_key"] = (e["tenant"], e["site_id"], e["pattern"], e["code"], e["area"], e["level"])
+        yield item
+
+
+def summarize(db, args, labels):
+    """Una entrada por empresa, recinto y patrón, sin contar dos veces una fila."""
+    groups = {}
+    timestamp = "recibido" if args.recepcion else "hora"
+    for item in select_events(db, args, labels, group_keys=True):
+        key = item.pop("_key")
+        if key not in groups:
+            groups[key] = {k: item[k] for k in ("empresa", "recinto", "evento", "nivel", "flujo",
+                          "version", "ficha", "ia", "lectura") if k in item}
+            groups[key].update(cantidad=0, ultima=item[timestamp])
+        group = groups[key]
+        group["cantidad"] += 1
+        group["primera"] = item[timestamp]
+    return sorted(groups.values(), key=lambda r: (LEVELS.index(r["nivel"]), r["cantidad"]), reverse=True)
+
+
+def print_note(item):
+    if "lectura" in item:
+        print(" ", item["lectura"])
+    ai = item.get("ia")
+    if ai and ai.get("hipotesis"):
+        print(f"  Hipótesis de Gemma ({ai['confianza']})", ai["hipotesis"])
+        print("  Comprobar", ai["verificar"])
+    elif ai:
+        print("  Gemma", ai["estado"])
+
+
+def main():
+    cli = argparse.ArgumentParser(description="Registro operativo de SentryCore. Horas locales de Santiago.")
+    cli.add_argument("--estado", action="store_true")
+    cli.add_argument("--horas", type=float, default=24)
+    cli.add_argument("--desde", type=date)
+    cli.add_argument("--hasta", type=date, help="Límite final excluido")
+    cli.add_argument("--recepcion", action="store_true", help="Filtrar por recepción en el servidor")
+    cli.add_argument("--empresa")
+    cli.add_argument("--recinto")
+    cli.add_argument("--codigo")
+    cli.add_argument("--version")
+    view = cli.add_mutually_exclusive_group()
+    view.add_argument("--ficha", help="Muestra el contexto de la ronda o de la petición")
+    view.add_argument("--resumen", action="store_true", help="Agrupar por empresa, recinto y patrón")
+    cli.add_argument("--peticion", help="UUID de petición. Combinar con --todos para incluir éxitos")
+    cli.add_argument("--nivel", choices=LEVELS, default="aviso")
+    cli.add_argument("--todos", action="store_true", help="Incluye muestras normales")
+    cli.add_argument("--limite", type=int, help="Máximo de filas. 0 sin límite. Por defecto 30 o la ficha completa")
+    cli.add_argument("--json", action="store_true")
+    args = cli.parse_args()
+    if args.limite is None:
+        args.limite = 0 if args.ficha else 30
+    if not 0 < args.horas <= 336 or args.limite < 0:
+        cli.error("Se admiten hasta 336 horas y un límite de filas no negativo.")
+    db = connect(DB, True)
+    if args.estado:
+        print(json.dumps(health(db, now()), indent=2, ensure_ascii=False))
+        return
+    labels = json.loads(LABELS.read_text()) if LABELS.exists() else {}
+    counts, shown = collections.Counter(), []
+    rows = summarize(db, args, labels) if args.resumen else select_events(db, args, labels)
+    for item in rows:
+        counts[item["evento"]] += item.get("cantidad", 1)
+        if not args.limite or len(shown) < args.limite:
+            shown.append(item)
+    if args.json:
+        key = "resumen" if args.resumen else "registros"
+        print(json.dumps({"estado": health(db, now()), "conteo": counts, key: shown}, ensure_ascii=False))
+        return
+    h = health(db, now())
+    print(f"SentryCore  ·  Santiago  ·  Captura {h['captura']}  ·  IA {h['ia']}")
+    kind = "grupos" if args.resumen else "registros"
+    print(f"{sum(counts.values())} señales  ·  Se muestran {len(shown)} {kind}. Varias pueden corresponder a un intento.")
+    print("  ".join(f"{k} ×{v}" for k, v in counts.most_common()))
+    for item in shown:
+        print()
+        if args.resumen:
+            print(item["nivel"], "·", item["empresa"], "/", item["recinto"], "·",
+                  item["evento"], "×", item["cantidad"], "·", item.get("version", "—"))
+            print("  Desde", item["primera"], "hasta", item["ultima"], "· Última ficha", item["ficha"])
+            print_note(item)
+            continue
+        print(item["hora"], "·", item["empresa"], "/", item["recinto"], "·", item["evento"],
+              "·", item.get("version", "—"), "·", item["ficha"])
+        if item.get("punto"):
+            print("  Punto cercano por tiempo" if item["punto_temporal"] else "  Punto", item["punto"])
+        print("  Recepción", item["recibido"], "·", item["flujo"], "·", item["atribucion"])
+        if item.get("peticion"):
+            print("  Petición", item["peticion"])
+        if item["datos"]:
+            print("  Datos", json.dumps(item["datos"], ensure_ascii=False))
+        print_note(item)
+
+
+if __name__ == "__main__":
+    main()

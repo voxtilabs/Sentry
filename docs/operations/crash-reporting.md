@@ -4,6 +4,10 @@ Issue #27. **Opcional**: viene apagado de fábrica y el producto funciona igual 
 
 Complementa [`observability.md`](observability.md), que cubre el log estructurado y `/health`.
 
+Esta sección describe el driver de Sentry. El [analizador opcional del host](../../services/log-analyzer/README.md)
+opera por separado. Cuando está habilitado envía a Gemma categorías técnicas desidentificadas,
+incluso con el driver de Sentry apagado. Los reportes originales permanecen en el servidor.
+
 ## Por qué existe
 
 Una vez que la app está publicada en Google Play, no hay otra forma de saber qué se cierra solo en
@@ -20,7 +24,7 @@ para diagnosticar.
 
 Con el módulo apagado —el default— los dos endpoints responden **404**: de las caídas **del teléfono**
 no se guarda ni se reenvía nada. Con el módulo prendido y el driver en `off`, esas caídas **se
-guardan en la base** (bajo RLS, con retención) y no sale nada del VPS. Recién con las dos cosas
+guardan en la base** (bajo RLS, con retención) y el driver no transmite esos reportes. Recién con las dos cosas
 prendidas hay envío al proveedor externo.
 
 Esta separación es a propósito: la primera es una decisión de infraestructura y la segunda es una
@@ -32,8 +36,8 @@ decisión comercial y de privacidad de cada cliente.
 > (`reportarErrorDeServidor` no pasa por el feature flag, a propósito: una caída del servidor es una
 > falla de la plataforma, no una función que el cliente contrata). Lo que viaja es el uuid de la
 > empresa, la ruta sin query string y el error enmascarado — nunca el `user_id`, ni el cuerpo del
-> request. Si un cliente pregunta "¿qué sale de mi empresa hacia terceros?", **esta es la respuesta
-> completa**; el único interruptor que corta también esto es `CRASH_REPORT_DRIVER=off`.
+> request. Para cortar ese envío a Sentry se usa `CRASH_REPORT_DRIVER=off`. Revisar por separado
+> si hay otros servicios de diagnóstico habilitados en el host.
 
 ## Variables de entorno
 

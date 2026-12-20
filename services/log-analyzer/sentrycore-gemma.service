@@ -1,0 +1,49 @@
+[Unit]
+Description=SentryCore · hipótesis de diagnóstico con Gemma 4
+Wants=network-online.target sentrycore-log-analyzer.service
+After=network-online.target sentrycore-log-analyzer.service
+StartLimitIntervalSec=120
+StartLimitBurst=12
+
+[Service]
+Type=simple
+User=sentrycore-logs
+Group=sentrycore-logs
+StateDirectory=sentrycore-log-analyzer
+StateDirectoryMode=0700
+LoadCredentialEncrypted=gemma:/etc/credstore.encrypted/sentrycore-log-gemma.cred
+WorkingDirectory=/opt/sentrycore-log-analyzer
+ExecStart=/usr/bin/python3 -I -B /opt/sentrycore-log-analyzer/gemma.py
+Restart=always
+RestartSec=15
+TimeoutStopSec=210
+UMask=0077
+LimitCORE=0
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+CapabilityBoundingSet=
+ProtectKernelLogs=yes
+ProtectKernelModules=yes
+ProtectKernelTunables=yes
+ProtectControlGroups=yes
+ProtectClock=yes
+ProtectHostname=yes
+ProtectProc=invisible
+RestrictSUIDSGID=yes
+LockPersonality=yes
+RestrictRealtime=yes
+RestrictNamespaces=yes
+MemoryDenyWriteExecute=yes
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+InaccessiblePaths=-/run/docker.sock -/run/containerd -/etc/dokploy -/var/lib/docker -/etc/credstore.encrypted
+MemoryMax=90M
+CPUQuota=8%
+TasksMax=64
+Nice=10
+IOSchedulingClass=idle
+
+[Install]
+WantedBy=multi-user.target
