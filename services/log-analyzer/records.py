@@ -119,10 +119,11 @@ def event(eid, source, seen, code, level=0, *, at=None, tenant="", site="", patr
 def gps_info(data):
     samples = {}
     for sample in (data.get("gps") or [])[:3]:
-        key = tag(sample.get("phase"), ("antes", "marca", "despues"))
+        key = tag(sample.get("phase"), ("antes", "marca", "despues", "antes_distante", "despues_distante"))
         if key:
+            limit = 60 if key.endswith("_distante") else 15
             samples[key] = compact({
-                "s": number(sample.get("dt"), -15, 15),
+                "s": number(sample.get("dt"), -limit, limit),
                 "llega_s": number(sample.get("arrived"), -3600, 86400),
                 "error_m": number(sample.get("precision"), 0, 5000),
                 "distancia_m": number(sample.get("distance"), 0, 21000000),
@@ -264,7 +265,14 @@ def logrow(source, raw):
             obj = json.loads(msg)
         except ValueError:
             pass
+    if not isinstance(obj, dict):
+        obj = {}
     label = tag(obj.get("event"), SYSTEM)
+    # La renovación ocurre antes de abrir el contexto del tenant. Solo este
+    # evento de AuthService identifica la empresa de la sesión ya verificada.
+    if (label == "guard_refresh_recovered" and d.get("context") == "AuthService"
+            and d.get("tenant_id") is None):
+        base["tenant"] = uid(obj.get("tenant_id"))
     severity = d.get("level")
     if not label and severity not in ("error", "fatal", "warn"):
         return None

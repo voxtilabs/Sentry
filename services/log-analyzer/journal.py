@@ -151,10 +151,13 @@ def store(conn, e):
       (id,source,seen,at,level,code,area,tenant,site,patrol,point,ref,version,details,pattern)
       VALUES(:id,:source,:seen,:at,:level,:code,:area,:tenant,:site,:patrol,:point,:ref,:version,:details,:pattern)
       ON CONFLICT(id) DO UPDATE SET
+        tenant=CASE WHEN events.tenant='' AND events.code='guard_refresh_recovered'
+                    THEN excluded.tenant ELSE events.tenant END,
         code=excluded.code,level=excluded.level,pattern=excluded.pattern,site=excluded.site,
         patrol=excluded.patrol,point=excluded.point,at=excluded.at,seen=excluded.seen,
         details=excluded.details,version=excluded.version
       WHERE events.details<>excluded.details OR events.code<>excluded.code OR events.site<>excluded.site
+         OR (events.code='guard_refresh_recovered' AND events.tenant='' AND excluded.tenant<>'')
          OR events.pattern IS NOT excluded.pattern OR events.point IS NOT excluded.point
          OR events.patrol<>excluded.patrol OR events.seen<>excluded.seen""", data)
 

@@ -104,9 +104,12 @@ SELECT json_build_object('src','scan','id',l.id,'tenant',l.tenant_id,'patrol',l.
   'precision_m',round(l.accuracy_m::numeric,1),'point',l.punto,'gps',d.muestras,
   'radius',coalesce(d.radio,nullif(current_setting('scl.radio'),'')))
 FROM lecturas l
--- Distancias relativas y tiempos. Las coordenadas no salen de PostgreSQL.
+-- La ventana de decisión sigue siendo de 15 segundos. Etiquetar por separado
+-- la muestra más próxima fuera de ella para diagnosticar huecos en la traza.
+-- Las coordenadas no salen de PostgreSQL.
 LEFT JOIN LATERAL (
-  SELECT json_agg(json_build_object('phase',z.fase,'dt',round(extract(epoch from z.t-l.scanned_at_device),2),
+  SELECT json_agg(json_build_object('phase',CASE WHEN abs(extract(epoch from z.t-l.scanned_at_device))>15
+           THEN z.fase||'_distante' ELSE z.fase END,'dt',round(extract(epoch from z.t-l.scanned_at_device),2),
            'arrived',round(extract(epoch from z.recibida-l.scanned_at_device),2),
            'precision',round(z.precision_m::numeric,1),
            'distance',round((12742000*asin(sqrt(least(1,
@@ -125,13 +128,13 @@ LEFT JOIN LATERAL (
       UNION ALL
       (SELECT 'antes',t.recorded_at_device,t.created_at,t.latitude,t.longitude,t.accuracy_m
        FROM patrol_tracks t WHERE t.tenant_id=l.tenant_id AND t.patrol_id=l.patrol_id AND t.guard_id=l.guard_id
-         AND t.recorded_at_device BETWEEN l.scanned_at_device - interval '15s' AND l.scanned_at_device
+         AND t.recorded_at_device BETWEEN l.scanned_at_device - interval '60s' AND l.scanned_at_device
          AND t.recorded_at_device>=l.started_at AND (l.closed_at IS NULL OR t.recorded_at_device<=l.closed_at)
        ORDER BY t.recorded_at_device DESC LIMIT 1)
       UNION ALL
       (SELECT 'despues',t.recorded_at_device,t.created_at,t.latitude,t.longitude,t.accuracy_m
        FROM patrol_tracks t WHERE t.tenant_id=l.tenant_id AND t.patrol_id=l.patrol_id AND t.guard_id=l.guard_id
-         AND t.recorded_at_device BETWEEN l.scanned_at_device AND l.scanned_at_device + interval '15s'
+         AND t.recorded_at_device BETWEEN l.scanned_at_device AND l.scanned_at_device + interval '60s'
          AND t.recorded_at_device>=l.started_at AND (l.closed_at IS NULL OR t.recorded_at_device<=l.closed_at)
        ORDER BY t.recorded_at_device LIMIT 1)
   ) z
