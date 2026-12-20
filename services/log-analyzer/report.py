@@ -81,6 +81,33 @@ def health(db, current):
             "cobertura": flags, "base_mib": round(db.execute("PRAGMA page_count").fetchone()[0] / 256, 2)}
 
 
+def gps_readout(gps):
+    """Describe las distancias de la ficha. Solo la API decide si se muestra la alerta."""
+    radius = gps.get("radio_configurado_m")
+    if not radius:
+        return "Falta el radio de referencia para comparar las mediciones."
+    before, after = gps.get("antes", {}), gps.get("despues", {})
+    # Las mediciones agregadas por SQL están redondeadas. Ni un tiempo igual
+    # al de la marca ni una distancia en el borde sirven para asegurar el cruce.
+    a = before.get("distancia_m") if (before.get("s") or 0) < 0 else None
+    b = after.get("distancia_m") if (after.get("s") or 0) > 0 else None
+    if a is None and b is None:
+        return "Faltan las dos muestras vecinas para contrastar el GPS."
+    if a is None or b is None:
+        return "Falta la muestra " + ("anterior" if a is None else "posterior") + " para contrastar el GPS."
+    mark = gps.get("marca", {}).get("distancia_m")
+    if mark is None or mark < radius:
+        return "La distancia de la marca no permite reproducir el aviso con el radio actual."
+    if radius in (a, b, mark):
+        return "Hay una medición redondeada en el límite del radio. Revisar la precisión."
+    if max(a, b) < radius:
+        return ("Las dos posiciones vecinas están dentro del radio. Es compatible con un salto aislado. "
+                "Comprobar también los márgenes de precisión, la velocidad y la firma NFC.")
+    if min(a, b) > radius:
+        return "Las dos posiciones vecinas están fuera del radio. Revisar la traza y la ubicación del punto."
+    return "Solo la posición " + ("anterior" if a < radius else "posterior") + " está dentro del radio."
+
+
 def describe(e):
     d, code = e["datos"], e["evento"]
     if code == "GuardScan.sin_acuse":
@@ -101,7 +128,7 @@ def describe(e):
     if code == "WebViewRendererKilled":
         return "Android terminó el proceso de renderizado del WebView. La causa requiere contraste."
     if code == "fuera_de_radio_gps":
-        return "NFC/QR aceptado con observación. Las medidas del entorno sirven para verificar un posible salto."
+        return "Marca aceptada con observación. " + gps_readout(d.get("gps", {}))
     if code in ("sin_fix_gps", "gps_impreciso"):
         return "Se aceptó la marca. La posición GPS faltaba o tenía precisión insuficiente."
     if code == "sync_rechazado":
@@ -209,13 +236,20 @@ def summarize(db, args, labels):
 
 def print_note(item):
     if "lectura" in item:
-        print(" ", item["lectura"])
+        prefix = "Lectura local de la última ficha" if "cantidad" in item else "Lectura local"
+        print(" ", prefix, "·", item["lectura"])
     ai = item.get("ia")
     if ai and ai.get("hipotesis"):
         print(f"  Hipótesis de Gemma ({ai['confianza']})", ai["hipotesis"])
         print("  Comprobar", ai["verificar"])
     elif ai:
-        print("  Gemma", ai["estado"])
+        reason = {"http_503_capacidad": "en espera por capacidad de Google",
+                  "http_503": "proveedor temporalmente no disponible",
+                  "http_429": "límite temporal del proveedor",
+                  "proyeccion_local": "solo local, campos sin aprobar para el envío",
+                  "tiempo_agotado": "pendiente de reintento por demora",
+                  "incompleta": "pendiente de una respuesta válida"}
+        print("  Gemma ·", reason.get(ai["estado"], ai["estado"]))
 
 
 def main():

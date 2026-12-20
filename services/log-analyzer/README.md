@@ -50,7 +50,10 @@ menos la hora del aviso en el teléfono. Un desfase de reloj altera esta diferen
 Una lectura aceptada con GPS fuera de radio conserva sus mediciones relativas. Las
 distancias se calculan con las coordenadas y reglas disponibles en el momento de la
 consulta. Una muestra antes y otra después ayudan a investigar un salto aislado.
-La decisión de interfaz sigue en la API. El bot desconoce qué vio la pantalla.
+Incluso si Google está en espera, la lectura local indica si ambas posiciones vecinas
+estaban dentro del radio, si faltaba una o si el desvío continuaba. Una medición
+simultánea o redondeada en el borde no basta para asegurar el cruce. La decisión de
+interfaz sigue en la API. El bot desconoce qué vio la pantalla.
 
 Para interpretar la ubicación se usa una única ronda activa en el momento del suceso,
 una marca próxima identificada o una jornada inequívoca. Se excluyen rondas vencidas
