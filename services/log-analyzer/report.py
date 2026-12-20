@@ -97,6 +97,7 @@ def resources(db, end, duration, series=False):
     """PSI por intervalos solapados y esperas PG solo en instantes de la petición."""
     start = end - min(MAX_DELAY, duration or 0)
     peaks, waits, intervals = {}, {}, []
+    fields = ("pg_wal_sync", "pg_wal_write", "pg_datafile")
     n, observed = 0, 0
     for row in db.execute("SELECT * FROM samples WHERE at BETWEEN ? AND ? ORDER BY at",
                           (start - PG_SKEW, end + MAX_SPAN)):
@@ -111,13 +112,21 @@ def resources(db, end, duration, series=False):
             n += 1
             item.update(fin=local(at), intervalo_ms=span, presion_ms=sample)
         if "pg_at" in data and start <= data["pg_at"] <= end:
-            for k in PG:
-                if k in data:
-                    waits[k] = max(waits.get(k, 0), data[k])
+            pg = {k: data[k] for k in PG if k in data}
+            # Algunas versiones nombran las esperas WAL de otra forma. Si la
+            # suma no explica el total, un cero de subtipo no prueba ausencia.
+            unknown = pg.get("pg_io", 0) - sum(pg.get(k, 0) for k in fields)
+            if unknown > 0:
+                pg["pg_io_sin_desglose"] = unknown
+                pg = {k: v for k, v in pg.items() if k not in fields or v}
+            for k, v in pg.items():
+                waits[k] = max(waits.get(k, 0), v)
             observed += 1
-            item.update(hora_pg=local(data["pg_at"]), pg={k: data[k] for k in PG if k in data})
+            item.update(hora_pg=local(data["pg_at"]), pg=pg)
         if item and series:
             intervals.append(item)
+    if waits.get("pg_io_sin_desglose"):
+        waits = {k: v for k, v in waits.items() if k not in fields or v}
     info = {"intervalos": n, "presion_max_pct": peaks, "instantes_pg": observed, "maximo_pg": waits}
     if intervals:
         info["detalle"] = intervals

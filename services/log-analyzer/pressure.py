@@ -28,8 +28,8 @@ QUERY = b"""SELECT floor(extract(epoch FROM statement_timestamp()) * 1000)::bigi
  count(*) FILTER (WHERE wait_event_type='IO'),
  count(*) FILTER (WHERE xact_start < statement_timestamp() - interval '2 seconds'),
  count(*) FILTER (WHERE wait_event_type='IO' AND xact_start < statement_timestamp() - interval '2 seconds'),
- count(*) FILTER (WHERE wait_event_type='IO' AND wait_event='WALSync'),
- count(*) FILTER (WHERE wait_event_type='IO' AND wait_event='WALWrite'),
+ count(*) FILTER (WHERE wait_event_type='IO' AND lower(wait_event)='walsync'),
+ count(*) FILTER (WHERE wait_event_type='IO' AND lower(wait_event)='walwrite'),
  count(*) FILTER (WHERE wait_event_type='IO' AND wait_event LIKE 'DataFile%')
  FROM pg_catalog.pg_stat_activity
  WHERE pid<>pg_backend_pid() AND usename=current_user AND datname=current_database()

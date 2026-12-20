@@ -642,3 +642,26 @@ class LogTest(unittest.TestCase):
         r = report.resources(self.db, t+100, 200, series=True)
         self.assertEqual(r["maximo_pg"]["pg_io"], 1)
         self.assertNotIn("pg_wal_sync", r["maximo_pg"])
+
+    def test_pg17_wait_event_capitalization_preserves_wal_detail(self):
+        # Ejecutar los filtros reales en una tabla transitoria de recuentos.
+        fields = [clause.strip().rstrip(",") for clause in feed.pressure.QUERY.decode().splitlines()
+                  if "'wal" in clause.lower()]
+        self.assertEqual(len(fields), 2)
+        for values in (("WalSync", "WalWrite"), ("WALSync", "WALWrite")):
+            query = """WITH waits(wait_event_type,wait_event) AS
+                (VALUES ('IO', ?),('IO', ?),('IO', ?),('LWLock','WALWrite'),('IO','WalInitSync'))
+                SELECT """ + ", ".join(fields) + " FROM waits"
+            self.assertEqual(tuple(self.db.execute(query, (*values, values[0])).fetchone()), (2, 1))
+
+    def test_unclassified_io_remains_visible_without_false_exclusions(self):
+        t = journal.now()
+        pg = dict.fromkeys(feed.pressure.PG, 0)
+        self.capture(t-1500, pg_at=t-1500, **pg)
+        self.capture(t-1000, pg_at=t-1000, **{**pg, "pg_io": 1})
+        self.capture(t, pg_at=t, **{**pg, "pg_io": 2, "pg_wal_sync": 2})
+        r = report.resources(self.db, t+100, 2000, series=True)
+        self.assertEqual(r["maximo_pg"]["pg_io_sin_desglose"], 1)
+        self.assertNotIn("pg_wal_write", r["maximo_pg"])
+        self.assertNotIn("pg_wal_sync", r["detalle"][1]["pg"])
+        self.assertEqual(r["maximo_pg"]["pg_wal_sync"], 2)
