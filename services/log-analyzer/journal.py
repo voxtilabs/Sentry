@@ -7,6 +7,7 @@ from zoneinfo import ZoneInfo
 
 from pressure import MAX_SPAN, PG, PSI
 from records import compact, digest, event, number, SERVICES, tag, when
+import storage
 
 DIR = Path("/var/lib/sentrycore-log-analyzer")
 DB = DIR / "registro.sqlite3"
@@ -37,6 +38,8 @@ CREATE INDEX IF NOT EXISTS by_pattern ON events(pattern);
 CREATE INDEX IF NOT EXISTS by_ref ON events(ref);
 CREATE INDEX IF NOT EXISTS by_api_incident ON events(seen) WHERE source='api' AND level>0;
 CREATE TABLE IF NOT EXISTS samples (at INTEGER PRIMARY KEY, span INTEGER NOT NULL, metrics TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS redis_marks (at INTEGER NOT NULL, kind TEXT NOT NULL, PRIMARY KEY(at,kind))
+  WITHOUT ROWID;
 CREATE TABLE IF NOT EXISTS budget (at INTEGER PRIMARY KEY, outcome TEXT, tokens INTEGER);
 """
 
@@ -92,7 +95,7 @@ def projection(e):
     d = e["details"]
     data = dict(senal=e["code"], origen=e["source"], operacion=e["area"])
     for key in ("fatal", "http", "metodo", "motivo", "clase", "detalle", "observaciones",
-                "sqlstate", "operacion", "estado", "oom"):
+                "sqlstate", "operacion", "estado", "oom", "aof_lento", "espera_wal"):
         if key in d:
             data[key] = d[key]
     for key in ("demora_ms", "ms", "espera_bd_ms", "transaccion_ms"):
@@ -158,6 +161,14 @@ def store(conn, e):
 def retention(conn):
     # También se limita el volumen. Al alcanzar la reserva se descarta primero el tráfico sano.
     cutoff = now() - KEEP
+    conn.execute("DELETE FROM redis_marks WHERE at<?", (cutoff,))
+    conn.execute("""DELETE FROM redis_marks WHERE (at,kind) IN
+       (SELECT at,kind FROM redis_marks ORDER BY at DESC LIMIT -1 OFFSET 24000)""")
+    # Las fuentes llegan por separado y en cualquier orden después de un reinicio.
+    # Recalcular solo dentro de la ventana de recuperación de Docker.
+    _, correlated = storage.analysis(conn, now() - 2*DAY, now())
+    for signal in correlated:
+        store(conn, signal)
     conn.execute("DELETE FROM events WHERE seen<?", (cutoff,))
     n = conn.execute("SELECT count(*) FROM events").fetchone()[0]
     pages = conn.execute("PRAGMA page_count").fetchone()[0] - conn.execute("PRAGMA freelist_count").fetchone()[0]
@@ -204,7 +215,7 @@ def control(conn, msg):
             sample(conn, msg)
         return
     if action == "heartbeat":
-        state(conn, "feed", {s: msg.get(s) is True for s in ("api", "web")})
+        state(conn, "feed", {s: msg.get(s) is True for s in ("api", "web", "redis")})
         return
     if action == "read_ok":
         state(conn, "db", {"rows": number(msg.get("rows")), "seconds": number(msg.get("seconds")),

@@ -8,7 +8,7 @@ import time
 
 PERIOD = 5
 MAX_SPAN = PERIOD * 4000
-GROUPS = ("host", "api", "postgres")
+GROUPS = ("host", "api", "postgres", "redis")
 RESOURCES = {"io": "io", "memory": "memoria", "cpu": "cpu"}
 PSI = tuple(f"{k}_{group}_ms" for group in GROUPS for k in RESOURCES.values())
 PG = ("pg_activas", "pg_tx_inactivas", "pg_bloqueos", "pg_lwlock", "pg_io", "pg_tx_2s",

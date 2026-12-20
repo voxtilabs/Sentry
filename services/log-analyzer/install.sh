@@ -20,7 +20,7 @@ install -d -m 0755 "$src"
 install -d -m 0700 "$cfg"
 printf 'SC_PROJECT=%s\n' "$project" > "$cfg/source.env"
 chmod 0600 "$cfg/source.env"
-install -m 0644 feed.py pressure.py records.py journal.py ingest.py gemma.py snapshot.sql "$src/"
+install -m 0644 feed.py pressure.py storage.py records.py journal.py ingest.py gemma.py snapshot.sql "$src/"
 install -m 0755 gemma-from-dokploy.sh "$src/"
 install -m 0644 sentrycore-log-analyzer.socket sentrycore-{log-feed,log-analyzer,gemma}.service /etc/systemd/system/
 install -m 0755 report.py "$src/"

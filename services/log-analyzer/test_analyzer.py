@@ -665,3 +665,75 @@ class LogTest(unittest.TestCase):
         self.assertNotIn("pg_wal_write", r["maximo_pg"])
         self.assertNotIn("pg_wal_sync", r["detalle"][1]["pg"])
         self.assertEqual(r["maximo_pg"]["pg_wal_sync"], 2)
+
+    def redis_mark(self, offset, message, at=None):
+        when = stamp(offset) if at is None else at
+        line = f"redis {when} 1:M 20 Dec 2026 04:23:10.202 * {message}"
+        ingest.record(self.db, line.encode())
+
+    def test_redis_only_keeps_safe_markers_and_pairs_success(self):
+        for name in ("secret-key", "GET", "user@invalid.test", "Background saving started by pid 5 nombre"):
+            self.redis_mark(-6000, name)
+        self.assertEqual(self.count("redis_marks"), 0)
+        self.redis_mark(-5100, "Background saving started by pid 10")
+        self.redis_mark(-4800, "Asynchronous AOF fsync is taking too long. mensaje ajeno")
+        self.redis_mark(-2100, "Background saving terminated with success")
+        self.assertEqual(self.count("redis_marks"), 3)
+        self.assertFalse(any("mensaje" in repr(tuple(t)) for t in self.db.execute("select * from redis_marks")))
+        self.assertEqual(self.count("cases"), 0)
+        h = report.health(self.db, journal.now())["redis_24h"]
+        self.assertEqual((h["copias"], h["coincidentes"]), (1, 0))
+
+    def test_storage_correlation_respects_completion_timing_and_scope(self):
+        req = self.api(duration_ms=6100)
+        self.add(req)
+        self.redis_mark(-8200, "Background saving started by pid 42")
+        self.redis_mark(-3500, "Asynchronous AOF fsync is taking too long (disk is busy?).")
+        journal.retention(self.db)
+        self.assertNotIn("copia_redis", self.entries()[0]["recursos"])
+        self.redis_mark(-1200, "Background saving terminated with success")
+        pg = {**dict.fromkeys(feed.pressure.PG, 0), "pg_activas": 1, "pg_wal_sync": 1, "pg_io": 1}
+        self.capture(req["seen"]-4000, pg_at=req["seen"]-3999, **pg)
+        self.add(self.api(duration_ms=7200, tenant_id=uid()), self.api(duration_ms=5))
+        for _ in range(3):
+            journal.retention(self.db)
+        group, = self.entries(codigo="copia_redis_con_demora")
+        self.assertEqual(group["datos"]["peticiones_lentas"], 2)
+        self.assertTrue(group["datos"]["espera_wal"])
+        self.assertTrue(group["datos"]["aof_lento"])
+        self.assertNotIn("ronda", group)
+        rows = self.entries(ficha=req["id"][:12])
+        self.assertEqual(len(rows), 2)
+        single, = [r for r in rows if r["ficha"] == req["id"][:12]]
+        self.assertEqual(single["recursos"]["copia_redis"]["avisos_aof"], 1)
+        self.assertEqual(len(self.entries(empresa="Prueba")), 2)
+        projection = self.db.execute("SELECT evidence FROM cases WHERE evidence LIKE '%copia_redis_con_demora%'").fetchone()[0]
+        self.assertTrue(gemma.approved(json.loads(projection)))
+        self.assertNotIn("inicio", projection)
+        self.assertNotIn(self.tenant, projection)
+        self.assertNotIn("7200", projection)
+
+    def test_no_false_redis_overlap_on_clock_gap_or_failed_save(self):
+        self.redis_mark(-420000, "Background saving started by pid 1")
+        self.redis_mark(-4000, "Background saving terminated with success")
+        self.redis_mark(-3000, "Background saving started by pid 2")
+        self.redis_mark(-2000, "Background saving error")
+        self.redis_mark(-1000, "Background saving terminated with success")
+        self.add(self.api(duration_ms=4400))
+        journal.retention(self.db)
+        self.assertEqual(len(self.entries(codigo="copia_redis_fallida")), 1)
+        self.assertEqual(len(self.entries(codigo="copia_redis_con_demora")), 0)
+        self.assertEqual(report.health(self.db, journal.now())["redis_24h"]["copias"], 0)
+
+    def test_backfill_replays_without_duplicate_cycles(self):
+        a, b = stamp(-24000), stamp(-10000)
+        for _ in range(2):
+            self.redis_mark(0, "Background saving started by pid 500", a)
+            self.redis_mark(0, "Background saving terminated with success", b)
+        self.add(self.api(duration_ms=6000))
+        self.assertEqual(self.count("redis_marks"), 2)
+        journal.retention(self.db)
+        self.assertNotIn("copia_redis", self.entries()[0]["recursos"])
+        with patch("journal.now", return_value=journal.now()+journal.KEEP+3000):
+            journal.retention(self.db)
+        self.assertEqual(self.count("redis_marks"), 0)

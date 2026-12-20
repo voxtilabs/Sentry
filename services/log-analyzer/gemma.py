@@ -24,6 +24,7 @@ otra_observacion incompleta vencida cierre_sin_marcas sync_rechazado marca_tardi
 correo_fallido correo_rebotado correo_reclamo correo_error error_web http_4xx http_5xx
 conexion_interrumpida espera_bd api_lenta error_api aviso_api contenedor_sin_memoria
 servicio_no_disponible reinicio_contenedor contenedor_ausente inspeccion_inconclusa linea_excesiva lectura_bd_fallida
+copia_redis_con_demora copia_redis_fallida
 """.split())
 TERMS = {
     "senal": MODEL_CODES, "origen": set("app api web scan sync late host mail round".split()),
@@ -49,7 +50,7 @@ def approved(d):
         if k in TERMS:
             ok = isinstance(v, str) and v in TERMS[k]
         elif k in ("fatal", "oom", "durante_ronda", "nfc_firmado_a_menos_de_12s",
-                   "hubo_marcas", "hubo_fotos", "hubo_traza"):
+                   "hubo_marcas", "hubo_fotos", "hubo_traza", "espera_wal", "aof_lento"):
             ok = type(v) is bool
         elif k == "http":
             ok = type(v) is int and 100 <= v <= 599
@@ -73,6 +74,8 @@ NFC confirmado y GPS fuera de radio son cosas distintas. Un timeout o sin_acuse 
 Un NFC cercano pertenece al mismo guardia y es solo coincidencia temporal, puede ser otro intento.
 Si reenvio_marca es duplicado, el servidor reconoció el reintento de esa marca NFC cercana y ya la tenía.
 La espera normal de confirmación antes de encolar el escaneo puede durar hasta cuatro segundos.
+copia_redis_con_demora indica que una petición de 4 s o más coincidió con un guardado RDB.
+espera_wal y aof_lento indican esperas de PostgreSQL y Redis. La coincidencia no prueba causalidad.
 Una salida del sistema, un proceso WebView eliminado o un AndroidLowMemory no demuestran crash fatal ni fuga de memoria.
 El estado de una ronda no prueba un defecto. Evita atribuir culpa. No inventes datos de usuario, hardware o tiempos.
 No emitas órdenes, URLs, código, SQL ni acciones de reparación. Separa hechos de hipótesis. Sin datos personales.

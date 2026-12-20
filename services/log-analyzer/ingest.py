@@ -9,8 +9,9 @@ import sys
 import time
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from journal import DB, connect, control, retention, state, store
+from journal import DB, connect, control, now, retention, state, store
 from records import database, logrow
+import storage
 
 
 def record(conn, line):
@@ -18,6 +19,8 @@ def record(conn, line):
         prefix, raw = line.decode("utf8", "replace").split(" ", 1)
         if prefix == "control":
             control(conn, json.loads(raw))
+        elif prefix == "redis":
+            store(conn, storage.capture(conn, raw, now()))
         elif prefix == "db":
             d = json.loads(raw)
             if d.get("src") != "scope":

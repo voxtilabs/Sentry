@@ -20,7 +20,7 @@ SOCKET = "/run/sentrycore-log-analyzer.sock"
 SNAPSHOT = Path(__file__).with_name("snapshot.sql").read_bytes()
 DOCKER = "/usr/bin/docker"
 SERVICES = ("api", "web", "postgres", "redis")
-STREAMS = ("api", "web")
+STREAMS = ("api", "web", "redis")
 MAX_LINE = 16384
 LOOKBACK = 48 * 3600
 INTERVAL = 45
@@ -142,7 +142,7 @@ def inspect(conn):
         fields = row.split("|")
         if len(fields) == 7 and fields[0] in names:
             name = names[fields[0]]
-            if name in ("api", "postgres") and fields[1] == "running":
+            if name in ("api", "postgres", "redis") and fields[1] == "running":
                 running[name] = fields[-1]
             seen.add(name)
             control(conn, source=name, state="status", values=fields[1:])
@@ -151,8 +151,7 @@ def inspect(conn):
         missing = any(b"no such" in line.lower() and container(name).encode() in line
                       for line in p.stderr.splitlines())
         control(conn, source=name, state="missing" if missing else "inspect_failed")
-    control(conn, source="feed", state="heartbeat",
-            api=streams["api"], web=streams["web"])
+    control(conn, source="feed", state="heartbeat", **streams)
     identities = running
     return running.get("api")
 
