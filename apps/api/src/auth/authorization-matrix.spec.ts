@@ -227,6 +227,7 @@ const ENDPOINT_AUTHORIZATION: readonly EndpointAuthorization[] = [
   ),
   secured(GuardController, 'start', ['patrols:execute'], ['GUARDIA'], true),
   secured(GuardController, 'scan', ['patrols:execute'], ['GUARDIA'], true),
+  secured(GuardController, 'scanGpsContext', ['patrols:execute'], ['GUARDIA'], true),
   secured(GuardController, 'listEvents', ['patrols:execute'], ['GUARDIA'], true),
   secured(GuardController, 'reportEvent', ['patrols:execute'], ['GUARDIA'], true),
   secured(GuardController, 'startShift', ['patrols:execute'], ['GUARDIA'], true),

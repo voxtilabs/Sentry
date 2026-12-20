@@ -18,6 +18,7 @@ import type { ReportEventDto } from './dto/report-event.dto';
 import type { ShiftMarkDto } from './dto/shift-mark.dto';
 import { DeviceSignatureService } from './device-signature.service';
 import { dispositivoDuplicado, velocidadImposible } from './anomalias-de-secuencia';
+import { saltoGpsAislado, SQL_CONTEXTO_GPS, type ContextoGps } from './contexto-gps-escaneo';
 import { rondaVencida } from './patrol-expiry';
 import { filasDe } from '../consent/sql-result';
 import {
@@ -62,6 +63,7 @@ interface PatrolRow {
     /** Primer escaneo aceptado del punto en esta ronda; null = pendiente. */
     scannedAt: string | null;
     scanAnomalies?: ScanAnomaly[] | null;
+    gpsScanId?: string | null;
   }>;
 }
 
@@ -150,7 +152,8 @@ export const CONSULTA_HOME = `
                 -- reconstruir la ronda tras una recarga sin fiarse solo del
                 -- almacenamiento local del telefono.
                 'scannedAt', primera.fecha,
-                'scanAnomalies', primera.anomalies
+                'scanAnomalies', primera.anomalies,
+                'gpsScanId', primera.gps_scan_id
               )
               ORDER BY rc.position
             ) FILTER (WHERE c.id IS NOT NULL),
@@ -166,7 +169,9 @@ export const CONSULTA_HOME = `
         LEFT JOIN checkpoints c
           ON c.tenant_id = rc.tenant_id AND c.id = rc.checkpoint_id
         LEFT JOIN LATERAL (
-          SELECT COALESCE(sc.scanned_at_device, sc.scanned_at_server) AS fecha, sc.anomalies
+          SELECT COALESCE(sc.scanned_at_device, sc.scanned_at_server) AS fecha, sc.anomalies,
+                 CASE WHEN sc.method='nfc' AND sc.anomalies='["fuera_de_radio_gps"]'::jsonb
+                      THEN sc.id END AS gps_scan_id
           FROM scans sc
           WHERE sc.tenant_id = p.tenant_id AND sc.patrol_id = p.id
             AND sc.checkpoint_id = c.id AND (sc.guard_id = p.guard_id OR sc.guard_id IS NULL)
@@ -280,6 +285,20 @@ export class GuardService {
     if (missing.length) throw new ConflictException('Completa y envía las tareas de la ronda antes de terminar.');
     await this.tenantContext.manager.query('UPDATE patrols SET guard_flow_completed=true WHERE id=$1',[patrolId]);
     return { completed: true };
+  }
+
+  async scanGpsContext(patrolId: string, scanId: string, guardId: string, siteId?: string) {
+    const [contexto] = await this.tenantContext.manager.query<ContextoGps[]>(SQL_CONTEXTO_GPS,
+      [patrolId, scanId, guardId, this.tenantContext.guardSiteId ?? siteId ?? null]);
+    // Ninguna coordenada ni dato de terceros sale de esta consulta. Una marca
+    // ajena o no apta no permite silenciar una observación.
+    if (!contexto) return { scanId, isolatedJump: false };
+    const reglas = await this.rules.effective({ siteId: contexto.site_id, checkpointId: contexto.checkpoint_id });
+    // La traza viaja aparte del NFC. Un lote puede estar aún en tránsito.
+    if (reglas.gpsTrackingEnabled && (!contexto.antes || !contexto.despues)) {
+      return { scanId, isolatedJump: false, waitingForTrack: true };
+    }
+    return { scanId, isolatedJump: saltoGpsAislado(contexto, reglas) };
   }
 
   async getHome(guardId: string, siteId?: string) {

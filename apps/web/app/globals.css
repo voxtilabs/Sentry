@@ -1737,6 +1737,10 @@ html:has(.guardia-nav-inferior) { scroll-padding-bottom: calc(7.5rem + env(safe-
   .dashboard-shell[data-role="GUARDIA"] .topbar-actions { margin-inline-start: auto; }
 }
 @media (max-width: 355px) {
+  .dashboard-shell[data-role="GUARDIA"] .guardia-punto-cuerpo strong {
+    font-size: .95rem;
+    letter-spacing: -.02em;
+  }
   .dashboard-shell[data-role="GUARDIA"]:has(.guardia-nav-inferior) .guardia-ronda > .guardia-boton-escanear {
     font-size: .94rem;
   }

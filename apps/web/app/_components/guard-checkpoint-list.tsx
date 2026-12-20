@@ -1,6 +1,7 @@
 'use client';
 
 import { useEffect, useRef } from 'react';
+import { idGpsRevisable } from './guard-gps-context';
 import {
   BOTON_QR_PRINCIPAL,
   BOTON_QR_RESPALDO,
@@ -43,6 +44,7 @@ export type FaseEscaneo = 'inactivo' | 'escaneando' | 'escaneando-qr' | 'enviand
 export function GuardCheckpointList({
   puntos,
   registros,
+  gpsSinAviso,
   siguiente,
   fase,
   opciones,
@@ -61,6 +63,7 @@ export function GuardCheckpointList({
 }: {
   puntos: readonly PuntoRuta[];
   registros: EstadoRonda['puntos'];
+  gpsSinAviso?: ReadonlySet<string>;
   /** Capturas persistidas que esperan el envío al terminar la ronda. */
   fotosGuardadas?: ReadonlySet<string>;
   siguiente: PuntoRuta | undefined;
@@ -130,7 +133,7 @@ export function GuardCheckpointList({
           <p className="guardia-progreso">
             Punto {siguiente?.position ?? total} de {total}
           </p>
-          <h2 className="guardia-destino" id="guardia-destino" data-largo={siguiente?.name.split(/\s+/).some(palabra => palabra.length > 11)}>
+          <h2 className="guardia-destino" id="guardia-destino" data-largo={siguiente?.name.split(/\s+/).some(palabra => palabra.length >= 9)}>
             {siguiente ? siguiente.name : esperandoFoto || esperandoTareas ? 'Completa la evidencia del último punto' : 'Ronda completa'}
           </h2>
         </>
@@ -249,6 +252,7 @@ export function GuardCheckpointList({
             key={punto.id}
             punto={punto}
             registro={registros[punto.id]}
+            gpsSinAviso={gpsSinAviso}
             esSiguiente={punto.id === siguiente?.id}
             saltado={saltados.includes(punto.id) && registros[punto.id] === undefined}
             exigeFoto={puntoExigeFoto(punto, politicaFoto)}
@@ -263,6 +267,7 @@ export function GuardCheckpointList({
 function Punto({
   punto,
   registro,
+  gpsSinAviso,
   esSiguiente,
   saltado,
   exigeFoto,
@@ -270,12 +275,15 @@ function Punto({
 }: {
   punto: PuntoRuta;
   registro: RegistroPunto | undefined;
+  gpsSinAviso?: ReadonlySet<string>;
   esSiguiente: boolean;
   saltado: boolean;
   exigeFoto: boolean;
   fotoGuardada: boolean;
 }) {
-  const gpsIncierto = registro?.confirmado && registro.estado === 'con_anomalia' && soloGpsIncierto(registro.anomalias);
+  const idGps = idGpsRevisable(registro);
+  const gpsIncierto = registro?.confirmado && registro.estado === 'con_anomalia' &&
+    (soloGpsIncierto(registro.anomalias) || (idGps && gpsSinAviso?.has(idGps)));
   const estado = gpsIncierto ? 'escaneado' : registro?.estado ?? 'pendiente';
   // La deuda es la que quedó escrita al escanear, no la que se calcula ahora: un
   // recinto que abrió mientras tanto no borra una evidencia que faltó.

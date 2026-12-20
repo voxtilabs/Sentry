@@ -31,6 +31,7 @@ import { incidenciaRonda, pasoRonda } from './guard-scan-trace';
 import { GuardTareasPunto } from './guard-tareas-punto';
 import { useRecuperarTareasGuardadas } from './guard-tareas-recuperacion';
 import { useTrazaEnVivo } from './use-guard-traza';
+import { anuncioDeMarca, textoDeAnuncio, useGpsSinAviso, type AnuncioGuardia } from './guard-gps-context';
 import { alConfirmarMarcas, anticiparFotosDeTarea, sincronizarTareasGuardadas } from './guard-tareas-flujo';
 import {
   cargarEstadoTareas,
@@ -61,7 +62,6 @@ import {
   restaurarCierreServidor,
   registrarCierre,
   registrarEscaneo,
-  soloGpsIncierto,
   registrarNovedad,
   registroRepetido,
   sePuedeSaltar,
@@ -339,7 +339,8 @@ function Ronda({
     leerJson<string[]>(`${CLAVE_SALTADOS}:${patrol.id}`, []),
   );
   const [fase, setFase] = useState<FaseEscaneo>('inactivo');
-  const [anuncio, setAnuncio] = useState('');
+  const [anuncio, setAnuncio] = useState<AnuncioGuardia>('');
+  const gpsSinAviso = useGpsSinAviso(apiUrl, estado);
   const [errorEscaneo, setErrorEscaneo] = useState<string>();
   const [enviandoNovedad, setEnviandoNovedad] = useState(false);
   const [mensajeNovedad, setMensajeNovedad] = useState<string>();
@@ -633,8 +634,10 @@ function Ronda({
           anuncioPendiente.current = null;
           const punto = puntos.find(p => p.id === (acuse.checkpointId ?? locales.get(acuse.clientId)));
           // Se conserva el aviso de foto o tarea si el guardia ya siguió adelante.
-          const observacion = acuse.anomalies?.length && !soloGpsIncierto(acuse.anomalies) ? ' con observación' : '';
-          const confirmado = acuse.status !== 'rechazado' && punto ? `${nombreDelPunto(punto.name)} registrado${observacion}.` : '';
+          const marca = punto && rondaActual.current?.puntos[punto.id];
+          const confirmado = acuse.status !== 'rechazado' && punto
+            ? anuncioDeMarca(`${nombreDelPunto(punto.name)} registrado`, '.', acuse.anomalies ?? [],
+              marca?.clientScanId === acuse.clientId ? marca : undefined) : '';
           setAnuncio(actual => actual === pendiente.texto ? confirmado : actual);
         }
         const actualizarDesdeServidor = veredictos.some(v => !v.lectura && v.status !== 'rechazado' && v.checkpointId &&
@@ -968,7 +971,10 @@ function Ronda({
 
     ofrecerTareasDelPunto(evidencia);
 
-    const conObservacion = respuesta.anomalies.length && !soloGpsIncierto(respuesta.anomalies) ? ' con observación' : '';
+    const registrarAnuncio = (fin: string) => anuncioDeMarca(
+      `${nombreDelPunto(respuesta.checkpoint.name)} registrado${esQr ? ' por QR' : ''}`, fin,
+      respuesta.anomalies, rondaActual.current?.puntos[respuesta.checkpoint.id],
+    );
     // "por QR" se dice en voz alta: el guardia camina y no mira la pantalla, y
     // esta es la única forma de que se entere de que quedó marcado como respaldo.
     //
@@ -981,8 +987,7 @@ function Ronda({
           `${respuesta.firstScannedAt && Number.isFinite(Date.parse(respuesta.firstScannedAt))
             ? ` a las ${hora.format(new Date(respuesta.firstScannedAt))}` : ''}. ` +
           'Para el informe vale la primera marca.'
-        : `${nombreDelPunto(respuesta.checkpoint.name)} registrado${esQr ? ' por QR' : ''}${conObservacion}. ` +
-          `${respuesta.progress.scanned} de ${respuesta.progress.expected}.`,
+        : registrarAnuncio(`. ${respuesta.progress.scanned} de ${respuesta.progress.expected}.`),
     );
     const tieneFoto = original?.fotoSubida || fotosGuardadas.has(evidencia.clientScanId) ||
       (respuesta.alreadyScanned && anterior && (anterior.fotoSubida || fotosGuardadas.has(anterior.clientScanId)));
@@ -993,8 +998,7 @@ function Ronda({
       // puntos que exigen foto, que son los que más importan.
       pedirFotoDelPunto(
         evidencia,
-        `${nombreDelPunto(respuesta.checkpoint.name)} registrado${esQr ? ' por QR' : ''}${conObservacion}. ` +
-          'Ahora fotografía el acceso.',
+        registrarAnuncio('. Ahora fotografía el acceso.'),
       );
       return;
     }
@@ -1020,7 +1024,7 @@ function Ronda({
     volverAlInicio({ top: 0, behavior: 'smooth' });
   }
 
-  function pedirFotoDelPunto(pendiente: FotoDePunto, anuncioPropio?: string) {
+  function pedirFotoDelPunto(pendiente: FotoDePunto, anuncioPropio?: AnuncioGuardia) {
     setAvisoFotoPunto(undefined);
     setFotoPuntoGuardada(false);
     setFotoDePunto(pendiente);
@@ -1332,7 +1336,8 @@ function Ronda({
       {vistaVisible === 'ronda' ? (
         <>
           <GuardCheckpointList
-            anuncio={anuncio}
+            anuncio={textoDeAnuncio(anuncio, gpsSinAviso)}
+            gpsSinAviso={gpsSinAviso}
             fase={fase}
             onCancelar={fase === 'escaneando-qr' ? puente.cancelarEscaneoQr : puente.cancelarEscaneo}
             onEscanear={() => void marcarPunto('nfc')}
