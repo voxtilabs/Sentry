@@ -431,3 +431,12 @@ class LogTest(unittest.TestCase):
         self.assertNotIn("espera_envio_decimas", small)
         self.add(valid)
         self.assertIn("ya tenía", self.entries()[0]["lectura"])
+
+    def test_duplicate_is_context_and_has_the_point_of_the_scan(self):
+        self.add(self.row(), self.row(src="sync", id=uid(), attempts=2, code="duplicado", detail="scan"))
+        self.assertEqual(self.entries(todos=False), [])
+        synced, = self.entries(codigo="sync_duplicado")
+        self.assertEqual(synced["punto"], 1)
+        self.assertFalse(synced["punto_temporal"])
+        self.assertEqual(synced["datos"]["intentos"], 2)
+        self.assertIn("reenvío", synced["lectura"])

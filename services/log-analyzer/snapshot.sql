@@ -152,6 +152,7 @@ UNION ALL
 SELECT json_build_object('src','sync','id',o.id,'tenant',o.tenant_id,'at',o.queued_at_device,
   'seen',o.synced_at_server,'code',o.status,'detail',o.kind,'attempts',o.attempts,
   'site',p.site_id,'patrol',p.id,
+  'point',array_position(ARRAY(SELECT jsonb_array_elements_text(p.expected_checkpoint_ids)),s.checkpoint_id::text),
   'reason',CASE WHEN o.status<>'rechazado' THEN NULL
     WHEN o.reason ~* 'sesi[oó]n|credencial' THEN 'sesion'
     WHEN o.reason ~* 'etiqueta|punto|nfc' THEN 'punto'
@@ -159,7 +160,8 @@ SELECT json_build_object('src','sync','id',o.id,'tenant',o.tenant_id,'at',o.queu
     WHEN o.reason ~* 'permiso|autoriz' THEN 'permiso'
     ELSE 'otro' END)
 FROM limites l JOIN sync_operations o ON o.tenant_id=l.empresa AND o.synced_at_server>=l.desde
-LEFT JOIN scans s ON o.kind='scan' AND s.tenant_id=o.tenant_id AND s.id=o.server_id AND s.guard_id=o.guard_id
+LEFT JOIN scans s ON o.kind='scan' AND s.tenant_id=o.tenant_id AND s.id=o.server_id
+  AND s.guard_id=o.guard_id AND s.client_scan_id=o.client_id
 LEFT JOIN patrols p ON p.tenant_id=s.tenant_id AND p.id=s.patrol_id
 UNION ALL
 SELECT json_build_object('src','late','id',s.id,'tenant',s.tenant_id,'site',p.site_id,'patrol',p.id,

@@ -85,7 +85,9 @@ def describe(e):
     d, code = e["datos"], e["evento"]
     if code == "GuardScan.sin_acuse":
         if d.get("reenvio_marca") == "duplicado":
-            return ("El servidor ya tenía la marca NFC cercana al recibir su reintento. "
+            tenths = d.get("espera_envio_decimas")
+            wait = f"El aviso apareció tras {tenths // 10},{tenths % 10} s de espera. " if type(tenths) is int else ""
+            return (wait + "El servidor ya tenía la marca NFC cercana al recibir su reintento. "
                     "El vínculo con el aviso es temporal.")
         if d.get("nfc_cercano_s") is not None:
             return "Faltó la confirmación. Hay un NFC firmado cercano, que podría ser otro intento."
@@ -104,6 +106,8 @@ def describe(e):
         return "Se aceptó la marca. La posición GPS faltaba o tenía precisión insuficiente."
     if code == "sync_rechazado":
         return "La operación sincronizada fue rechazada. Verificar si hubo un reintento válido."
+    if code == "sync_duplicado":
+        return "El servidor reconoció el reenvío de una operación que ya estaba registrada."
     if code in ("vencida", "incompleta", "cierre_sin_marcas"):
         return "Resultado de la ronda. No permite atribuir por sí solo un fallo técnico."
     return ""
@@ -255,8 +259,11 @@ def main():
         return
     h = health(db, now())
     print(f"SentryCore  ·  Santiago  ·  Captura {h['captura']}  ·  IA {h['ia']}")
-    kind = "grupos" if args.resumen else "registros"
-    print(f"{sum(counts.values())} señales  ·  Se muestran {len(shown)} {kind}. Varias pueden corresponder a un intento.")
+    noun = "grupo" if args.resumen else "registro"
+    size, total = len(shown), sum(counts.values())
+    print(f"{total} {'señal' if total == 1 else 'señales'}  ·  {size} {noun}{'' if size == 1 else 's'} en pantalla")
+    if total > 1:
+        print("Varias señales pueden corresponder a un intento.")
     print("  ".join(f"{k} ×{v}" for k, v in counts.most_common()))
     for item in shown:
         print()
