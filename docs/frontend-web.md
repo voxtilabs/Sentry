@@ -356,7 +356,16 @@ obligatorio y **no debe tener un valor por defecto**: escribirlo es el punto.
 ```
 GET /dashboard/tenant     tenant:dashboard:read   ← ADMIN y SUPERVISOR
 GET /guard/home           patrols:execute         ← solo GUARDIA (móvil)
+GET /guard/patrols/:patrolId/scans/:scanId/gps-context   patrols:execute
 ```
+
+El guardia ve la confirmación del NFC de inmediato. Si la única observación
+es `fuera_de_radio_gps`, la pantalla espera hasta 17 s desde la lectura para
+consultar el contraste de esa marca con la traza de la misma ronda. Solo un
+`isolatedJump` positivo para el mismo `scanId` permite omitir el aviso. Si
+faltan muestras o falla la consulta, se muestra la observación. Un envío
+tardío permite un reintento y una pérdida de red se revisa al reconectar.
+La consulta no entrega coordenadas ni modifica la evidencia o el informe.
 
 ## 6. Convenciones de `apps/web/`
 

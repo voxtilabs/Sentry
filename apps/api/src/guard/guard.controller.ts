@@ -4,6 +4,7 @@ import {
   Controller,
   Get,
   GoneException,
+  Header,
   Param,
   ParseUUIDPipe,
   Post,
@@ -77,6 +78,17 @@ export class GuardController {
   @Permissions('patrols:execute')
   confirmRoundFlow(@Param('patrolId', ParseUUIDPipe) id: string, @Req() r: Request & { user: AuthenticatedUser }) {
     return this.guardService.confirmRoundFlow(id,r.user.sub);
+  }
+
+  @Get('patrols/:patrolId/scans/:scanId/gps-context')
+  @Header('Cache-Control', 'private, no-store')
+  @Permissions('patrols:execute')
+  scanGpsContext(
+    @Param('patrolId', ParseUUIDPipe) patrolId: string,
+    @Param('scanId', ParseUUIDPipe) scanId: string,
+    @Req() request: Request & { user: AuthenticatedUser },
+  ) {
+    return this.guardService.scanGpsContext(patrolId, scanId, request.user.sub, request.user.site_id);
   }
 
   @Post('shift/start')

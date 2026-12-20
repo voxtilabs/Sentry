@@ -1,5 +1,7 @@
 import { Client } from 'pg';
+import { DEFAULT_PATROL_RULES } from '@sentrycore/shared';
 
+import { SQL_CONTEXTO_GPS, saltoGpsAislado, type ContextoGps } from '../guard/contexto-gps-escaneo';
 import { SQL_PUNTOS_DE_LA_RONDA } from './geo.service';
 
 /**
@@ -110,6 +112,67 @@ describeDatabase('puntos de la ronda para el mapa', () => {
     const { rows } = await app.query<FilaPunto>(SQL_PUNTOS_DE_LA_RONDA, [RONDA]);
     return rows;
   }
+
+  describe('contexto de la marca NFC', () => {
+    const marca = '4a000000-0000-4000-8000-000000000007';
+    const parametros = [RONDA, marca, GUARDIA, RECINTO];
+    const leer = async (params = parametros) => (await app.query<ContextoGps>(SQL_CONTEXTO_GPS, params)).rows;
+    const reglas = { ...DEFAULT_PATROL_RULES, gpsValidationRadiusM: 30, gpsTrackMaxAccuracyM: 20 };
+    beforeEach(async () => {
+      await app.query('DELETE FROM scans WHERE patrol_id=$1', [RONDA]);
+      await app.query(`UPDATE patrols SET started_at=now()-interval '2 hours' WHERE id=$1`, [RONDA]);
+      await app.query(`INSERT INTO scans(id,tenant_id,patrol_id,checkpoint_id,guard_id,method,client_scan_id,
+        scanned_at_device,device_id,device_signature,latitude,longitude,accuracy_m,anomalies)
+        VALUES ($2,app_tenant_id(),$1,$3,$4,'nfc',gen_random_uuid(),now()-interval '90 minutes',
+        gen_random_uuid(),repeat('a',64),-33.449443,-70.66,2.29,'["fuera_de_radio_gps"]')`,
+      [RONDA, marca, PUNTO_1, GUARDIA]);
+      await app.query(`INSERT INTO patrol_tracks(tenant_id,patrol_id,guard_id,recorded_at_device,latitude,longitude,accuracy_m)
+        SELECT app_tenant_id(),$1,$2,now()-interval '90 minutes'+delta*interval '1 second',lat,-70.66,err
+        FROM (VALUES(-3.5,-33.44994,26.75),(10.7,-33.44989,11.89)) t(delta,lat,err)`, [RONDA, GUARDIA]);
+    });
+    it('usa el reloj del equipo, la marca exacta y el ámbito del guardia, sin cambiar la evidencia', async () => {
+      const [fila] = await leer();
+      expect(fila?.antes?.ms).toBe(-3500);
+      expect(fila?.despues?.ms).toBe(10700);
+      expect(saltoGpsAislado(fila!, reglas)).toBe(true);
+      for (const idx of [0, 1, 2, 3]) {
+        const params = [...parametros];
+        params[idx] = PUNTO_3;
+        expect(await leer(params)).toEqual([]);
+      }
+      expect((await app.query('SELECT anomalies FROM scans WHERE id=$1',[marca])).rows)
+        .toEqual([{ anomalies: ['fuera_de_radio_gps'] }]);
+      await app.query("SELECT set_config('app.tenant_id',$1,true)", [PUNTO_3]);
+      expect(await leer()).toEqual([]);
+    });
+    it('no salta una medición contradictoria para elegir una posterior más conveniente', async () => {
+      await app.query(`INSERT INTO patrol_tracks(tenant_id,patrol_id,guard_id,recorded_at_device,latitude,longitude,accuracy_m)
+        VALUES(app_tenant_id(),$1,$2,now()-interval '90 minutes'+interval '1 second',-33.44945,-70.66,3)`,
+      [RONDA, GUARDIA]);
+      const [fila] = await leer();
+      expect(fila?.despues?.ms).toBe(1000);
+      expect(saltoGpsAislado(fila!, reglas)).toBe(false);
+    });
+    it.each([
+      { metodo: 'qr', alertas: ['fuera_de_radio_gps'], firmado: true },
+      { metodo: 'nfc', alertas: ['fuera_de_radio_gps', 'reloj_desfasado'], firmado: true },
+      { metodo: 'nfc', alertas: ['fuera_de_radio_gps'], firmado: false },
+    ])('descarta $metodo con $alertas y firma $firmado', async ({ metodo, alertas, firmado }) => {
+      await app.query(`UPDATE scans SET method=$2, anomalies=$3,
+        device_id=CASE WHEN $4 THEN device_id END,
+        device_signature=CASE WHEN $4 THEN device_signature END
+        WHERE id=$1`, [marca, metodo, JSON.stringify(alertas), firmado]);
+      expect(await leer()).toEqual([]);
+    });
+    it.each([['0', true], ['50', false]])('excluye otra marca interpuesta u otro teléfono (%s segundos)', async (segundos, mismo) => {
+      await app.query(`INSERT INTO scans(tenant_id,patrol_id,checkpoint_id,guard_id,method,client_scan_id,
+        scanned_at_device,device_id,device_signature)
+        SELECT tenant_id,patrol_id,$2,guard_id,method,gen_random_uuid(),
+          scanned_at_device+$3::int*interval '1 second',CASE WHEN $4 THEN device_id ELSE gen_random_uuid() END,device_signature
+        FROM scans WHERE id=$1`,[marca,PUNTO_2,segundos,mismo]);
+      expect(await leer()).toEqual([]);
+    });
+  });
 
   it('devuelve los tres puntos en el ORDEN de la ruta, no en el de la tabla', async () => {
     const filas = await puntos();

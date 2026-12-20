@@ -45,6 +45,22 @@ const sinEscalamiento = (notificados = 0) =>
   ({ notify: jest.fn().mockResolvedValue(notificados) }) as unknown as EscalationService;
 
 describe('GuardService', () => {
+  it('consulta el GPS del guardia en el recinto de la sesión sin exponer ubicaciones', async () => {
+    const manager = { query: jest.fn().mockResolvedValueOnce([]).mockResolvedValueOnce([{
+      site_id: 'recinto', checkpoint_id: 'punto', antes: { lat: 1, lng: 2 }, despues: null,
+    }]) };
+    const contexto = { manager, guardSiteId: 'recinto' } as unknown as TenantContextService;
+    const reglas = sinReglas();
+    const service = new GuardService(contexto, sinCorreo(), reglas, sinEscalamiento(), sinPuertaGps(), sinEnvioInforme());
+    await expect(service.scanGpsContext('r', 's', 'g', 'otro')).resolves.toEqual({ scanId: 's', isolatedJump: false });
+    expect(manager.query).toHaveBeenCalledWith(expect.any(String), ['r', 's', 'g', 'recinto']);
+    expect(reglas.effective).not.toHaveBeenCalled();
+    await expect(service.scanGpsContext('r', 's', 'g')).resolves.toEqual({
+      scanId: 's', isolatedJump: false, waitingForTrack: true,
+    });
+    expect(reglas.effective).toHaveBeenCalledWith({ siteId: 'recinto', checkpointId: 'punto' });
+  });
+
   it('indica claramente cuando el guardia no tiene turno', async () => {
     const manager = { query: jest.fn().mockResolvedValue([]) };
     const service = new GuardService({ manager } as unknown as TenantContextService, sinCorreo(), sinReglas(), sinEscalamiento(), sinPuertaGps(), sinEnvioInforme());

@@ -85,6 +85,7 @@ export interface PuntoRuta {
    */
   scannedAt?: string | null;
   scanAnomalies?: readonly string[] | null;
+  gpsScanId?: string | null;
 }
 
 /**
@@ -148,6 +149,8 @@ export interface RegistroPunto {
   fotoSubida?: boolean;
   /** Id del escaneo en el servidor. Sin él la foto no tiene dónde colgarse. */
   scanId?: string;
+  /** Identifica la primera lectura del servidor solo para contrastar el GPS tras una recarga. */
+  gpsScanId?: string;
 }
 
 /**
@@ -238,7 +241,9 @@ function lecturaDeInicio(punto: PuntoRuta, scannedAt: string, local?: RegistroPu
     estado: 'escaneado', confirmado: true, anomalias: [], scannedAt,
     clientScanId: `desde-servidor:${punto.id}`,
   };
-  return conAlertas(registro, punto.scanAnomalies, scannedAt);
+  const revisado = conAlertas(registro, punto.scanAnomalies, scannedAt);
+  return punto.gpsScanId && !registro.scanId && Date.parse(registro.scannedAt) === Date.parse(scannedAt)
+    ? { ...revisado, gpsScanId: punto.gpsScanId } : revisado;
 }
 
 /** La copia puede completar el estado local, pero nunca invalidar trabajo posterior o desplazar la cola. */
