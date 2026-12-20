@@ -1,0 +1,211 @@
+"""Bitácora operativa local. La captura nunca depende de la respuesta de Gemma."""
+import json
+from pathlib import Path
+import sqlite3
+import time
+from zoneinfo import ZoneInfo
+
+from records import compact, digest, event, number, SERVICES, tag, when
+
+DIR = Path("/var/lib/sentrycore-log-analyzer")
+DB = DIR / "registro.sqlite3"
+ZONE = ZoneInfo("America/Santiago")
+DAY = 86400000
+KEEP = 14 * DAY
+LIMIT = 90000
+SCHEMA = """
+CREATE TABLE IF NOT EXISTS state (name TEXT PRIMARY KEY, at INTEGER NOT NULL, value TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS cases (
+  pattern TEXT PRIMARY KEY, evidence TEXT NOT NULL, priority INTEGER NOT NULL,
+  first INTEGER NOT NULL, last INTEGER NOT NULL, attempts INTEGER NOT NULL DEFAULT 0,
+  due INTEGER NOT NULL, result TEXT, model TEXT, analyzed INTEGER, failure TEXT
+);
+CREATE TABLE IF NOT EXISTS events (
+  id TEXT PRIMARY KEY, source TEXT NOT NULL, seen INTEGER NOT NULL, at INTEGER NOT NULL,
+  level INTEGER NOT NULL, code TEXT NOT NULL, area TEXT NOT NULL, tenant TEXT NOT NULL,
+  site TEXT NOT NULL, patrol TEXT NOT NULL, point INTEGER, ref TEXT NOT NULL, version TEXT NOT NULL,
+  details TEXT NOT NULL, pattern TEXT
+);
+CREATE INDEX IF NOT EXISTS by_seen ON events(seen);
+CREATE INDEX IF NOT EXISTS by_time ON events(at);
+CREATE INDEX IF NOT EXISTS by_patrol ON events(tenant,patrol,at);
+CREATE INDEX IF NOT EXISTS by_pattern ON events(pattern);
+CREATE INDEX IF NOT EXISTS by_ref ON events(ref);
+CREATE TABLE IF NOT EXISTS budget (at INTEGER PRIMARY KEY, outcome TEXT, tokens INTEGER);
+"""
+
+
+def now():
+    return int(time.time() * 1000)
+
+
+def connect(path=DB, readonly=False):
+    if readonly:
+        conn = sqlite3.connect(path.as_uri() + "?mode=ro", uri=True, timeout=5)
+    else:
+        conn = sqlite3.connect(path, timeout=5)
+        conn.execute("PRAGMA journal_mode=WAL")
+        conn.execute("PRAGMA synchronous=NORMAL")
+        conn.execute("PRAGMA busy_timeout=5000")
+        conn.execute("PRAGMA wal_autocheckpoint=500")
+        conn.execute("PRAGMA journal_size_limit=4194304")
+        conn.execute("PRAGMA max_page_count=32768")
+        conn.executescript(SCHEMA)
+    conn.execute("PRAGMA trusted_schema=OFF")
+    conn.row_factory = sqlite3.Row
+    return conn
+
+
+def dump(d):
+    return json.dumps(d, ensure_ascii=False, sort_keys=True, separators=(",", ":"), allow_nan=False)
+
+
+def state(conn, name, data=None):
+    if data is not None:
+        conn.execute("INSERT OR REPLACE INTO state VALUES(?,?,?)", (name, now(), dump(data)))
+    row = conn.execute("SELECT * FROM state WHERE name=?", (name,)).fetchone()
+    return (row["at"], json.loads(row["value"])) if row else (0, {})
+
+
+def elapsed(ms):
+    if ms is None:
+        return ""
+    if ms < 0:
+        return "reloj_adelantado"
+    if ms < 1000:
+        return "menos_1s"
+    if ms < 4000:
+        return "1_a_4s"
+    if ms < 15000:
+        return "4_a_15s"
+    return "15s_o_mas"
+
+
+def projection(e):
+    """Solo categorías cerradas y medidas relativas. Se excluyen identificadores, horas y lugares."""
+    d = e["details"]
+    data = dict(senal=e["code"], origen=e["source"], operacion=e["area"])
+    for key in ("fatal", "http", "metodo", "motivo", "clase", "detalle", "observaciones",
+                "sqlstate", "operacion", "estado", "oom"):
+        if key in d:
+            data[key] = d[key]
+    for key in ("demora_ms", "ms", "espera_bd_ms", "transaccion_ms"):
+        if key in d:
+            data[key.removesuffix("_ms")] = elapsed(d[key])
+    if e["version"]:
+        data["version_app"] = e["version"]
+    if e["source"] == "app":
+        data["durante_ronda"] = d.get("lugar") == "ronda"
+        if d.get("nfc_cercano_s") is not None:
+            data["nfc_firmado_a_menos_de_12s"] = True
+            if d.get("reenvio_marca"):
+                data["reenvio_marca"] = d["reenvio_marca"]
+        if d.get("espera_envio_decimas") is not None:
+            data["espera_acuse"] = elapsed(d["espera_envio_decimas"] * 100)
+        if d.get("pasos"):
+            data["pasos"] = d["pasos"][-5:]
+    if d.get("gps"):
+        g = d["gps"]
+        r = g.get("radio_configurado_m")
+        for phase in ("antes", "marca", "despues"):
+            dist = g.get(phase, {}).get("distancia_m")
+            if dist is None:
+                data[phase] = "sin_muestra"
+            elif not r:
+                data[phase] = "muestra"
+            else:
+                data[phase] = "dentro" if dist <= r else "fuera"
+    if e["source"] == "round":
+        data["hubo_marcas"] = bool(d.get("marcas"))
+        data["hubo_fotos"] = bool(d.get("fotos"))
+        data["hubo_traza"] = bool(d.get("gps_total"))
+    return compact(data)
+
+
+def store(conn, e):
+    if not e or e["seen"] < now() - KEEP or e["seen"] > now() + 60000:
+        return
+    # Los lotes se solapan. La clave estable actualiza una marca si llegan más
+    # evidencias mientras conserva cada incidencia individual del teléfono.
+    data = dict(e, details=dump(e["details"]), pattern=None)
+    if e["level"] > 0:
+        projected = projection(e)
+        key = digest("diagnostico-1", projected)
+        data["pattern"] = key
+        conn.execute("""INSERT INTO cases(pattern,evidence,priority,first,last,due) VALUES(?,?,?,?,?,?)
+          ON CONFLICT(pattern) DO UPDATE SET last=max(last,excluded.last),first=min(first,excluded.first),
+              priority=max(priority,excluded.priority)
+          WHERE last<excluded.last OR first>excluded.first OR priority<excluded.priority""",
+                     (key, dump(projected), e["level"], e["seen"], e["seen"], now() + 30000))
+    conn.execute("""INSERT INTO events
+      (id,source,seen,at,level,code,area,tenant,site,patrol,point,ref,version,details,pattern)
+      VALUES(:id,:source,:seen,:at,:level,:code,:area,:tenant,:site,:patrol,:point,:ref,:version,:details,:pattern)
+      ON CONFLICT(id) DO UPDATE SET
+        code=excluded.code,level=excluded.level,pattern=excluded.pattern,site=excluded.site,
+        patrol=excluded.patrol,point=excluded.point,at=excluded.at,seen=excluded.seen,
+        details=excluded.details,version=excluded.version
+      WHERE events.details<>excluded.details OR events.code<>excluded.code OR events.site<>excluded.site
+         OR events.pattern IS NOT excluded.pattern OR events.point IS NOT excluded.point
+         OR events.patrol<>excluded.patrol OR events.seen<>excluded.seen""", data)
+
+
+def retention(conn):
+    # También se limita el volumen. Al alcanzar la reserva se descarta primero el tráfico sano.
+    cutoff = now() - KEEP
+    conn.execute("DELETE FROM events WHERE seen<?", (cutoff,))
+    n = conn.execute("SELECT count(*) FROM events").fetchone()[0]
+    pages = conn.execute("PRAGMA page_count").fetchone()[0] - conn.execute("PRAGMA freelist_count").fetchone()[0]
+    if n > LIMIT or pages > 25000:
+        count = max(n - LIMIT, n // 5)
+        conn.execute("""DELETE FROM events WHERE rowid IN
+          (SELECT rowid FROM events ORDER BY level>0,seen LIMIT ?)""", (count,))
+        state(conn, "recorte", {"cantidad": count})
+    conn.execute("DELETE FROM cases WHERE NOT EXISTS(SELECT 1 FROM events WHERE events.pattern=cases.pattern)")
+    conn.execute("DELETE FROM budget WHERE at<?", (cutoff,))
+
+
+def control(conn, msg):
+    svc = tag(msg.get("source"), (*SERVICES, "feed"))
+    action = tag(msg.get("state"), ("read_ok", "read_failed", "following", "reconnecting", "oversize",
+                                    "status", "missing", "inspect_failed", "heartbeat"))
+    if not svc or not action:
+        return
+    if action == "heartbeat":
+        state(conn, "feed", {s: msg.get(s) is True for s in ("api", "web")})
+        return
+    if action == "read_ok":
+        state(conn, "db", {"rows": number(msg.get("rows")), "seconds": number(msg.get("seconds")),
+                          "radio_base_m": number(msg.get("radius"), 1, 9999)})
+        if msg.get("seconds") == 172800:
+            state(conn, "backfill", {"horas": 48})
+        return
+    if action == "following":
+        state(conn, "stream_" + svc, {"desde": number(msg.get("since"))})
+        return
+    key, ts = "container_" + svc, now()
+    _, previous = state(conn, key)
+    if action == "status":
+        status, started, restart, oom, health, identity = msg["values"]
+        value = dict(estado=tag(status, ("running", "restarting", "paused", "dead", "created", "exited"), "other"),
+                     inicio=when(started), reinicios=number(int(restart)), oom=oom == "true",
+                     salud=tag(health, ("starting", "healthy", "unhealthy", "none")), contenedor=digest(identity)[:12])
+        state(conn, key, value)
+        if previous == value:
+            return
+        if value["oom"] or status != "running" or health == "unhealthy":
+            code, level = "contenedor_sin_memoria" if value["oom"] else "servicio_no_disponible", 3
+        elif previous and previous.get("contenedor") == value["contenedor"] and (
+                previous.get("inicio") != value["inicio"] or previous.get("reinicios") != value["reinicios"]):
+            code, level = "reinicio_contenedor", 2
+        else:
+            code, level = "estado_contenedor", 0
+    else:
+        if action == "missing":
+            if previous.get("estado") == "missing":
+                return
+            state(conn, key, {"estado": "missing"})
+        code = {"missing": "contenedor_ausente", "inspect_failed": "inspeccion_inconclusa", "oversize": "linea_excesiva",
+                "reconnecting": "reconexion_fuente", "read_failed": "lectura_bd_fallida"}[action]
+        level, value = (0 if action == "reconnecting" else 2), {}
+        state(conn, "ultimo_" + action + "_" + svc, {})
+    store(conn, event(digest("host", svc, code, ts), "host", ts, code, level, area=svc, **value))

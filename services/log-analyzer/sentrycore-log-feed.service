@@ -1,0 +1,51 @@
+[Unit]
+Description=SentryCore · lector local de Docker y telemetría
+Requires=sentrycore-log-analyzer.socket
+Wants=docker.service sentrycore-log-analyzer.service
+After=docker.service sentrycore-log-analyzer.socket sentrycore-log-analyzer.service
+StartLimitIntervalSec=120
+StartLimitBurst=12
+
+[Service]
+Type=simple
+User=root
+EnvironmentFile=/etc/sentrycore-log-analyzer/source.env
+Environment=HOME=/nonexistent
+Environment=DOCKER_CONFIG=/nonexistent
+Environment=DOCKER_HOST=unix:///run/docker.sock
+WorkingDirectory=/opt/sentrycore-log-analyzer
+ExecStart=/usr/bin/python3 -I -B /opt/sentrycore-log-analyzer/feed.py
+Restart=always
+RestartSec=15
+TimeoutStopSec=15
+UMask=0077
+LimitCORE=0
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+CapabilityBoundingSet=
+ProtectKernelLogs=yes
+ProtectKernelModules=yes
+ProtectKernelTunables=yes
+ProtectControlGroups=yes
+ProtectClock=yes
+ProtectHostname=yes
+ProtectProc=invisible
+RestrictSUIDSGID=yes
+LockPersonality=yes
+RestrictRealtime=yes
+RestrictNamespaces=yes
+MemoryDenyWriteExecute=yes
+PrivateNetwork=yes
+RestrictAddressFamilies=AF_UNIX AF_NETLINK
+InaccessiblePaths=-/etc/dokploy -/var/lib/docker -/etc/credstore.encrypted -/var/lib/sentrycore-log-analyzer
+MemoryMax=190M
+CPUQuota=20%
+TasksMax=64
+Nice=10
+IOSchedulingClass=idle
+
+[Install]
+WantedBy=multi-user.target

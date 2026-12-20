@@ -16,3 +16,7 @@ Traefik y Dokploy deben usar `/ready` para enrutar tráfico. Una alerta operativ
 
 Para seguir un incidente, buscar primero el `request_id` devuelto al cliente y después filtrar todas
 las líneas JSON por ese identificador. El `tenant_id` permite acotar sin exponer datos personales.
+
+En hosts con el [analizador de incidentes](../../services/log-analyzer/README.md) instalado,
+`sudo sentrycore-logs --estado` distingue la captura local del análisis de Gemma.
+Usa `--ficha` para reconstruir una ronda y ver sus señales técnicas, recepciones y diagnóstico.

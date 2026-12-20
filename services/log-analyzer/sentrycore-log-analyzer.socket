@@ -1,0 +1,11 @@
+[Unit]
+Description=Entrada privada del analizador de SentryCore
+
+[Socket]
+ListenStream=/run/sentrycore-log-analyzer.sock
+SocketMode=0600
+SocketUser=root
+RemoveOnStop=true
+
+[Install]
+WantedBy=sockets.target
