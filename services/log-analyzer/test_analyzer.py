@@ -440,3 +440,38 @@ class LogTest(unittest.TestCase):
         self.assertFalse(synced["punto_temporal"])
         self.assertEqual(synced["datos"]["intentos"], 2)
         self.assertIn("reenvío", synced["lectura"])
+
+    def test_independent_gps_readout_during_provider_outage(self):
+        a = dict(phase="antes", dt=-3.46, distance=6.6)
+        m = dict(phase="marca", dt=0, distance=61.9)
+        b = dict(phase="despues", dt=10.74, distance=12.2)
+        cases = [([a, m, b], "Las dos posiciones vecinas están dentro"),
+                 ([a, m], "Falta la muestra posterior"),
+                 ([m, b], "Falta la muestra anterior"),
+                 ([m], "Faltan las dos muestras"),
+                 ([dict(a, distance=55), m, dict(b, distance=54)], "Las dos posiciones vecinas están fuera"),
+                 ([dict(a, distance=72), m, b], "Solo la posición posterior está dentro"),
+                 ([a, m, dict(b, distance=60)], "Solo la posición anterior está dentro"),
+                 ([dict(a, dt=0), m, b], "Falta la muestra anterior"),
+                 ([dict(a, distance=30), m, b], "en el límite")]
+        for samples, expected in cases:
+            with self.subTest(expected=expected):
+                self.add(self.row(flags=["fuera_de_radio_gps"], radius=30, gps=samples))
+                item, = self.entries()
+                self.assertEqual(item["ia"]["estado"], "pendiente")
+                self.assertIn(expected, item["lectura"])
+                self.assertEqual(item["evento"], "fuera_de_radio_gps")
+                self.assertNotIn("confirmado", item["lectura"])
+        self.add(self.row(flags=["fuera_de_radio_gps"], gps=[a, m, b]))
+        self.assertIn("radio de referencia", self.entries()[0]["lectura"])
+
+    def test_summary_reports_the_example_separately_from_hypothesis(self):
+        self.add(self.row(flags=["sin_fix_gps"]))
+        self.ready()
+        gemma.tick(self.db, "test", lambda *a: ({}, "http_503_capacidad", None))
+        summary, = report.summarize(self.db, flags(), self.labels)
+        self.assertIn("Se aceptó la marca", summary["lectura"])
+        self.assertEqual(summary["ia"]["estado"], "http_503_capacidad")
+        with patch("builtins.print") as prints:
+            report.print_note(summary)
+        self.assertIn("capacidad de Google", str(prints.call_args_list))
