@@ -97,4 +97,17 @@ describe('ronda voluntaria en la app del guardia', () => {
     expect(pantalla).toContain('sin esperar a que te la asignen');
     expect(pantalla).not.toMatch(/is_voluntary|voluntaryRoutes<\/|endpoint/i);
   });
+
+  it('reintenta o refresca estado ante 408/5xx, TimeoutError, AbortError y distingue 429 y falla de red al iniciar', () => {
+    const start = pantalla.indexOf('async function iniciarRondaVoluntaria');
+    const end = pantalla.indexOf('useEffect(() => {', start);
+    expect(start).toBeGreaterThan(-1);
+    expect(end).toBeGreaterThan(start);
+    const inicioFn = pantalla.slice(start, end);
+    expect(inicioFn).toContain('respuesta.status === 429');
+    expect(inicioFn).toContain('respuesta.status === 408 || respuesta.status >= 500');
+    expect(inicioFn).toContain("nombre === 'TimeoutError' || nombre === 'AbortError'");
+    expect(inicioFn).toContain('e instanceof TypeError');
+    expect(inicioFn).toContain('Sin conexión para iniciar la ronda');
+  });
 });

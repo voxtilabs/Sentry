@@ -23,6 +23,7 @@ export default function OfflineRound() {
   const [data, setData] = useState<GuardShiftData | null>();
   const [fromServer, setFromServer] = useState(false);
   const [entrance, setEntrance] = useState<OfflineEntrance | null>(null);
+  const [retrying, setRetrying] = useState(false);
   const visiting = useRef(false);
   const retry = useRef(() => window.location.replace('/'));
   useEffect(() => {
@@ -73,6 +74,7 @@ export default function OfflineRound() {
       clearTimeout(timer);
       running = true;
       validated = false;
+      if (manual) setRetrying(true);
       controller = new AbortController();
       const request = controller;
       const timeout = setTimeout(() => request.abort(), 12_000);
@@ -144,7 +146,10 @@ export default function OfflineRound() {
       finally {
         running = false;
         clearTimeout(timeout);
-        if (!stopped && !validated) schedule();
+        if (!stopped) {
+          if (manual) setRetrying(false);
+          if (!validated) schedule();
+        }
       }
     }
     const resume = () => { attempts = 0; void validate(); };
@@ -172,12 +177,25 @@ export default function OfflineRound() {
           <header className="guard-offline-title">
             <h1>Mi turno</h1>
             <p>{entrance.context.sites[0]?.name}</p>
+            <p role="status">Sin conexión para cargar rondas. Volverás automáticamente al recuperar señal.</p>
+            <button
+              type="button"
+              className="secondary-button"
+              disabled={retrying}
+              onClick={() => retry.current()}
+            >
+              {retrying ? 'Reintentando…' : 'Reintentar conexión'}
+            </button>
           </header>
         </GuardHomeEntrance>
         : <section className="management-card guard-reconnect" role="status">
           <h2>SentryCore</h2>
           <p>{data === undefined ? 'Abriendo…' : 'Reconectando…'}</p>
-          {data === null && <button className="primary-button" onClick={() => retry.current()}>Reintentar</button>}
+          {data === null && (
+            <button className="primary-button" disabled={retrying} onClick={() => retry.current()}>
+              {retrying ? 'Reintentando…' : 'Reintentar'}
+            </button>
+          )}
         </section>}
     </section>
   </main>;

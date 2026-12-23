@@ -119,8 +119,9 @@ self.addEventListener('fetch', event => {
         ? Response.redirect(new URL(SCREEN+'?reanudar=1',url).href)
         : Response.error();
       // A radio may stay connected to Wi-Fi while DNS or the gateway has stopped responding.
+      // Mantener estrictamente por debajo de ESPERA_INICIAL_MS (8_000 ms) en webview-recovery.ts (0.3.11).
       const controller=new AbortController();
-      const timer=setTimeout(()=>controller.abort(),4_000);
+      const timer=setTimeout(()=>controller.abort(),5_500);
       try {
         const result = await fetch(request,{...options,signal:controller.signal});
         if (result.status >= 500 || result.status === 408 || result.status === 429) return fallback();

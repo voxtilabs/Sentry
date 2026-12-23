@@ -136,14 +136,28 @@ export function GuardHome({ data, apiUrl }: { data: GuardHomeData; apiUrl: strin
         signal: AbortSignal.timeout(15_000),
       });
       if (!respuesta.ok) {
+        if (respuesta.status === 429) {
+          setErrorVoluntaria('Demasiados intentos. Espera un momento e intenta nuevamente.');
+          return;
+        }
+        if (respuesta.status === 408 || respuesta.status >= 500) {
+          actualizarTurno(() => router.refresh());
+          setErrorVoluntaria('No pudimos confirmar el inicio. Revisa tu conexión e intenta nuevamente.');
+          return;
+        }
         const cuerpo = (await respuesta.json().catch(() => null)) as { message?: string } | null;
         throw new Error(cuerpo?.message ?? 'No pudimos iniciar la ronda voluntaria');
       }
       actualizarTurno(() => router.refresh());
     } catch (e) {
-      if (e instanceof Error && e.name === 'TimeoutError') {
+      const nombre = e && typeof e === 'object' && 'name' in e ? String((e as { name?: unknown }).name) : '';
+      if (nombre === 'TimeoutError' || nombre === 'AbortError') {
         actualizarTurno(() => router.refresh());
         setErrorVoluntaria('No pudimos confirmar el inicio. Revisa tu conexión.');
+        return;
+      }
+      if (e instanceof TypeError) {
+        setErrorVoluntaria('Sin conexión para iniciar la ronda. Revisa tu señal e intenta nuevamente.');
         return;
       }
       setErrorVoluntaria(e instanceof Error ? e.message : 'No pudimos iniciar la ronda voluntaria');

@@ -61,6 +61,58 @@ describe('navegación del guardia a través del service worker', () => {
   ])('deja pasar el navegador, otros orígenes y la API (%s)', (url, agent) => {
     expect(navigation(url, agent, true).response).toBeUndefined();
   });
+
+  it('no aborta respuestas lentas de 5 s y cae al respaldo tras 5,5 s (por debajo de los 8 s de Android)', async () => {
+    jest.useFakeTimers();
+    try {
+      const slowFetch = jest.fn((_req: unknown, init?: { signal?: AbortSignal }) => new Promise((resolve, reject) => {
+        const timer = setTimeout(() => resolve({ ok: true, status: 200 }), 5_000);
+        init?.signal?.addEventListener('abort', () => {
+          clearTimeout(timer);
+          reject(new Error('aborted'));
+        });
+      }));
+      const handlers = new Map<string, (event: unknown) => void>();
+      const respondWith = jest.fn();
+      runInNewContext(source, {
+        self: {
+          location: { origin }, navigator: { userAgent: android },
+          addEventListener: (type: string, handler: (event: unknown) => void) => handlers.set(type, handler),
+        },
+        caches: { open: async () => ({ match: async () => true }) },
+        fetch: slowFetch, URL, Headers, Response, AbortController, setTimeout, clearTimeout,
+      });
+      handlers.get('fetch')!({
+        request: { method: 'GET', mode: 'navigate', url: origin + '/app/guardia', headers: new Headers({ 'User-Agent': android }) },
+        respondWith,
+      });
+      await jest.advanceTimersByTimeAsync(5_000);
+      expect(await respondWith.mock.calls[0][0]).toMatchObject({ ok: true, status: 200 });
+
+      const hangFetch = jest.fn((_req: unknown, init?: { signal?: AbortSignal }) => new Promise((_resolve, reject) => {
+        init?.signal?.addEventListener('abort', () => reject(new Error('aborted')));
+      }));
+      const hangHandlers = new Map<string, (event: unknown) => void>();
+      const hangRespondWith = jest.fn();
+      runInNewContext(source, {
+        self: {
+          location: { origin }, navigator: { userAgent: android },
+          addEventListener: (type: string, handler: (event: unknown) => void) => hangHandlers.set(type, handler),
+        },
+        caches: { open: async () => ({ match: async () => true }) },
+        fetch: hangFetch, URL, Headers, Response, AbortController, setTimeout, clearTimeout,
+      });
+      hangHandlers.get('fetch')!({
+        request: { method: 'GET', mode: 'navigate', url: origin + '/app/guardia', headers: new Headers({ 'User-Agent': android }) },
+        respondWith: hangRespondWith,
+      });
+      await jest.advanceTimersByTimeAsync(5_500);
+      const fallback = await hangRespondWith.mock.calls[0][0];
+      expect(fallback.headers.get('location')).toBe(origin + '/ronda-sin-conexion?reanudar=1');
+    } finally {
+      jest.useRealTimers();
+    }
+  });
 });
 
 describe('evidencia ya iniciada al mandar la app al fondo', () => {
