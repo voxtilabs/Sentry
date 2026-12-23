@@ -42,7 +42,7 @@
 <link rel="stylesheet" href="precios.css?v=iva-acceso">
 <script src="precios.js?v=iva" defer></script>
 <link rel="stylesheet" href="prueba.css">
-<script src="prueba.js?v=iva" defer></script>
+<script src="prueba.js?v=envio-2" defer></script>
 <script type="application/ld+json">
 {
   "@context": "https://schema.org",
@@ -761,10 +761,10 @@
   <p>Te enviamos por correo un enlace para crear tu contraseña de administrador.</p>
   <form id="prueba-formulario" method="post">
     <div class="prueba-nombre">
-      <label>Nombre <input name="givenName" autocomplete="given-name" maxlength="80" required></label>
-      <label>Apellido <input name="familyName" autocomplete="family-name" maxlength="80" required></label>
+      <label>Nombre <input name="givenName" autocomplete="given-name" minlength="2" maxlength="80" required></label>
+      <label>Apellido <input name="familyName" autocomplete="family-name" minlength="2" maxlength="80" required></label>
     </div>
-    <label>Empresa <input name="company" autocomplete="organization" maxlength="100" required></label>
+    <label>Empresa <input name="company" autocomplete="organization" minlength="2" maxlength="100" required></label>
     <label>Correo de trabajo <input name="email" type="email" autocomplete="email" maxlength="254" required></label>
     <div hidden><label>Sitio web <input name="website" tabindex="-1" autocomplete="off"></label></div>
     <p id="prueba-cotizacion"></p>
@@ -773,6 +773,7 @@
     <button class="boton boton-primario" type="submit" disabled>Solicitar acceso</button>
   </form>
   <p id="prueba-estado" class="prueba-estado" role="status" aria-live="polite"></p>
+  <div id="prueba-reintentar" hidden><button class="boton" type="button">Reintentar verificación</button></div>
   <a class="prueba-alternativa" href="#contacto" hidden>Ver las opciones de contacto</a>
 </dialog>
 

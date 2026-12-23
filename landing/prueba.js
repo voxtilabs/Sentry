@@ -5,6 +5,7 @@
   const feedback = document.getElementById('prueba-estado');
   const quote = document.getElementById('prueba-cotizacion');
   const alternate = dialog.querySelector('.prueba-alternativa');
+  const retry = document.getElementById('prueba-reintentar');
   const submit = form.querySelector('[type="submit"]');
   const currency = new Intl.NumberFormat('es-CL', { style: 'currency', currency: 'CLP' });
   let widget;
@@ -29,7 +30,7 @@
     if (!response.ok) throw new Error();
     const { siteKey } = await response.json();
     if (!siteKey) throw new Error();
-    await new Promise((resolve, reject) => {
+    if (!window.turnstile) await new Promise((resolve, reject) => {
       const script = document.createElement('script');
       const timeout = setTimeout(() => {
         script.remove();
@@ -48,6 +49,8 @@
       callback(value) {
         token = value;
         submit.disabled = busy;
+        retry.hidden = true;
+        if (!form.hidden) alternate.hidden = true;
         if (!busy && !form.hidden && feedback.dataset.error !== 'true') status('');
       },
       'expired-callback': () => {
@@ -58,9 +61,28 @@
         token = '';
         submit.disabled = true;
         alternate.hidden = false;
+        retry.hidden = false;
         status('No se pudo cargar la verificación. Puedes reintentar o contactarnos.', true);
       },
     });
+  }
+
+  async function prepareVerification() {
+    retry.hidden = true;
+    status('Cargando verificación de seguridad…');
+    try {
+      if (widget !== undefined) reset();
+      else {
+        loadingWidget ??= setup();
+        await loadingWidget;
+      }
+      if (!token && feedback.dataset.error !== 'true') status('Completa la verificación para enviar la solicitud.');
+    } catch {
+      loadingWidget = undefined;
+      status('La verificación no está disponible en este momento.', true);
+      retry.hidden = false;
+      alternate.hidden = false;
+    }
   }
 
   function readQuote(fromCalculator) {
@@ -87,7 +109,7 @@
     trigger.addEventListener('click', async event => {
       if (!dialog.showModal) return;
       event.preventDefault();
-      if (busy) { dialog.showModal(); return; }
+      if (busy) { if (!dialog.open) dialog.showModal(); return; }
       const fromCalculator = trigger.dataset.trialOpen === 'quote';
       if (fromCalculator && !document.getElementById('cantidad-recintos').reportValidity()) return;
       if (fromCalculator && !document.getElementById('cantidad-supervisores').reportValidity()) return;
@@ -97,26 +119,14 @@
       form.hidden = false;
       alternate.hidden = true;
       status('');
-      dialog.showModal();
-      if (widget !== undefined) {
-        reset();
-        return;
-      }
-      status('Cargando verificación de seguridad…');
-      try {
-        loadingWidget ??= setup();
-        await loadingWidget;
-        if (!token && feedback.dataset.error !== 'true') status('Completa la verificación para enviar la solicitud.');
-      } catch {
-        loadingWidget = undefined;
-        status('La solicitud en línea no está disponible en este momento.', true);
-        alternate.hidden = false;
-      }
+      if (!dialog.open) dialog.showModal();
+      await prepareVerification();
     });
   }
 
   dialog.querySelector('.prueba-cerrar').addEventListener('click', () => dialog.close());
   alternate.addEventListener('click', () => dialog.close());
+  retry.addEventListener('click', prepareVerification);
   form.addEventListener('submit', async event => {
     event.preventDefault();
     if (!token || busy) return;
@@ -133,13 +143,15 @@
         body: JSON.stringify({ ...body, ...choice, turnstileToken: token }),
         signal: AbortSignal.timeout(20000),
       });
-      if (!response.ok) {
-        const error = await response.json().catch(() => ({}));
-        throw new Error(typeof error.message === 'string' ? error.message : 'No pudimos tramitar la solicitud.');
+      const result = await response.json().catch(() => null);
+      if (!response.ok || result?.accepted !== true) {
+        throw new Error(typeof result?.message === 'string' ? result.message : 'No pudimos confirmar la solicitud. Intenta de nuevo.');
       }
       form.hidden = true;
       form.reset();
-      status('Solicitud recibida. Revisa tu correo, incluida la carpeta de spam, para activar la prueba.');
+      alternate.hidden = false;
+      retry.hidden = true;
+      status('Solicitud recibida. Revisa tu correo y la carpeta de spam. Si ya tienes una cuenta, puedes ingresar o recuperar tu contraseña desde el panel.');
     } catch (error) {
       status(error instanceof Error ? error.message : 'No pudimos tramitar la solicitud.', true);
     } finally {

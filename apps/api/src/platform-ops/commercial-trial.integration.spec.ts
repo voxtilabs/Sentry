@@ -3,7 +3,7 @@ import { ConfigService } from '@nestjs/config';
 import type { Request } from 'express';
 import type Redis from 'ioredis';
 import { Client } from 'pg';
-import type { DataSource, QueryRunner } from 'typeorm';
+import { QueryFailedError, type DataSource, type QueryRunner } from 'typeorm';
 import { AdminController } from '../admin/admin.controller';
 import { AdminService } from '../admin/admin.service';
 import type { AuditService } from '../audit/audit.service';
@@ -25,6 +25,7 @@ withDatabase('Prueba comercial con PostgreSQL y los permisos reales de aplicaci√
   let db: Client;
   let actor: string;
   const sendMail = jest.fn<Promise<{ estado: 'encolado'; jobId: string }>, [string, string, string, string, string]>();
+  const existingMail = jest.fn().mockResolvedValue({ estado: 'encolado', jobId: 'cuenta-existente' });
   const request = {
     is: () => 'application/json',
     get: () => TRIAL_LANDING_ORIGIN,
@@ -52,12 +53,28 @@ withDatabase('Prueba comercial con PostgreSQL y los permisos reales de aplicaci√
     await db.query('ROLLBACK');
     jest.restoreAllMocks();
     sendMail.mockReset();
+    existingMail.mockClear();
   });
 
   function controller() {
     const datasource = {
-      transaction: (run: (manager: unknown) => unknown) =>
-        run({ query: async (sql: string, params: unknown[]) => (await db.query(sql, params)).rows }),
+      async transaction(run: (manager: unknown) => Promise<unknown>) {
+        await db.query('SAVEPOINT commercial_trial_transaction');
+        try {
+          return await run({ query: async (sql: string, params: unknown[]) => {
+            try {
+              return (await db.query(sql, params)).rows;
+            } catch (error) {
+              throw new QueryFailedError(sql, params, error as Error);
+            }
+          } });
+        } catch (error) {
+          await db.query('ROLLBACK TO SAVEPOINT commercial_trial_transaction');
+          throw error;
+        } finally {
+          await db.query('RELEASE SAVEPOINT commercial_trial_transaction');
+        }
+      },
     } as unknown as DataSource;
     const config = {
       get: (name: string) => ({
@@ -72,7 +89,8 @@ withDatabase('Prueba comercial con PostgreSQL y los permisos reales de aplicaci√
       set: jest.fn().mockResolvedValue('OK'),
     } as unknown as Redis;
     const provisioning = new ProvisioningService(datasource, { trialInvitation: sendMail } as unknown as MailService);
-    return new CommercialTrialController(config, provisioning, redis);
+    return new CommercialTrialController(config, provisioning, redis,
+      { trialExistingAccount: existingMail } as unknown as MailService);
   }
 
   function input() {
@@ -121,6 +139,21 @@ withDatabase('Prueba comercial con PostgreSQL y los permisos reales de aplicaci√
     await db.query("UPDATE commercial_trials SET expires_at=now()-interval '1 second' WHERE tenant_id=$1", [tenant]);
     await db.query('SET LOCAL ROLE sentrycore_app');
     expect((await db.query("SELECT is_active_tenant_session($1,$2,'ADMIN') AS active", [user, tenant])).rows[0]).toEqual({ active: false });
+  });
+
+  it('env√≠a orientaci√≥n a una direcci√≥n ya registrada sin duplicar la prueba ni distinguirla p√∫blicamente', async () => {
+    jest.spyOn(globalThis, 'fetch').mockResolvedValue(Response.json({
+      success: true, hostname: 'sentry.voxtilabs.cl', action: 'commercial_trial',
+    }));
+    const endpoint = controller();
+    const form = { ...input(), email: actor + '@example.com' };
+    await expect(endpoint.requestTrial(form, request)).resolves.toEqual({ accepted: true });
+    expect(sendMail).not.toHaveBeenCalled();
+    expect(existingMail).toHaveBeenCalledTimes(1);
+    expect(existingMail).toHaveBeenCalledWith(form.email, expect.stringMatching(/^trial-existing:/));
+    await db.query('RESET ROLE');
+    const result = await db.query('SELECT count(*)::int AS total FROM users WHERE email=$1', [form.email]);
+    expect(result.rows).toEqual([{total:1}]);
   });
 
   it('permite al administrador de la demo crear guardias y supervisores', async () => {
