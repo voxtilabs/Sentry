@@ -1,6 +1,6 @@
 import {
-  BadRequestException, Body, ConflictException, Controller, Get, Header, HttpCode,
-  HttpException, HttpStatus, Inject, Post, Req, ServiceUnavailableException,
+  BadRequestException, Body, Controller, Get, Header, HttpCode,
+  HttpException, HttpStatus, Inject, Logger, Post, Req, ServiceUnavailableException,
 } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { createHash, randomUUID } from 'node:crypto';
@@ -8,10 +8,11 @@ import type { Request } from 'express';
 import type Redis from 'ioredis';
 import { z } from 'zod';
 import { Public } from '../auth/decorators/public.decorator';
+import { MailService } from '../auth/mail.service';
 import { AUTH_REDIS, esperarRedisAuth } from '../auth/redis.provider';
 import { SkipTenantContext } from '../database/tenant-context/skip-tenant-context.decorator';
 import { billingPrice } from '../billing/billing-model';
-import { ProvisioningService } from './provisioning.service';
+import { ProvisioningEmailAlreadyRegistered, ProvisioningService } from './provisioning.service';
 
 export const TRIAL_LANDING_ORIGIN = 'https://sentry.voxtilabs.cl';
 export const TRIAL_API_PATH = '/api/public-trial';
@@ -34,10 +35,13 @@ const requestSchema = z.object({
 @SkipTenantContext()
 @Public()
 export class CommercialTrialController {
+  private readonly logger = new Logger(CommercialTrialController.name);
+
   constructor(
     private readonly config: ConfigService,
     private readonly provisioning: ProvisioningService,
     @Inject(AUTH_REDIS) private readonly redis: Redis,
+    private readonly mail: MailService,
   ) {}
 
   private settings() {
@@ -95,16 +99,30 @@ export class CommercialTrialController {
         admin: { email: input.email, givenName: input.givenName, familyName: input.familyName },
       }, quote);
     } catch (error) {
-      // La misma respuesta pública evita exponer qué direcciones ya tienen cuenta.
-      if (!(error instanceof ConflictException)) {
-        await this.redis.eval(
-          "if redis.call('GET',KEYS[1])==ARGV[1] then return redis.call('DEL',KEYS[1]) end",
-          1, requestLock, owner,
-        ).catch(() => undefined);
-        throw new ServiceUnavailableException('No pudimos tramitar la solicitud. Intenta nuevamente.');
+      if (error instanceof ProvisioningEmailAlreadyRegistered) {
+        try {
+          // La respuesta al navegador es idéntica. Solo el dueño del correo
+          // recibe orientación para usar su cuenta, sin modificar su acceso.
+          const result = await this.mail.trialExistingAccount(input.email,
+            `trial-existing:${emailHash}:${Math.floor(Date.now() / 3_600_000)}`);
+          if (result.estado === 'encolado') return { accepted: true };
+        } catch {
+          this.logger.warn(JSON.stringify({ event: 'commercial_trial_notice_enqueue_failed' }));
+        }
+        await this.unlock(requestLock, owner);
+        return { accepted: true };
       }
+      await this.unlock(requestLock, owner);
+      throw new ServiceUnavailableException('No pudimos tramitar la solicitud. Intenta nuevamente.');
     }
     return { accepted: true };
+  }
+
+  private async unlock(key: string, owner: string) {
+    await this.redis.eval(
+      "if redis.call('GET',KEYS[1])==ARGV[1] then return redis.call('DEL',KEYS[1]) end",
+      1, key, owner,
+    ).catch(() => undefined);
   }
 
   private async verifyTurnstile(secret: string, token: string) {

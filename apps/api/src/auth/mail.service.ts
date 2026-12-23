@@ -67,6 +67,22 @@ export class MailService {
     }, { idempotencyKey });
   }
 
+  trialExistingAccount(recipient: string, idempotencyKey: string): Promise<ResultadoEncolado> {
+    const link = this.publicWebUrl();
+    return this.queue.enqueue({
+      to: recipient,
+      tenantId: null,
+      template: {
+        subject: 'Tu solicitud de demo de SentryCore',
+        text: 'Recibimos una solicitud de prueba con este correo. Ya hay una cuenta asociada.\n\n'
+          + `Puedes ingresar a SentryCore o recuperar tu contraseña en ${link}.\n\n`
+          + 'Si tienes una invitación pendiente, revisa el correo anterior. Si necesitas que la reenviemos o quieres otra demo, contacta a VoxTi Labs desde la página de SentryCore.\n\n'
+          + 'Si no hiciste esta solicitud, ignora el mensaje.',
+      },
+      variables: {},
+    }, { idempotencyKey });
+  }
+
   /**
    * La recuperacion de contrasena responde igual exista o no la cuenta, a
    * proposito: es lo que evita enumerar usuarios. Una supresion por dominio se

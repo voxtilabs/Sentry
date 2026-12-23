@@ -21,6 +21,12 @@ import { reglasParciales } from '../rules/partial-settings';
 const INVITATION_TTL_MS = 24 * 60 * 60 * 1000;
 const TRIAL_TTL_MS = 5 * INVITATION_TTL_MS;
 
+export class ProvisioningEmailAlreadyRegistered extends ConflictException {
+  constructor() {
+    super('El slug o el correo ya están registrados');
+  }
+}
+
 interface ProvisionResult {
   tenant_id: string;
   admin_user_id: string;
@@ -254,6 +260,9 @@ export class ProvisioningService {
     }
     const code = error.driverError?.code;
     if (code === '23505') {
+      if (error.driverError?.constraint === 'users_email_unique_idx') {
+        return new ProvisioningEmailAlreadyRegistered();
+      }
       return new ConflictException('El slug o el correo ya están registrados');
     }
     if (code === '23503' && error.driverError?.constraint === 'tenants_plan_key_fkey') {
