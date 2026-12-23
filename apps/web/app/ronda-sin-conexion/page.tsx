@@ -23,7 +23,6 @@ export default function OfflineRound() {
   const [data, setData] = useState<GuardShiftData | null>();
   const [fromServer, setFromServer] = useState(false);
   const [entrance, setEntrance] = useState<OfflineEntrance | null>(null);
-  const [retrying, setRetrying] = useState(false);
   const visiting = useRef(false);
   const retry = useRef(() => window.location.replace('/'));
   useEffect(() => {
@@ -59,7 +58,7 @@ export default function OfflineRound() {
     function schedule() {
       if (stopped || document.hidden) return;
       clearTimeout(timer);
-      timer = setTimeout(() => void validate(), Math.min(saved ? 10_000 : 30_000, 1500 * 2 ** attempts++));
+      timer = setTimeout(() => void validate(), Math.min(saved ? 10_000 : 5_000, 1500 * 2 ** attempts++));
     }
     function expireIfNeeded() {
       if (gate && Date.now() >= entranceExpiresAt(gate)) {
@@ -74,7 +73,6 @@ export default function OfflineRound() {
       clearTimeout(timer);
       running = true;
       validated = false;
-      if (manual) setRetrying(true);
       controller = new AbortController();
       const request = controller;
       const timeout = setTimeout(() => request.abort(), 12_000);
@@ -85,7 +83,11 @@ export default function OfflineRound() {
           if (visiting.current || document.hidden || stopped) return false;
           try {
             const elapsed = Date.now() - Number(sessionStorage.getItem(lastNavigation));
-            if (!manual && elapsed >= 0 && elapsed < 15_000) return false;
+            if (!manual && elapsed >= 0 && elapsed < 15_000) {
+              // La red ya volvió: no alargar el backoff mientras vence el enfriamiento anti-bucle.
+              attempts = 0;
+              return false;
+            }
           } catch { /* Respaldo con almacenamiento restringido. */ }
           const portal = await fetch(path, {
             method:'HEAD', credentials:'include', cache:'no-store',
@@ -146,10 +148,7 @@ export default function OfflineRound() {
       finally {
         running = false;
         clearTimeout(timeout);
-        if (!stopped) {
-          if (manual) setRetrying(false);
-          if (!validated) schedule();
-        }
+        if (!stopped && !validated) schedule();
       }
     }
     const resume = () => { attempts = 0; void validate(); };
@@ -158,6 +157,7 @@ export default function OfflineRound() {
     void validate();
     window.addEventListener('online', resume);
     window.addEventListener('pageshow', resume);
+    window.addEventListener('focus', resume);
     document.addEventListener('visibilitychange', resume);
     return () => {
       stopped = true;
@@ -166,6 +166,7 @@ export default function OfflineRound() {
       clearTimeout(expires);
       window.removeEventListener('online', resume);
       window.removeEventListener('pageshow', resume);
+      window.removeEventListener('focus', resume);
       document.removeEventListener('visibilitychange', resume);
     };
   }, []);
@@ -177,25 +178,12 @@ export default function OfflineRound() {
           <header className="guard-offline-title">
             <h1>Mi turno</h1>
             <p>{entrance.context.sites[0]?.name}</p>
-            <p role="status">Sin conexión para cargar rondas. Volverás automáticamente al recuperar señal.</p>
-            <button
-              type="button"
-              className="secondary-button"
-              disabled={retrying}
-              onClick={() => retry.current()}
-            >
-              {retrying ? 'Reintentando…' : 'Reintentar conexión'}
-            </button>
           </header>
         </GuardHomeEntrance>
         : <section className="management-card guard-reconnect" role="status">
           <h2>SentryCore</h2>
           <p>{data === undefined ? 'Abriendo…' : 'Reconectando…'}</p>
-          {data === null && (
-            <button className="primary-button" disabled={retrying} onClick={() => retry.current()}>
-              {retrying ? 'Reintentando…' : 'Reintentar'}
-            </button>
-          )}
+          {data === null && <button className="primary-button" onClick={() => retry.current()}>Reintentar</button>}
         </section>}
     </section>
   </main>;
