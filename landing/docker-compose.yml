@@ -16,6 +16,12 @@ services:
       context: .
       dockerfile: Dockerfile
     restart: unless-stopped
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+        compress: "true"
     healthcheck:
       test: ["CMD-SHELL", "wget -qO- http://127.0.0.1/robots.txt >/dev/null 2>&1 || exit 1"]
       interval: 30s

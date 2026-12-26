@@ -98,6 +98,12 @@ def health(db, current):
     persistence["primera_api_disponible"] = local(first_api) if first_api else None
     if "ultima_copia" in persistence:
         persistence["ultima_copia"] = local(persistence["ultima_copia"])
+    disk_stamp, disk_root = state(db, "disk_root")
+    if disk_root:
+        active["disco_raiz"] = {
+            "hace_s": (current - disk_stamp) // 1000 if disk_stamp else None,
+            **{k: disk_root[k] for k in ("uso_pct", "libre_mb", "total_mb") if k in disk_root},
+        }
     return {"captura": "activa" if live else "revisar", "santiago": local(current),
             "ia": status_ai, "fuentes": active, "contenedores": containers,
             "muestreo": sampling, "redis_24h": persistence,
@@ -269,6 +275,12 @@ def describe(e):
         return "La marca llegó con retraso. Comparar hora de captura, recepción y estado del cierre."
     if code == "copia_redis_fallida":
         return "Redis informó que el guardado falló. Revisar el almacenamiento y la siguiente copia."
+    if code == "disco_lleno":
+        return (f"El disco raíz del servidor superó el 90 % de uso ({d.get('uso_pct', '?')} %, "
+                f"{d.get('libre_mb', '?')} MiB libres). Liberar espacio antes de que se bloquee en solo lectura.")
+    if code == "disco_con_poco_espacio":
+        return (f"El disco raíz del servidor superó el 80 % de uso ({d.get('uso_pct', '?')} %, "
+                f"{d.get('libre_mb', '?')} MiB libres). Revisar Docker, logs y respaldos locales.")
     if e.get("nivel") in ("aviso", "revisar", "critico"):
         return {
             "app": "Hay una señal del teléfono. Contrastar la versión, la secuencia y el estado de la ronda.",

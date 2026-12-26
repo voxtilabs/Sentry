@@ -1,9 +1,17 @@
 name: sentrycore-production
 
+x-logging: &default-logging
+  driver: json-file
+  options:
+    max-size: "10m"
+    max-file: "3"
+    compress: "true"
+
 services:
   traefik:
     image: traefik:v3.7.1
     restart: unless-stopped
+    logging: *default-logging
     command:
       - --providers.docker=true
       - --providers.docker.exposedbydefault=false
@@ -39,6 +47,7 @@ services:
   postgres:
     image: postgres:17-alpine
     restart: unless-stopped
+    logging: *default-logging
     environment:
       POSTGRES_USER: ${POSTGRES_USER:?POSTGRES_USER es obligatorio}
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?POSTGRES_PASSWORD es obligatorio}
@@ -67,6 +76,7 @@ services:
       context: .
       dockerfile: docker/postgres/backup/Dockerfile
     restart: unless-stopped
+    logging: *default-logging
     environment:
       TZ: ${TZ:-America/Santiago}
       PGHOST: postgres
@@ -77,6 +87,7 @@ services:
       BACKUP_AL_ARRANCAR: ${BACKUP_AL_ARRANCAR:-si}
       BACKUP_RETENTION_DAYS: ${BACKUP_RETENTION_DAYS:-30}
       BACKUP_MINIMO_LOCAL: ${BACKUP_MINIMO_LOCAL:-3}
+      BACKUP_MIN_FREE_MB: ${BACKUP_MIN_FREE_MB:-512}
       BACKUP_COPIAR_EVIDENCIA: ${BACKUP_COPIAR_EVIDENCIA:-si}
       BACKUP_REMOTE: ${BACKUP_REMOTE:-}
       BACKUP_REMOTE_POSTGRES: ${BACKUP_REMOTE_POSTGRES:-}
@@ -117,6 +128,7 @@ services:
   redis:
     image: redis:7-alpine
     restart: unless-stopped
+    logging: *default-logging
     command:
       - redis-server
       - --appendonly
@@ -148,6 +160,7 @@ services:
       context: .
       dockerfile: Dockerfile.api
     restart: unless-stopped
+    logging: *default-logging
     environment:
       NODE_ENV: production
       API_PORT: 3001
@@ -223,6 +236,7 @@ services:
       context: .
       dockerfile: Dockerfile.web
     restart: unless-stopped
+    logging: *default-logging
     environment:
       NODE_ENV: production
       PORT: 3000
@@ -257,6 +271,7 @@ services:
       dockerfile: services/vehicle-lookup/Dockerfile
     profiles: ["vehicle-lookup"]
     restart: unless-stopped
+    logging: *default-logging
     init: true
     environment:
       VEHICLE_LOOKUP_WORKER_TOKEN: ${VEHICLE_LOOKUP_WORKER_TOKEN:-}

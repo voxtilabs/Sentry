@@ -319,16 +319,24 @@ class LogTest(unittest.TestCase):
             stdout = ("\n".join("/" + feed.container(s) + "|running|" + stamp() + "|0|false|none|id" + s
                                 for s in feed.SERVICES)).encode()
 
+        class HealthyDisk:
+            f_frsize = 4096
+            f_blocks = 100_000
+            f_bfree = 60_000
+            f_bavail = 55_000
+
         self_outer = self
         conn = Pipe()
-        with self.db, patch.object(feed.subprocess, "run", return_value=Docker()) as docker:
+        with self.db, patch.object(feed.os, "statvfs", return_value=HealthyDisk()), \
+                patch.object(feed.subprocess, "run", return_value=Docker()) as docker:
             feed.inspect(conn)
             self.assertIn('index .State "Health"', docker.call_args[0][0][5])
         self.assertEqual(self.entries(todos=False), [])
         self.assertEqual(journal.state(self.db, "container_web")[1]["salud"], "none")
         Docker.stdout = b""
         Docker.stderr = ("Error: No such container: " + feed.container("api")).encode()
-        with self.db, patch.object(feed.subprocess, "run", return_value=Docker()):
+        with self.db, patch.object(feed.os, "statvfs", return_value=HealthyDisk()), \
+                patch.object(feed.subprocess, "run", return_value=Docker()):
             feed.inspect(conn)
         self.assertEqual(journal.state(self.db, "container_web")[1]["estado"], "running")
         self.assertEqual(journal.state(self.db, "container_api")[1]["estado"], "missing")
@@ -905,3 +913,72 @@ class LogTest(unittest.TestCase):
         with patch("journal.now", return_value=t+journal.KEEP+10000):
             journal.retention(self.db)
         self.assertEqual(self.count("samples"), 0)
+
+    def test_disk_capacity_alerts_escalate_throttle_and_pass_gemma(self):
+        t = journal.now()
+        with patch("journal.now", return_value=t):
+            journal.control(self.db, {"source": "feed", "state": "disk", "pct": 60, "free_mb": 52000, "total_mb": 131000})
+        self.assertEqual(self.count("events"), 0)
+        h = report.health(self.db, t + 5000)
+        self.assertEqual(h["fuentes"]["disco_raiz"],
+                         {"hace_s": 5, "uso_pct": 60, "libre_mb": 52000, "total_mb": 131000})
+
+        # Cruce a >=80% emite disco_con_poco_espacio; oscilar 79% <-> 80% no genera spam.
+        with patch("journal.now", return_value=t + 60_000):
+            journal.control(self.db, {"source": "feed", "state": "disk", "pct": 80, "free_mb": 20000, "total_mb": 100000})
+        for step, pct in enumerate((79, 80, 74, 81, 85), start=2):
+            with patch("journal.now", return_value=t + step * 60_000):
+                journal.control(self.db, {"source": "feed", "state": "disk", "pct": pct, "free_mb": 100000 - pct * 1000, "total_mb": 100000})
+        rows = self.db.execute("SELECT code, level FROM events ORDER BY seen").fetchall()
+        self.assertEqual([(r["code"], r["level"]) for r in rows], [("disco_con_poco_espacio", 2)])
+
+        # Escalamiento inmediato a >=90% emite disco_lleno sin esperar la hora; oscilar 89% <-> 90% no duplica.
+        with patch("journal.now", return_value=t + 500_000):
+            journal.control(self.db, {"source": "feed", "state": "disk", "pct": 90, "free_mb": 10000, "total_mb": 100000})
+        for step, pct in enumerate((89, 91, 84, 92), start=1):
+            with patch("journal.now", return_value=t + 500_000 + step * 60_000):
+                journal.control(self.db, {"source": "feed", "state": "disk", "pct": pct, "free_mb": 100000 - pct * 1000, "total_mb": 100000})
+        rows = self.db.execute("SELECT code, level FROM events ORDER BY seen").fetchall()
+        self.assertEqual([(r["code"], r["level"]) for r in rows],
+                         [("disco_con_poco_espacio", 2), ("disco_lleno", 3)])
+
+        # Tras vencer la hora de cooldown, si sigue crítico vuelve a avisar.
+        with patch("journal.now", return_value=t + 500_000 + 3_600_000):
+            journal.control(self.db, {"source": "feed", "state": "disk", "pct": 95, "free_mb": 5000, "total_mb": 100000})
+        self.assertEqual(self.count("events"), 3)
+
+        # Rechaza cargas inválidas o de fuentes ajenas a feed.
+        with patch("journal.now", return_value=t + 500_000 + 7_200_000):
+            journal.control(self.db, {"source": "api", "state": "disk", "pct": 99, "free_mb": 1, "total_mb": 100})
+            journal.control(self.db, {"source": "feed", "state": "disk", "pct": 120, "free_mb": 1, "total_mb": 100})
+            journal.control(self.db, {"source": "feed", "state": "disk", "pct": 95, "free_mb": 200, "total_mb": 100})
+        self.assertEqual(self.count("events"), 3)
+
+        for row in self.db.execute("SELECT evidence FROM cases"):
+            self.assertTrue(gemma.approved(json.loads(row[0])))
+        self.assertIn("90 %", report.describe({"evento": "disco_lleno", "datos": {"uso_pct": 93, "libre_mb": 7000}}))
+        self.assertIn("80 %", report.describe({"evento": "disco_con_poco_espacio", "datos": {"uso_pct": 82, "libre_mb": 18000}}))
+
+    def test_feed_report_disk_aligns_with_df_and_runs_before_docker_inspect(self):
+        sent = []
+
+        class Pipe:
+            def sendall(self, data):
+                sent.append(data.decode())
+
+        class Ext4Reserved:
+            # 100 GiB totales, 75 GiB usados, 20 GiB disponibles no-root (5 GiB reserva root):
+            # df calcula 75 / (75 + 20) = 78.9% -> 79%, no (100 - 20) / 100 = 80%.
+            f_frsize = 4096
+            f_blocks = 100 * 262144
+            f_bfree = 25 * 262144
+            f_bavail = 20 * 262144
+
+        with patch.object(feed.os, "statvfs", return_value=Ext4Reserved()), \
+                patch.object(feed.subprocess, "run", side_effect=OSError("dockerd colgado")):
+            with self.assertRaises(OSError):
+                feed.inspect(Pipe())
+        self.assertEqual(len(sent), 1)
+        payload = json.loads(sent[0].split(" ", 1)[1])
+        self.assertEqual(payload, {"source": "feed", "state": "disk", "pct": 79,
+                                   "free_mb": 20 * 1024, "total_mb": 95 * 1024})

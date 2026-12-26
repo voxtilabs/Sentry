@@ -129,8 +129,23 @@ def snapshot(conn, seconds, default_radius):
     return True
 
 
+def report_disk(conn):
+    try:
+        st = os.statvfs("/")
+        used = (st.f_blocks - st.f_bfree) * st.f_frsize
+        avail = st.f_bavail * st.f_frsize
+        usable = used + avail
+        if usable > 0:
+            used_pct = min(100, max(0, round(used * 100 / usable)))
+            control(conn, source="feed", state="disk", pct=used_pct,
+                    free_mb=avail // (1024 * 1024), total_mb=usable // (1024 * 1024))
+    except OSError:
+        pass
+
+
 def inspect(conn):
     global identities
+    report_disk(conn)
     form = ("{{.Name}}|{{.State.Status}}|{{.State.StartedAt}}|{{.RestartCount}}|"
             '{{.State.OOMKilled}}|{{with (index .State "Health")}}{{.Status}}{{else}}none{{end}}|{{.Id}}')
     names = {"/" + container(service): service for service in SERVICES}

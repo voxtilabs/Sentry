@@ -13,10 +13,18 @@
 # red externa que crea Dokploy. `postgres` y `redis` NO estan ahi a proposito:
 # no se exponen a internet nunca.
 
+x-logging: &default-logging
+  driver: json-file
+  options:
+    max-size: "10m"
+    max-file: "3"
+    compress: "true"
+
 services:
   postgres:
     image: postgres:17-alpine
     restart: unless-stopped
+    logging: *default-logging
     environment:
       POSTGRES_USER: ${POSTGRES_USER}
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
@@ -48,6 +56,7 @@ services:
       context: .
       dockerfile: docker/postgres/backup/Dockerfile
     restart: unless-stopped
+    logging: *default-logging
     environment:
       # tzdata viene en la imagen; sin TZ el "04:00" seria UTC.
       TZ: America/Santiago
@@ -61,6 +70,7 @@ services:
       BACKUP_AL_ARRANCAR: ${BACKUP_AL_ARRANCAR:-si}
       BACKUP_RETENTION_DAYS: ${BACKUP_RETENTION_DAYS:-30}
       BACKUP_MINIMO_LOCAL: ${BACKUP_MINIMO_LOCAL:-3}
+      BACKUP_MIN_FREE_MB: ${BACKUP_MIN_FREE_MB:-512}
       BACKUP_COPIAR_EVIDENCIA: ${BACKUP_COPIAR_EVIDENCIA:-si}
       # Destino rclone para copia fuera del VPS (S3, Cloudflare R2, Backblaze B2)
       BACKUP_REMOTE: ${BACKUP_REMOTE:-}
@@ -102,6 +112,7 @@ services:
   redis:
     image: redis:7-alpine
     restart: unless-stopped
+    logging: *default-logging
     command: ["redis-server", "--requirepass", "${REDIS_PASSWORD}", "--appendonly", "yes"]
     volumes:
       - redis_data:/data
@@ -122,6 +133,7 @@ services:
       context: .
       dockerfile: Dockerfile.api
     restart: unless-stopped
+    logging: *default-logging
     # Corre las migraciones (como dueño del esquema, via MIGRATION_DATABASE_URL)
     # y recien despues arranca la API. Con una sola replica esto es seguro; si
     # algun dia hay varias, las migraciones pasan a un paso de deploy aparte
@@ -250,6 +262,7 @@ services:
       dockerfile: services/vehicle-lookup/Dockerfile
     profiles: ["vehicle-lookup"]
     restart: unless-stopped
+    logging: *default-logging
     init: true
     environment:
       VEHICLE_LOOKUP_WORKER_TOKEN: ${VEHICLE_LOOKUP_WORKER_TOKEN:-}
@@ -270,6 +283,7 @@ services:
   mailpit:
     image: axllent/mailpit:v1.27
     restart: unless-stopped
+    logging: *default-logging
     profiles: ["staging"]
     environment:
       MP_WEBROOT: /correo
@@ -289,6 +303,7 @@ services:
       args:
         NEXT_PUBLIC_API_URL: ${NEXT_PUBLIC_API_URL:-/api}
     restart: unless-stopped
+    logging: *default-logging
     environment:
       NODE_ENV: production
       PORT: 3000

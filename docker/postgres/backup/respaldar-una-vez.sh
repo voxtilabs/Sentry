@@ -34,6 +34,8 @@
 #   BACKUP_MINIMO_LOCAL     default 3   piso duro: la retencion nunca deja
 #                                       menos de estos dumps en el disco, por
 #                                       viejos que sean todos
+#   BACKUP_MIN_FREE_MB      default 512 espacio libre minimo (MiB) requerido en
+#                                       BACKUP_DIR antes de correr pg_dump (0 desactiva)
 #   BACKUP_REMOTE           destino rclone BASE, ej. r2:sentrycore-respaldos
 #                           vacio = NO hay copia fuera del VPS (se reporta)
 #   BACKUP_REMOTE_POSTGRES  default "$BACKUP_REMOTE/postgres"
@@ -58,6 +60,7 @@ BACKUP_DIR="${BACKUP_DIR:-/backups}"
 EVIDENCE_DIR="${EVIDENCE_DIR:-/evidencia}"
 RETENCION="${BACKUP_RETENTION_DAYS:-30}"
 MINIMO_LOCAL="${BACKUP_MINIMO_LOCAL:-3}"
+MIN_FREE_MB="${BACKUP_MIN_FREE_MB:-512}"
 REMOTO_BASE="${BACKUP_REMOTE:-}"
 # Sin la barra final: rclone la agrega y "destino//archivo" crea una carpeta
 # vacia en S3.
@@ -98,6 +101,31 @@ exigir_binarios pg_dump pg_restore || exit 1
 if [ ! -d "$BACKUP_DIR" ]; then
   registrar_error "no existe $BACKUP_DIR (¿falta el volumen backup_data?)"
   exit 1
+fi
+
+# Freno anti-disco-lleno: aborta antes de escribir un dump si queda menos espacio
+# libre del umbral configurado, evitando llenar / al 100% y bloquear el sistema.
+case "$MIN_FREE_MB" in
+  ''|*[!0-9]*)
+    registrar_error "BACKUP_MIN_FREE_MB invalido: '$MIN_FREE_MB' (debe ser entero >= 0)"
+    exit 1
+    ;;
+esac
+if [ "$MIN_FREE_MB" -gt 0 ]; then
+  LIBRE_KB=$(df -Pk "$BACKUP_DIR" 2>/dev/null | awk 'NR==2 {print $4}')
+  case "$LIBRE_KB" in
+    ''|*[!0-9]*)
+      registrar_aviso "no se pudo leer espacio libre en $BACKUP_DIR con df -Pk; continuando con pg_dump"
+      ;;
+    *)
+      LIBRE_MB=$((LIBRE_KB / 1024))
+      if [ "$LIBRE_MB" -lt "$MIN_FREE_MB" ]; then
+        registrar_error "espacio libre insuficiente en $BACKUP_DIR (${LIBRE_MB} MiB < minimo ${MIN_FREE_MB} MiB); se aborta pg_dump para no llenar el disco"
+        printf '%s|FALLIDO|sin-espacio=%sMiB\n' "$FECHA" "$LIBRE_MB" >> "$ESTADO"
+        exit 1
+      fi
+      ;;
+  esac
 fi
 
 # ---------------------------------------------------------------------------

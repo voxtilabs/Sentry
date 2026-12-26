@@ -25,12 +25,12 @@ otra_observacion incompleta vencida cierre_sin_marcas sync_rechazado marca_tardi
 correo_fallido correo_rebotado correo_reclamo correo_error error_web http_4xx http_5xx
 conexion_interrumpida espera_bd api_lenta error_api aviso_api contenedor_sin_memoria
 servicio_no_disponible reinicio_contenedor contenedor_ausente inspeccion_inconclusa linea_excesiva lectura_bd_fallida
-copia_redis_con_demora copia_redis_fallida
+copia_redis_con_demora copia_redis_fallida disco_con_poco_espacio disco_lleno
 """.split())
 TERMS = {
     "senal": MODEL_CODES, "origen": set("app api web scan sync late host mail round".split()),
     "operacion": {name for _, name in ROUTES} | set(SERVICES) |
-        set("otra movil sistema ronda scan photo event visit visit-exit checklist finish feed".split()),
+        set("otra movil sistema ronda scan photo event visit visit-exit checklist finish feed disco".split()),
     "metodo": set("GET PUT PATCH POST DELETE qr nfc".split()),
     "reenvio_marca": {"duplicado", "aplicado"},
     "clase": set(CODES) | LATE,

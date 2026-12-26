@@ -217,12 +217,48 @@ def sample(conn, msg):
 def control(conn, msg):
     svc = tag(msg.get("source"), (*SERVICES, "feed"))
     action = tag(msg.get("state"), ("read_ok", "read_failed", "following", "reconnecting", "oversize",
-                                    "status", "missing", "inspect_failed", "heartbeat", "sample"))
+                                    "status", "missing", "inspect_failed", "heartbeat", "sample", "disk"))
     if not svc or not action:
         return
     if action == "sample":
         if svc == "feed":
             sample(conn, msg)
+        return
+    if action == "disk":
+        if svc != "feed":
+            return
+        pct = number(msg.get("pct"), 0, 100)
+        free_mb = number(msg.get("free_mb"), 0, 10**9)
+        total_mb = number(msg.get("total_mb"), 1, 10**9)
+        if pct is None or free_mb is None or total_mb is None or free_mb > total_mb:
+            return
+        pct, free_mb, total_mb = int(pct), int(free_mb), int(total_mb)
+        ts = now()
+        _, prev = state(conn, "disk_root")
+        prev_level = prev.get("nivel", 0)
+        prev_alert = prev.get("alerta_at", 0)
+        prev_alert_level = prev.get("alerta_nivel", 0)
+        # Histéresis real: sube en 80%/90%, baja solo en <75%/<85% para evitar spam en bordes.
+        if pct >= 90:
+            code, level = "disco_lleno", 3
+        elif pct >= 85 and prev_level == 3:
+            code, level = "disco_lleno", 3
+        elif pct >= 80:
+            code, level = "disco_con_poco_espacio", 2
+        elif pct >= 75 and prev_level >= 2:
+            code, level = "disco_con_poco_espacio", 2
+        else:
+            code, level = "", 0
+        alerta_at, alerta_nivel = prev_alert, prev_alert_level
+        cooldown_active = prev_alert > 0 and ts - prev_alert < 3600000
+        if level > 0 and ((not cooldown_active) or level > prev_alert_level):
+            alerta_at, alerta_nivel = ts, level
+            store(conn, event(digest("host", "disco", code, ts), "host", ts, code, level,
+                              area="disco", uso_pct=pct, libre_mb=free_mb, total_mb=total_mb))
+        elif not cooldown_active and level == 0:
+            alerta_nivel = 0
+        state(conn, "disk_root", {"uso_pct": pct, "libre_mb": free_mb, "total_mb": total_mb,
+                                  "nivel": level, "alerta_at": alerta_at, "alerta_nivel": alerta_nivel})
         return
     if action == "heartbeat":
         state(conn, "feed", {s: msg.get(s) is True for s in ("api", "web", "redis")})
