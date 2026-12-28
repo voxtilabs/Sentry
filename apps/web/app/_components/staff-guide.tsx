@@ -80,8 +80,9 @@ export function StaffGuide({ supervisor, contractor, siteId }: {
           <li>Abre la instalación y usa <strong>Asignar a la instalación</strong> para habilitar al guardia.</li>
           <li>Entrégale el código de esa instalación para que pueda seleccionar su nombre e iniciar turno en la app.</li>
         </> : supervisor ? <>
-          <li>Elige un recinto asignado en el encabezado y abre <strong>Guardias</strong>.</li>
-          <li>Usa el formulario de alta para incorporar al guardia a ese recinto. El código de acceso está en el detalle del recinto.</li>
+          <li>Abre <strong>Guardias</strong> y pulsa <strong>Agregar guardia</strong>.</li>
+          <li>Si ves todos los recintos, elige el de destino en el formulario. Si ya elegiste uno en la cabecera, se usará ese recinto.</li>
+          <li>Completa la ficha y pulsa <strong>Crear guardia</strong> para habilitarlo en el recinto.</li>
         </> : <>
           <li>Crea a la persona en <strong>Personas y acceso</strong> con el rol Guardia.</li>
           <li>En su ficha, marca los recintos autorizados para su turno. Consulta el código en el catálogo de recintos.</li>
