@@ -25,14 +25,23 @@ export function GuardPersonnel({ apiUrl, canCreate = false, centralSite = false,
   const [shiftFilter, setShiftFilter] = useState('');
   const [message, setMessage] = useState('');
   const [busy, setBusy] = useState(false);
+  const [creating, setCreating] = useState(false);
+  const [sitesError, setSitesError] = useState('');
+  const needsSite = !centralSite || !siteId;
 
   useEffect(() => {
-    if (!canCreate || centralSite) return;
+    if (!canCreate || !creating || !needsSite) return;
     const controller = new AbortController();
+    setSitesError('');
+    setSites([]);
     void operationRequest<OperationSite[]>(`${apiUrl}/operations/sites`, 'GET', undefined, controller.signal)
-      .then(setSites).catch(error => { if (!controller.signal.aborted) setMessage(operationError(error)); });
+      .then(items => {
+        if (controller.signal.aborted) return;
+        setSites(items);
+        if (!items.length) setSitesError('Necesitas un recinto asignado en esta empresa para crear guardias.');
+      }).catch(error => { if (!controller.signal.aborted) setSitesError(operationError(error)); });
     return () => controller.abort();
-  }, [apiUrl, canCreate, centralSite]);
+  }, [apiUrl, canCreate, creating, needsSite]);
 
   useEffect(() => {
     const controller = new AbortController();
@@ -74,11 +83,17 @@ export function GuardPersonnel({ apiUrl, canCreate = false, centralSite = false,
     await run(async () => {
       await operationRequest(`${apiUrl}/personnel/guards`, 'POST', {
         givenName: input.get('givenName'), familyName: input.get('familyName'),
-        siteId: siteId ?? input.get('siteId'), ...guardContactInput(input),
+        siteId: needsSite ? input.get('siteId') : siteId, ...guardContactInput(input),
       });
-      setGuards(await operationRequest<Person[]>(guardsUrl));
-      form.reset();
-      setMessage('Guardia creado. Puede ingresar con el código de empresa.');
+      setCreating(false);
+      setQuery('');
+      setShiftFilter('');
+      setMessage('Guardia creado y asignado al recinto.');
+      try {
+        setGuards(await operationRequest<Person[]>(guardsUrl));
+      } catch {
+        setMessage('Guardia creado y asignado. Actualiza la página para verlo en la lista.');
+      }
     });
   }
 
@@ -104,19 +119,29 @@ export function GuardPersonnel({ apiUrl, canCreate = false, centralSite = false,
     && `${guard.givenName} ${guard.familyName}`.toLocaleLowerCase('es-CL').includes(query.trim().toLocaleLowerCase('es-CL')));
 
   return <section className="management-card management-wide">
-    <div className="card-heading"><h2 data-tour-detail="personas">Guardias de mis recintos</h2></div>
-    {canCreate && centralSite && !siteId && <p>Selecciona un recinto en el encabezado para crear un guardia.</p>}
-    {canCreate && (!centralSite || siteId) && <details>
-      <summary>Crear guardia</summary>
+    <div className="card-heading">
+      <h2 data-tour-detail="personas">Guardias de mis recintos</h2>
+      {canCreate && <button type="button" className={creating ? 'secondary-button' : 'primary-button'}
+        disabled={busy} aria-expanded={creating} onClick={() => {
+          setMessage('');
+          setCreating(!creating);
+        }}>{creating ? 'Cancelar' : 'Agregar guardia'}</button>}
+    </div>
+    {canCreate && creating &&
       <form className="management-form" onSubmit={create}>
+        {needsSite && <label>Recinto de asignación
+          <select name="siteId" required disabled={!sites.length || busy}>
+            <option value="">Selecciona un recinto</option>
+            {sites.map(site => <option key={site.id} value={site.id}>{site.name} · {site.branchName}</option>)}
+          </select>
+          {sitesError && <small role="alert">{sitesError}</small>}
+        </label>}
         <label>Nombre<input name="givenName" required minLength={2} maxLength={80} /></label>
         <label>Apellido<input name="familyName" required minLength={2} maxLength={80} /></label>
-        {!centralSite && <label>Recinto<select name="siteId" required><option value="">Selecciona un recinto</option>
-          {sites.map(site => <option key={site.id} value={site.id}>{site.name}</option>)}</select></label>}
         <GuardContactFields />
-        <button className="primary-button" disabled={busy}>Crear guardia</button>
-      </form>
-    </details>}
+        <button className="primary-button" disabled={busy || (needsSite && !sites.length)}>Crear guardia</button>
+      </form>}
+    {message && <p className="management-message" role="status">{message}</p>}
     <div className="operations-filters">
       <label>Buscar guardia<input value={query} onChange={event => setQuery(event.target.value)} placeholder="Nombre o apellido" /></label>
       <label>Turno<select value={shiftFilter} onChange={event => setShiftFilter(event.target.value)}>
@@ -141,6 +166,5 @@ export function GuardPersonnel({ apiUrl, canCreate = false, centralSite = false,
       </form>}
     </div>
     {!visible.length && <p className="form-note">No hay guardias que coincidan con la búsqueda.</p>}
-    {message && <p className="management-message" role="status">{message}</p>}
   </section>;
 }
