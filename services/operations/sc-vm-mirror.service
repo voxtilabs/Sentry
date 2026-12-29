@@ -1,0 +1,16 @@
+[Unit]
+Description=Replicar en Drive los respaldos existentes de la VM 200
+After=network-online.target pve-cluster.service
+RequiresMountsFor=/mnt/backups-wdgreen
+Conflicts=sc-vm-drive.service
+[Service]
+Type=oneshot
+WorkingDirectory=/var/lib/sc-vm-drive
+ExecStart=/var/lib/sc-vm-drive/vm-drive.sh --historical
+TimeoutStartSec=23h
+Nice=15
+IOWeight=10
+IOSchedulingClass=idle
+CPUQuota=160%
+MemoryMax=3200M
+UMask=0077

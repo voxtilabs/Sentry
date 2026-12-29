@@ -1,0 +1,7 @@
+[Unit]
+Description=Revisar el último VMA de la VM 200 tras las copias del nodo
+[Timer]
+OnCalendar=*-*-* 03:45:00 America/Santiago
+Persistent=true
+[Install]
+WantedBy=timers.target
