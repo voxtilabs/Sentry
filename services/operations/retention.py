@@ -18,6 +18,30 @@ EXPIRED = """p.status IN ('completada','incompleta','vencida')
  AND p.created_at<now()-interval '90 days'
  AND NOT EXISTS (SELECT FROM scan_photos sp WHERE sp.patrol_id=p.id AND sp.created_at>=now()-interval '90 days')"""
 PENDING = STATE / "retention.pending"
+HOLD = Path("/etc/sentrycore-ops/retention.hold")
+
+
+def check_hold(root):
+    try:
+        raw = HOLD.read_bytes()
+    except FileNotFoundError:
+        return None
+    record = json.loads(raw)
+    relative = Path(record["file"])
+    f = root / relative
+    if (
+        relative.is_absolute()
+        or f.resolve() != f
+        or not f.is_relative_to(root)
+        or not f.is_file()
+        or not record["size"] > 0
+        or f.stat().st_size != record["size"]
+    ):
+        raise RuntimeError("Retención suspendida. Falta recuperar la evidencia original.")
+    with f.open("rb") as stream:
+        if hashlib.file_digest(stream, "sha256").hexdigest() != record["digest"]:
+            raise RuntimeError("Retención suspendida. La evidencia recuperada no coincide.")
+    return hashlib.sha256(raw).hexdigest()
 
 
 def query(container, stmt):
@@ -115,6 +139,7 @@ def test(container, folder, snapshot):
     ):
         raise ValueError("Se requiere el volumen de restauración")
     root = folder / FILES.relative_to("/")
+    hold = check_hold(root) if os.environ.get("SC_VERIFIED_SOURCE") == REMOTE else None
     rows = eligible(container)
     before = query(container, "SELECT count(*) FROM field_events;SELECT count(*) FROM event_photos;")
     for row in rows:
@@ -131,7 +156,7 @@ def test(container, folder, snapshot):
         "archivos",
     )
     if os.environ.get("SC_VERIFIED_SOURCE") == REMOTE:
-        (STATE / "retention.json").write_text(json.dumps(dict(snapshot=snapshot, rows=rows)))
+        (STATE / "retention.json").write_text(json.dumps(dict(snapshot=snapshot, rows=rows, hold=hold)))
 
 
 def apply():
@@ -147,6 +172,8 @@ def apply():
         or not 0 <= time.time() - transport.stat().st_mtime < 1800
     ):
         raise RuntimeError("Drive sin cotejo reciente")
+    if check_hold(FILES) != plan.get("hold"):
+        raise RuntimeError("La condición de retención cambió desde la restauración.")
     if PENDING.exists():
         row = json.loads(PENDING.read_text())
         _, pid = ids(row)

@@ -150,6 +150,27 @@ class Ops(unittest.TestCase):
         )
         self.assertFalse(self.out)
 
+    def test_evidence_hold(self):
+        import hashlib, json
+
+        with tempfile.TemporaryDirectory() as name, patch.object(r, "HOLD", Path(name) / "hold"):
+            folder = Path(name).resolve()
+            f = folder / "photo.jpg"
+            self.assertIsNone(r.check_hold(folder))
+            data = dict(file="photo.jpg", size=5, digest=hashlib.sha256(b"photo").hexdigest())
+            r.HOLD.write_text(json.dumps(data))
+            with self.assertRaises(RuntimeError):
+                r.check_hold(folder)
+            for v in [b"", b"wrong"]:
+                f.write_bytes(v)
+                with self.assertRaises(RuntimeError):
+                    r.check_hold(folder)
+            f.write_bytes(b"photo")
+            self.assertTrue(r.check_hold(folder))
+            r.HOLD.write_text(json.dumps(dict(data, file="../photo.jpg")))
+            with self.assertRaises(RuntimeError):
+                r.check_hold(folder)
+
     def test_remote_restore_gate(self):
         import json
 
