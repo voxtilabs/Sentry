@@ -4,7 +4,7 @@ Estos trabajos son independientes de la API y de la aplicación de los guardias.
 
 ## Inventario y capacidad
 
-- `monitor.py` toma muestras de cgroup v2 y Linux cada cinco segundos. Conserva agregados de un minuto por 90 días en SQLite. Las etiquetas CPU corresponden al host invitado. Un núcleo equivale a un segundo de CPU por segundo real. Usa memory.current para contenedores, que incluye caché. Guarda la presión de E/S general y alerta por las esperas de la API, web, PostgreSQL y Redis.
+- `monitor.py` toma muestras de cgroup v2 y Linux cada cinco segundos. Conserva agregados de un minuto por 90 días en SQLite. Las etiquetas CPU corresponden al host invitado. Un núcleo equivale a un segundo de CPU por segundo real. Usa memory.current para contenedores, que incluye caché. Las esperas de disco se conservan para diagnóstico sin enviar alertas. El monitor revisa los errores de almacenamiento en los últimos tres minutos del registro del kernel y comparte solo un indicador. Si SQLite falla por falta de espacio, error de E/S o volumen de solo lectura, deja un aviso en memoria hasta que vuelva a escribir.
 - `capacity.py` escribe inventarios diarios durante 400 días. El CSV privado por recinto y mes atribuye los PDF a la fecha de la ronda y las fotos a la de creación. Las filas de BD se estiman con pg_column_size. Los índices compartidos y otros contenedores afectan al consumo del disco. El inventario describe objetos aún presentes. El cambio neto se mide comparando el uso del host desde ocho registros diarios.
 - `demand.py` agrega hasta 48 horas de logs disponibles del contenedor de API actual y 30 días de marcas, fotos y trazas. Agrupa por minuto, recinto y guardia dentro del período activo con un minuto de tolerancia al cierre. La concurrencia real puede ser mayor si hay teléfonos sin tráfico. No se guardan cuerpos, rutas ni identificadores en el resumen de tráfico.
 - `scale.py` usa un arreglo JSON privado de UUID de recintos de referencia. Cuenta los que tienen rondas en los últimos 30 días. El consumo de 90 días es tres veces su media mensual. La previsión suma todo el crecimiento de los próximos 90 días y reserva otra copia completa del histórico y de los datos nuevos. No descuenta borrados. Al dimensionar conserva un 20% libre. Otras aplicaciones, snapshots de la VM, el crecimiento de las copias y la variabilidad de fotos deben presupuestarse aparte.
@@ -41,14 +41,14 @@ Kuma comprueba web, landing y /ready cada minuto con reintentos. Recibe además 
 |---|---|---|
 | CPU de Ubuntu | 70% | 85% |
 | RAM de Ubuntu | 75% | 85% |
-| Disco | 70% | 80% o menos de 10 GiB disponibles |
-| Espera de E/S de la aplicación | 15% | 40% |
+| Disco | — | 90% o menos de 10 GiB disponibles |
+| Error de almacenamiento | — | Fallo detectado por Linux o al guardar las métricas |
 | Errores 5xx en tres muestras | 2 | 5 |
 | Subidas de fotos rechazadas en tres muestras | 2 | 3 |
 | p95 alto en tres muestras | 1,5 segundos | 4 segundos en la última |
 | Respaldo | Revisar el historial | 30 horas sin verificación válida |
 
-CPU y RAM esperan tres muestras, E/S espera dos y disco se evalúa de inmediato. Un valor del 95% dispara aviso crítico. El identificador de incidente, mensaje y grupo validan los botones. Ya voy aplaza 15 minutos, Resolviendo y Omitir aplazan 30. Se edita el aviso existente, incluida la recuperación. La sugerencia de Gemma se obtiene en paralelo con reintentos acotados y un tope de 24 consultas diarias. El proceso carece de Docker, credenciales de BD o herramientas de ejecución. Solo escribe su estado y mensajes. Su guía local funciona aunque falle la IA.
+CPU y RAM esperan tres muestras y disco se evalúa de inmediato. Un valor del 95% dispara aviso crítico. El identificador de incidente, mensaje y grupo validan los botones. Ya voy aplaza 15 minutos, Resolviendo y Omitir aplazan 30. Se edita el aviso existente, incluida la recuperación. La sugerencia de Gemma se obtiene en paralelo con reintentos acotados y un tope de 24 consultas diarias. El proceso carece de Docker, credenciales de BD o herramientas de ejecución. Solo escribe su estado y mensajes. Su guía local funciona aunque falle la IA.
 
 ## Copias y retención
 

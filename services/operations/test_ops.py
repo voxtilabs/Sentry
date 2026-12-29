@@ -132,7 +132,32 @@ class Ops(unittest.TestCase):
     def test_disk_and_service_are_separate(self):
         self.assertIn("Falta validar", a.evaluate([sample(copied=True, drive=False)], 930)["drive"][1])
         self.assertNotIn("io", a.evaluate([sample(io=1, host_io=60)] * 3, 930))
-        self.assertIn("io", a.evaluate([sample(io=45)] * 2, 930))
+        for pressure in (45, 52.34, 100):
+            self.tick(1000, io=pressure, disk=85)
+        self.assertEqual(self.out, [])
+        self.assertIn("disk", a.evaluate([sample(disk=90)], 930))
+        self.assertIn("disk_fault", a.evaluate([sample(disk_fault=True)], 930))
+        self.assertIn("errors", a.evaluate([sample(io=99, errors=3)], 930))
+
+    def test_disk_fault(self):
+        with patch.object(m, "run", return_value="kernel: I/O error, dev sda, sector 234"):
+            self.assertTrue(m.disk_failure())
+        with patch.object(m, "run", return_value="EXT4-fs error (device dm-0): failed"):
+            self.assertTrue(m.disk_failure())
+        with patch.object(m, "run", return_value="slow I/O, 90% wait"):
+            self.assertFalse(m.disk_failure())
+        with patch.object(m, "run", side_effect=OSError()):
+            self.assertFalse(m.disk_failure())
+
+    def test_unwritable_disk_during_collection(self):
+        with tempfile.TemporaryDirectory() as tmp, patch.object(a, "FEED", Path(tmp) / "summary.json"):
+            self.tick(1000, cpu=90)
+            a.FEED.with_name("write-failed").touch()
+            a.refresh(self.state, self.chat, 1300, [], self.tg)
+            self.assertEqual(set(self.state["alerts"]), {"cpu", "disk_fault"})
+            a.FEED.with_name("write-failed").unlink()
+            self.tick(1400)
+            self.assertEqual(self.state["alerts"], {})
 
     def test_duplicate_dump_checks(self):
         m.verify_dump.cache_clear()

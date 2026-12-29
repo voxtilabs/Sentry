@@ -5,6 +5,7 @@ import math
 from functools import lru_cache
 import os
 from pathlib import Path
+import re
 import shutil
 import sqlite3
 import subprocess
@@ -20,6 +21,7 @@ BACKUPS = VOLUMES / (APP + "_backup_data") / "_data"
 FILES = VOLUMES / (APP + "_evidence_data") / "_data"
 ROLES = ("api", "web", "postgres", "redis", "postgres-backup", "vehicle-lookup")
 GIB = 1024**3
+WRITE_FAILED = Path("/run/sentrycore-health/write-failed")
 
 
 def run(*cmd, data=None, timeout=15):
@@ -179,17 +181,34 @@ def verify_dump(path, mtime, checksum_mtime, hour):
     return True
 
 
+def disk_failure():
+    # Keep kernel messages local. Only a boolean goes to the notification process.
+    try:
+        lines = run("journalctl", "-k", "--since=-3min", "--no-pager", "-o", "cat", timeout=4)
+    except (OSError, subprocess.SubprocessError):
+        print("No se pudo consultar el registro del kernel", flush=True)
+        return False
+    return bool(re.search(
+        r"\bI/O error,? (?:on )?dev(?:ice)?\b|EXT4-fs (?:error|critical)|"
+        r"remounting filesystem read-only|XFS .*metadata I/O error|BTRFS error",
+        lines, re.IGNORECASE,
+    ))
+
+
 def alerts(db):
     rows = db.execute(
         "SELECT * FROM samples WHERE ts>? ORDER BY ts DESC LIMIT 5", (time.time() - 370,)
     ).fetchall()
     if not rows:
         return
-    for key, label, limit in (("cpu", "CPU", 85), ("ram", "RAM", 85), ("disk", "Disco", 80)):
+    for key, label, limit in (("cpu", "CPU", 85), ("ram", "RAM", 85), ("disk", "Disco", 90)):
         now = rows[0][key]
         high = now >= 95 or (key == "disk" and (now >= limit or rows[0]["free"] < 10 * GIB))
         high |= len(rows) == 5 and all(r[key] >= limit for r in rows)
         extra = f" · {rows[0]['free']/GIB:.1f} GiB disponibles" if key == "disk" else ""
+        if key == "disk" and json.loads(rows[0]["detail"]).get("disk_fault"):
+            push(label, False, "Error de almacenamiento registrado por Linux")
+            continue
         push(label, not high, f"{label} {now:.1f}% · umbral {limit}%" + extra)
     dumps = sorted(BACKUPS.glob("sentrycore-*.dump"))
     good = False
@@ -220,6 +239,7 @@ def alerts(db):
                 errors=r["errors"] or 0,
                 p95=r["p95"] or 0,
                 io=extra.get("io_app_10s_max", 0),
+                disk_fault=extra.get("disk_fault", False),
                 rejected=extra.get("traffic", {}).get("rejected", 0),
                 drive=ok,
                 copied=recent(STATE / "transport.ok"),
@@ -271,6 +291,7 @@ def collect(db, steps=12):
     detail["traffic"] = extra
     detail["io_app_10s_max"] = max(x[6] for x in samples)
     detail["io_full_10s_max"] = max(x[5] for x in samples)
+    detail["disk_fault"] = disk_failure()
     with db:
         db.execute(
             "INSERT INTO samples VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
@@ -292,12 +313,21 @@ def collect(db, steps=12):
             ),
         )
         db.execute("DELETE FROM samples WHERE ts<?", (end - 90 * 86400,))
+    WRITE_FAILED.unlink(missing_ok=True)
     alerts(db)
 
 
 if __name__ == "__main__":
     os.umask(0o077)
-    db = database()
-    collect(db, steps=2)
-    while True:
-        collect(db)
+    try:
+        db = database()
+        collect(db, steps=2)
+        while True:
+            collect(db)
+    except sqlite3.Error as exc:
+        if getattr(exc, "sqlite_errorcode", 0) & 255 in (
+            sqlite3.SQLITE_FULL, sqlite3.SQLITE_IOERR, sqlite3.SQLITE_READONLY,
+        ):
+            # /run permanece en memoria si el volumen que guarda SQLite deja de admitir escrituras.
+            WRITE_FAILED.touch()
+        raise
