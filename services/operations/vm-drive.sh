@@ -4,7 +4,7 @@ set -euo pipefail
 umask 077
 cd /var/lib/sc-vm-drive
 exec 9>vm.lock
-flock -n 9 || exit 75
+flock -n 9 || exit 0
 work=/mnt/sc-vm200
 export DUPLICATI_HOME=$PWD/home DUPLICATI_CLI_TELEMETRY_OPTOUT=1 DUPLICATI_DISABLE_AUTOUPDATE=true DOTNET_PROCESSOR_COUNT=2
 export TMPDIR=$PWD/tmp
@@ -24,7 +24,7 @@ upload(){
     if [[ "$channel" == VM200-Historico ]];then manifest="$PWD/$(basename "$image").sha256";fi
     sha256sum "$image" >"$manifest"
     "$cli" backup "$target" "$image" "$manifest" "${params[@]}" "$db" --dblock-size=192MB --blocksize=1MB \
-       --zip-compression-level=0 --keep-time=30D --throttle-upload=12MB --asynchronous-upload-limit=2 >"$channel.upload.log" 2>&1
+       --zip-compression-level=0 --keep-time=30D --throttle-upload=12MB --asynchronous-upload-limit=1 --number-of-retries=7 --retry-delay=30s --retry-with-exponential-backoff=true >"$channel.upload.log" 2>&1
     "$cli" test "$target" all --version=0 --full-remote-verification=true "${params[@]}" "$db" \
        --throttle-download=16MB >"$channel.verify.log" 2>&1
     sha256sum --quiet -c "$manifest"
@@ -34,6 +34,15 @@ upload(){
 if [[ "${1:-}" == --historical ]];then
     old=$(find /mnt/backups-wdgreen/dump -maxdepth 1 -type f -name 'vzdump-qemu-200-*.vma.zst' |sort|tail -1)
     test -s "$old"
+    log=${old%.vma.zst}.log
+    test -s "$log" && grep -q 'Finished Backup of VM 200' "$log" || exit 1
+    if test -s VM200-Historico.ok && cmp -s "$PWD/$(basename "$old").sha256" VM200-Historico.ok;then
+        if (( $(date +%s) - $(stat -c %Y "$old") > 129600 )); then
+            echo "El último VMA disponible tiene más de 36 horas. Revisar el trabajo de Proxmox." >&2
+            exit 2
+        fi
+        exit 0
+    fi
     if ! stat -c '%n %s %Y' "$old" | cmp -s - archive-check.ok;then verify_vma "$old";fi
     upload "$old" VM200-Historico
     exit 0

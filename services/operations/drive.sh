@@ -36,9 +36,9 @@ printf '%s\n' "$id" >"$src/snapshot.id"
 cli=$d/duplicati/duplicati-cli
 target=googledrive://SentryCore/Operaciones-v1
 args=(--parameters-file="$e/dup.params" --dbpath="$s/operaciones.sqlite")
-"$cli" backup "$target" "$src/" "${args[@]}" --keep-time=30D --dblock-size=64MB --blocksize=256KB --throttle-upload=6MB >"$s/dup.log" 2>&1
+"$cli" backup "$target" "$src/" "${args[@]}" --keep-time=30D --dblock-size=64MB --blocksize=256KB --throttle-upload=6MB --asynchronous-upload-limit=1 --number-of-retries=7 --retry-delay=30s --retry-with-exponential-backoff=true >"$s/dup.log" 2>&1
 find "$src" -depth -delete
-"$cli" restore "$target" "${args[@]}" --restore-path="$root" --version=0 --throttle-download=10MB >"$s/restore-drive.log" 2>&1
+"$cli" restore "$target" "${args[@]}" --restore-path="$root" --version=0 --throttle-download=10MB --number-of-retries=7 --retry-delay=30s --retry-with-exponential-backoff=true >"$s/restore-drive.log" 2>&1
 (cd "$root";sha256sum --check --quiet "$s/manifest.tmp")
 cmp "$s/local.ok" "$root/snapshot.id"
 printf '%s\n' "$id" >"$s/transport.tmp"
