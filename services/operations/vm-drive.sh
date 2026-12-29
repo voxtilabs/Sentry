@@ -68,11 +68,16 @@ if (( ${#existing[@]} == 1 ));then
         upload "$img" VM200
         exit 0
     fi
+    # Refuse rotation if even reclaiming the old image would leave too little space.
+    mib=$(du -m "$img" | cut -f1)
+    (( mib + $(df -Pm "$work"|awk 'NR==2{print $4}') >= 90000 ))
+    lvs --noheadings --units m --nosuffix -o lv_size,data_percent,metadata_percent vg-ssd500/vmdata |
+        LC_ALL=C awk -v reclaim="$mib" 'NF==3 && $1>0 && $2>0 && $3>0 && $3<80 && $2-100*reclaim/$1<70 {ok=1} END{exit !ok}'
     # Only rotate our own previously verified copy on this dedicated volume.
-    if ! grep -Fq "$img " VM200.files 2>/dev/null;then
-        "$cli" find googledrive://SentryCore/VM200 '*' "${params[@]}" --no-local-db=true --version=0 >VM200.files 2>&1
-        grep -Fq "$img " VM200.files
-    fi
+    "$cli" find googledrive://SentryCore/VM200 '*' "${params[@]}" --no-local-db=true --version=0 >VM200.files.tmp 2>&1
+    grep -Fq "$img " VM200.files.tmp
+    grep -Fq "$img.sha256 " VM200.files.tmp
+    mv VM200.files.tmp VM200.files
     sha256sum --quiet --check VM200.ok
     unlink "$img"
     unlink "$img.sha256"
