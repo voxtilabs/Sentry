@@ -18,7 +18,7 @@
   solo Android; entrar requiere una cuenta que crea la empresa de seguridad.
 - **Que hace falta**: un telefono Android con NFC por guardia y etiquetas NFC en los
   puntos. Sin lectores propietarios ni servidores en el recinto.
-- **Sin señal**: la app guarda y sincroniza despues, conservando la hora real de la marca.
+- **Conexion**: se requiere internet para acceder al sistema y enviar las marcas.
 - **Datos personales**: consentimiento antes del turno, revocable; posicion solo mientras
   la ronda esta en curso; el recorrido se elimina a los 90 dias.
 - **Marca blanca**: cada empresa configura nombre comercial, logo y colores, y eso se
@@ -50,7 +50,7 @@
   hacen falta, NFC frente a QR y papel, y los huecos que hay que cerrar.
 - [App para guardias de seguridad](https://sentry.voxtilabs.cl/app-para-guardias-de-seguridad/): recorrido
   pantalla por pantalla de la aplicacion del guardia, con capturas reales: entrar, marcar un
-  punto, reportar una novedad, trabajar sin señal y que hay que dejar listo en cada telefono.
+  punto, reportar una novedad y que hay que dejar listo en cada telefono.
 
 ## Datos verificables
 
