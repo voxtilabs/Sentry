@@ -1,0 +1,7 @@
+[Unit]
+Description=Migración de VMA inventariados y verificados
+[Timer]
+OnCalendar=*-*-* 00,06,12,18:35:00 America/Santiago
+Persistent=false
+[Install]
+WantedBy=timers.target

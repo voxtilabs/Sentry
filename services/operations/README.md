@@ -79,3 +79,13 @@ python3 -B -m unittest -v
 for script in *.sh; do bash -n "$script" || exit; done
 node --check kuma.cjs
 ~~~
+
+## Rotación de una sola imagen local
+
+Para la VM 200 hay dos modos excluyentes. Si se usa sc-vm-drive.timer, deshabilitar sc-vm-mirror.timer y excluir únicamente la VM 200 de la otra captura de Proxmox. El resto del trabajo de la partición original se conserva. Antes de cambiar el trabajo guardar su configuración. La tarea independiente se inicia a las 03:00 de Chile. El área de paso es un sistema de archivos dedicado con UUID conocido, espacio lógico de 100 GiB y límites de uso del pool. Eliminar un archivo no libera necesariamente bloques físicos hasta ejecutar fstrim en el montaje correspondiente. Revisar capacidad física y metadatos con lvs antes de crecer.
+
+Conservar una imagen local significa que, al comenzar la siguiente captura, la anterior solo se retira si ya existe verificación completa de esa imagen en Drive y su SHA sigue coincidiendo. Durante la captura nueva la versión anterior puede estar disponible solo en Drive. Un error de subida deja la copia local pendiente de reintento. Si se requiere que siempre exista una copia local incluso en ese intervalo se necesita espacio para dos imágenes durante la rotación.
+
+La migración histórica es independiente. Colocar en /var/lib/sc-vm-drive/archive-list solo los nombres de los VMA antiguos aprobados, sus tamaños exactos en bytes y las fechas de modificación Unix separadas por espacios. sc-vm-archive.timer intenta un archivo por ejecución, a las 00:35, 06:35, 12:35 y 18:35. Requiere un VMA actual ya verificado en Drive y presente en el volumen local. Comprueba identidad, fecha, registro de finalización y estructura VMA. Sube a una carpeta independiente por archivo y contrasta el listado remoto, los bloques cifrados, la suma del original y la presencia de la nueva copia antes de retirar el antiguo. Los archivos históricos no se incorporan a la rotación de 30 días de la carpeta VM200. Las notas antiguas se conservan en el directorio de operación. Deshabilitar el timer de migración al completar el inventario.
+
+Para comprobar el estado en el nodo consultar el journal de sc-vm-drive y sc-vm-archive y los registros privados capture.log, VM200.upload.log y VM200.verify.log. La existencia de un VMA legible o de una carpeta de Drive no demuestra que esté restaurado. Para el ensayo final descargar en destino aislado, verificar la suma relativa al nombre del archivo y ejecutar qmrestore con un identificador libre sin conectar la VM a la red de producción.

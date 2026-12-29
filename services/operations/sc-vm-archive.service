@@ -1,0 +1,15 @@
+[Unit]
+Description=Archivar las imágenes anteriores de la VM 200 en Drive
+After=network-online.target pve-cluster.service
+RequiresMountsFor=/mnt/sc-vm200 /mnt/backups-wdgreen
+[Service]
+Type=oneshot
+WorkingDirectory=/var/lib/sc-vm-drive
+ExecStart=/var/lib/sc-vm-drive/vm-archive.sh
+TimeoutStartSec=34h
+Nice=18
+IOWeight=10
+IOSchedulingClass=idle
+CPUQuota=125%
+MemoryMax=3200M
+UMask=0077
