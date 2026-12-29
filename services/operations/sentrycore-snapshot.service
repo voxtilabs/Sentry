@@ -1,0 +1,16 @@
+[Unit]
+Description=SentryCore | snapshot cifrado, copia a Drive y ensayo de restauración
+After=docker.service network-online.target
+[Service]
+Type=oneshot
+WorkingDirectory=/opt/sentrycore-ops
+ExecStartPre=/usr/bin/python3 -B safe-window.py
+ExecStart=/opt/sentrycore-ops/snapshot.sh
+TimeoutStartSec=9h
+IOReadBandwidthMax=/ 12M
+IOWriteBandwidthMax=/ 6M
+IOWeight=10
+Nice=15
+IOSchedulingClass=idle
+CPUQuota=150%
+UMask=0077

@@ -1,0 +1,7 @@
+[Unit]
+Description=Respaldo de la VM de Dokploy fuera del turno de copias del nodo
+[Timer]
+OnCalendar=*-*-* 03:00:00 America/Santiago
+Persistent=false
+[Install]
+WantedBy=timers.target

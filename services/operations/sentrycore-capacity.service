@@ -1,0 +1,14 @@
+[Unit]
+Description=SentryCore | inventario por recinto y mes
+After=docker.service
+[Service]
+Type=oneshot
+WorkingDirectory=/opt/sentrycore-ops
+ExecStart=/usr/bin/python3 -B capacity.py
+StandardOutput=null
+Nice=15
+IOSchedulingClass=idle
+ProtectSystem=strict
+ProtectHome=true
+ReadWritePaths=/var/lib/sentrycore-ops
+UMask=0077

@@ -1,0 +1,7 @@
+[Unit]
+Description=Copia diaria de SentryCore
+[Timer]
+OnCalendar=*-*-* 04:25:00 America/Santiago
+Persistent=true
+[Install]
+WantedBy=timers.target

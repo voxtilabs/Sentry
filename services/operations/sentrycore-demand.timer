@@ -1,0 +1,7 @@
+[Unit]
+Description=Actualizar el tráfico observado
+[Timer]
+OnCalendar=hourly
+Persistent=true
+[Install]
+WantedBy=timers.target

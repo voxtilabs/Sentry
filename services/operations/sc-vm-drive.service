@@ -1,0 +1,15 @@
+[Unit]
+Description=Copia nativa VM 200 a Drive
+After=network-online.target pve-cluster.service
+RequiresMountsFor=/mnt/sc-vm200
+[Service]
+Type=oneshot
+WorkingDirectory=/var/lib/sc-vm-drive
+ExecStart=/var/lib/sc-vm-drive/vm-drive.sh
+TimeoutStartSec=22h
+Nice=15
+IOWeight=10
+IOSchedulingClass=idle
+CPUQuota=180%
+MemoryMax=4G
+UMask=0077
