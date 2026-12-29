@@ -105,7 +105,6 @@
         "Monitoreo en vivo de las rondas activas sobre cartografía real",
         "Planificación de turnos diurnos, de tarde y nocturnos con detección de solapamientos",
         "Informes de cumplimiento por recinto y por sucursal, exportables",
-        "Funcionamiento sin señal: los escaneos se guardan y se sincronizan al recuperar conexión",
         "Consentimiento de geolocalización informado y revocable por el trabajador",
         "Eliminación automática del recorrido a los 90 días",
         "Separación de datos entre empresas impuesta en la base de datos",
@@ -137,11 +136,10 @@
       "url": "https://play.google.com/store/apps/details?id=com.voxtilabs.sentrycore",
       "installUrl": "https://play.google.com/store/apps/details?id=com.voxtilabs.sentrycore",
       "downloadUrl": "https://play.google.com/store/apps/details?id=com.voxtilabs.sentrycore",
-      "description": "Aplicación Android para el guardia: marca los puntos de control con NFC o QR, registra el recorrido de la ronda, permite reportar novedades con foto y funciona sin señal.",
+      "description": "Aplicación Android para el guardia: marca los puntos de control con NFC o QR, registra el recorrido de la ronda, permite reportar novedades con foto.",
       "featureList": [
         "Marcaje de puntos con etiquetas NFC",
         "Respaldo por código QR cuando la etiqueta no responde",
-        "Funciona sin señal y sincroniza al recuperar conexión",
         "Reporte de novedades con fotografía",
         "Botón de pánico silencioso"
       ],
@@ -207,10 +205,10 @@
         },
         {
           "@type": "Question",
-          "name": "¿Funciona si el recinto no tiene señal ni wifi?",
+          "name": "¿Qué conexión necesita el teléfono?",
           "acceptedAnswer": {
             "@type": "Answer",
-            "text": "Sí. La app guarda los escaneos y las posiciones en el teléfono y los sube apenas vuelve la señal. El guardia ve en su pantalla si le queda algo por subir, y el supervisor ve la hora real en que ocurrió cada marca, no la hora en que llegó al servidor."
+            "text": "Se necesita acceso a internet mediante datos móviles o wifi para iniciar sesión, enviar registros y recibir actualizaciones del recorrido."
           }
         },
         {
@@ -608,9 +606,9 @@
     </div>
     <div class="rejilla">
       <div class="tarjeta">
-        <span class="marca-estado estado-bien">Sin señal</span>
-        <h3>Los subterráneos existen</h3>
-        <p>Si no hay cobertura, el escaneo se guarda en el teléfono y sube cuando vuelve la señal. El guardia ve qué le falta subir.</p>
+        <span class="marca-estado estado-bien">Conectividad</span>
+        <h3>Antes de comenzar</h3>
+        <p>Comprueba que el teléfono tenga acceso a internet y cobertura en los puntos de la ronda.</p>
       </div>
       <div class="tarjeta">
         <span class="marca-estado estado-azul">Varias empresas</span>
@@ -665,11 +663,11 @@
       </article>
       <article class="captura">
         <h3><a href="app-para-guardias-de-seguridad/">La app del guardia, por dentro</a></h3>
-        <p>Qué ve el guardia en el teléfono durante el turno, cómo marca un punto, qué pasa sin señal y cómo se descarga desde Google Play.</p>
+        <p>Qué ve el guardia en el teléfono durante el turno, cómo marca un punto, qué necesitas para conectarte y cómo se descarga desde Google Play.</p>
       </article>
       <article class="captura">
         <h3><a href="#preguntas">Preguntas frecuentes</a></h3>
-        <p>Qué es SentryCore, cómo acredita la ronda, si funciona sin señal, qué pasa si el guardia no acepta el GPS y cómo se contrata.</p>
+        <p>Qué es SentryCore, cómo acredita la ronda, qué pasa si el guardia no acepta el GPS y cómo se contrata.</p>
       </article>
     </div>
   </div>
@@ -695,8 +693,8 @@
         <p>Un teléfono Android con NFC por guardia y etiquetas NFC estándar en cada punto de control. No hay lectores propietarios ni servidores en el recinto: la app se instala en el teléfono y el panel del supervisor funciona en cualquier navegador.</p>
       </details>
       <details class="pregunta">
-        <summary><h3>¿Funciona si el recinto no tiene señal ni wifi?</h3></summary>
-        <p>Sí. La app guarda los escaneos y las posiciones en el teléfono y los sube apenas vuelve la señal. El guardia ve en su pantalla si le queda algo por subir, y el supervisor ve la hora real en que ocurrió cada marca, no la hora en que llegó al servidor.</p>
+        <summary><h3>¿Qué conexión necesita el teléfono?</h3></summary>
+        <p>Se necesita acceso a internet mediante datos móviles o wifi para iniciar sesión, enviar registros y recibir actualizaciones del recorrido.</p>
       </details>
       <details class="pregunta">
         <summary><h3>¿Es legal registrar la ubicación de un guardia en Chile?</h3></summary>
