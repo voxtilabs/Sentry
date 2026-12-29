@@ -26,11 +26,12 @@ CHOICES = {"voy": ("Ya voy", 15), "trabajo": ("Resolviendo", 30), "omitir": ("Om
 LIMITS = {
     "cpu": ("CPU del servidor", 70, 85),
     "ram": ("Memoria usada", 75, 85),
-    "disk": ("Disco ocupado", 70, 80),
-    "io": ("Espera de disco en SentryCore", 15, 40),
+    "disk": ("Disco casi lleno", 90, 90),
 }
 LABELS = {k: x[0] for k, x in LIMITS.items()}
 LABELS.update(
+    io="Espera de disco en SentryCore",  # Cerrar avisos pendientes de la versión anterior.
+    disk_fault="Fallo de almacenamiento",
     errors="Errores HTTP 5xx",
     latency="Demora de la API",
     drive="Copia en Drive",
@@ -42,7 +43,7 @@ FALLBACK = {
     "cpu": "Compara el uso de la API con el de los demás contenedores.",
     "ram": "Revisa la memoria disponible y los picos por contenedor.",
     "disk": "Comprueba cuánto crecieron las evidencias, las copias y los registros.",
-    "io": "Compara el horario de respaldos con las escrituras y la latencia de PostgreSQL.",
+    "disk_fault": "Comprueba el registro de errores del disco y si el sistema permite escribir.",
     "errors": "Revisa el estado de la API y los reintentos de las últimas marcas.",
     "latency": "Contrasta las consultas lentas con la cola de sincronización.",
     "drive": "Comprueba la autorización de Drive y el resultado de la última restauración.",
@@ -94,12 +95,16 @@ def telegram(method, **payload):
 
 
 def evaluate(rows, now):
-    if not rows or not 0 <= now - rows[-1]["ts"] <= 200:
-        return {"feed": (2, "Sin medición reciente")}
-    latest = rows[-1]
     result = {}
+    if FEED.with_name("write-failed").is_file():
+        result["disk_fault"] = (2, "El monitor no puede guardar datos en disco")
+    if not rows or not 0 <= now - rows[-1]["ts"] <= 200:
+        return result or {"feed": (2, "Sin medición reciente")}
+    latest = rows[-1]
+    if latest.get("disk_fault") is True:
+        result["disk_fault"] = (2, "Linux registró errores de lectura o escritura")
     for key, (_, yellow, red) in LIMITS.items():
-        n = 1 if key == "disk" else (2 if key == "io" else 3)
+        n = 1 if key == "disk" else 3
         values = [row[key] for row in rows[-n:]]
         level = 2 if min(values) >= red else 1 if min(values) >= yellow else 0
         if len(values) < n:
@@ -209,7 +214,7 @@ def refresh(state, chat, now, rows, tg=telegram, model=None):
     active = evaluate(rows, now)
     alerts = state["alerts"]
     for k in list(alerts):
-        if k not in active and "feed" not in active:
+        if k not in active and "feed" not in active and rows and 0 <= now - rows[-1]["ts"] <= 200:
             item = alerts[k]
             tg(
                 "editMessageText",
@@ -284,7 +289,6 @@ def read_feed():
                 "ram",
                 "disk",
                 "free",
-                "io",
                 "errors",
                 "p95",
                 "rejected",
