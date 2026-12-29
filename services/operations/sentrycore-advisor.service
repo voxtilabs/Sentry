@@ -1,0 +1,41 @@
+[Unit]
+Description=Gemma | avisos de SentryCore en Telegram
+After=network-online.target sentrycore-metrics.service
+[Service]
+DynamicUser=yes
+StateDirectory=sentrycore-advisor
+StateDirectoryMode=0700
+LoadCredentialEncrypted=gemma:/etc/credstore.encrypted/sentrycore-log-gemma.cred
+LoadCredentialEncrypted=telegram:/etc/credstore.encrypted/sentrycore-telegram.cred
+LoadCredentialEncrypted=grupo:/etc/credstore.encrypted/sentrycore-grupo.cred
+ExecStart=/usr/bin/python3 -I -B -u /usr/local/lib/sentrycore-advisor.py
+Environment=TZ=America/Santiago
+Restart=always
+RestartSec=15
+UMask=0077
+LimitCORE=0
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+CapabilityBoundingSet=
+ProtectKernelLogs=yes
+ProtectKernelModules=yes
+ProtectKernelTunables=yes
+ProtectControlGroups=yes
+ProtectClock=yes
+ProtectProc=invisible
+RestrictSUIDSGID=yes
+LockPersonality=yes
+RestrictRealtime=yes
+RestrictNamespaces=yes
+MemoryDenyWriteExecute=yes
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+InaccessiblePaths=-/run/docker.sock -/run/containerd -/etc/dokploy -/var/lib/docker -/etc/credstore.encrypted -/var/lib/sentrycore-ops -/etc/sentrycore-ops
+MemoryMax=90M
+CPUQuota=8%
+TasksMax=12
+Nice=10
+[Install]
+WantedBy=multi-user.target

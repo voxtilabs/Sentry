@@ -1,0 +1,51 @@
+#!/bin/bash
+# Stage the verified local snapshot in memory, upload it, then read the remote version back.
+set -euo pipefail
+umask 077
+d=/opt/sentrycore-ops
+s=/var/lib/sentrycore-ops
+e=/etc/sentrycore-ops
+export PATH=$d:/usr/sbin:/usr/bin:/sbin:/bin
+export RESTIC_PASSWORD_FILE=$e/restic.key RESTIC_REPOSITORY=$s/local RESTIC_CACHE_DIR=$s/cache
+export DUPLICATI_HOME=$s/duplicati DUPLICATI_CLI_TELEMETRY_OPTOUT=1 DUPLICATI_DISABLE_AUTOUPDATE=true DOTNET_PROCESSOR_COUNT=2
+export GOMAXPROCS=2
+id=$(cat "$s/local.ok")
+test -s "$e/dup.params"
+test "$(findmnt -no FSTYPE /dev/shm)" = tmpfs
+size=$(restic stats --mode restore-size --json "$id" | python3 -c 'import sys,json;print(json.load(sys.stdin)["total_size"])')
+free=$(df -B1 --output=avail /dev/shm | tail -1)
+mem=$(awk '/MemAvailable:/ {print $2}' /proc/meminfo)
+if (( size<1 || free<size+1610612736 || mem*1024<size+6442450944 ));then
+    echo "Sin memoria disponible para el ensayo aislado" >&2
+    exit 1
+fi
+src=/dev/shm/sc-snapshot
+mkdir -m700 "$src"
+root=$(mktemp -d /dev/shm/sc-restore.XXXXXX)
+cleanup(){
+   if [[ -d "$src" && ! -L "$src" ]];then find "$src" -depth -delete;fi
+   if [[ "$root" == /dev/shm/sc-restore.?????? ]];then find "$root" -depth -delete;fi
+}
+trap cleanup EXIT
+export TMPDIR=$src.tmp
+mkdir -m700 "$TMPDIR"
+trap 'cleanup; find "$TMPDIR" -depth -delete' EXIT
+restic restore "$id" --verify --quiet --target "$src"
+printf '%s\n' "$id" >"$src/snapshot.id"
+(cd "$src"; find . -type f -print0 |LC_ALL=C sort -z |xargs -0 sha256sum) >"$s/manifest.tmp"
+cli=$d/duplicati/duplicati-cli
+target=googledrive://SentryCore/Operaciones-v1
+args=(--parameters-file="$e/dup.params" --dbpath="$s/operaciones.sqlite")
+"$cli" backup "$target" "$src/" "${args[@]}" --keep-time=30D --dblock-size=64MB --blocksize=256KB --throttle-upload=6MB >"$s/dup.log" 2>&1
+find "$src" -depth -delete
+"$cli" restore "$target" "${args[@]}" --restore-path="$root" --version=0 --throttle-download=10MB >"$s/restore-drive.log" 2>&1
+(cd "$root";sha256sum --check --quiet "$s/manifest.tmp")
+cmp "$s/local.ok" "$root/snapshot.id"
+printf '%s\n' "$id" >"$s/transport.tmp"
+mv "$s/transport.tmp" "$s/transport.ok"
+echo "Copia de Drive recuperada y cotejada con el origen"
+export SC_VERIFIED_SOURCE=duplicati-drive
+"$d/restore-test.sh" "$id" "$root"
+printf '%s\n' "$id" >"$s/drive.tmp"
+mv "$s/drive.tmp" "$s/drive.ok"
+python3 -B "$d/retention.py" --apply

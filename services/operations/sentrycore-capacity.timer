@@ -1,0 +1,7 @@
+[Unit]
+Description=Inventario diario de SentryCore
+[Timer]
+OnCalendar=*-*-* 05:40:00 America/Santiago
+Persistent=true
+[Install]
+WantedBy=timers.target

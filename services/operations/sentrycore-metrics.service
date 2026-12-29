@@ -1,0 +1,21 @@
+[Unit]
+Description=SentryCore | métricas de recursos y pulsos para Kuma
+After=docker.service
+Requires=docker.service
+[Service]
+WorkingDirectory=/opt/sentrycore-ops
+ExecStart=/usr/bin/python3 -B -u monitor.py
+Restart=always
+RestartSec=10
+Nice=10
+NoNewPrivileges=true
+ProtectSystem=strict
+ReadWritePaths=/var/lib/sentrycore-ops
+RuntimeDirectory=sentrycore-health
+RuntimeDirectoryMode=0755
+RuntimeDirectoryPreserve=restart
+ProtectHome=true
+PrivateTmp=true
+UMask=0077
+[Install]
+WantedBy=multi-user.target
