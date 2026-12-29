@@ -149,7 +149,7 @@ La referencia de CPU divide un presupuesto de 0,70 núcleos por el coste alto ob
 | VM 200 | Configuración virtual y discos de 135 y 32 GiB | Validar el archivo VMA y ensayar su restauración en una red aislada. |
 | PostgreSQL | Volcado lógico en formato personalizado | Comprobar SHA-256 y restaurar con pg_restore en una instancia aislada. |
 | Aplicación | Volcado, volumen de evidencias, RDB de Redis y configuración del despliegue | Recuperar desde Drive y cotejar los archivos con el manifiesto. |
-| Retención | Rondas antiguas, fotos de ronda e informes | Ensayar en la copia y preservar novedades y fotos del libro. Detener ante discrepancias. |
+| Historial | Rondas, fotos e informes | La web consulta los datos del servidor. Drive requiere una restauración. El respaldo no elimina el historial. |
 
 ### Si se pierde el servidor
 
@@ -157,6 +157,10 @@ La referencia de CPU divide un presupuesto de 0,70 núcleos por el coste alto ob
 2. Restaurar con un identificador libre y mantener las interfaces de red aisladas. Comprobar las asignaciones de almacenamiento, el puente y el arranque antes de conectar la VM.
 3. Verificar Docker, volúmenes, PostgreSQL, Redis y la ruta interna de disponibilidad. Comparar una ronda con sus fotos, una visita y un PDF. Mantener desactivados correos, cobros y tareas duplicadas durante el ensayo.
 4. Si la copia de datos es más reciente, decidir el corte y restaurar base y evidencias de forma coherente. Evitar reproducir trabajos de Redis ya procesados. Conmutar tráfico solo con una instancia activa.
+
+### Historial y plazos
+
+Los 90 días del cálculo de capacidad son una proyección. La aplicación conserva sus reglas por empresa para las trazas GPS y las fotos. La rotación de una imagen local de Proxmox afecta solo a la copia de la máquina. Las rondas y la evidencia se consultan desde los volúmenes activos.
 
 ### Límites de la recuperación
 

@@ -121,7 +121,7 @@ def evaluate(rows, now):
         if not latest[key]:
             result[key] = (2, "Sin verificación válida en 30 horas")
     if "drive" in result and latest.get("copied"):
-        result["drive"] = (2, "Archivos cotejados. Restauración sin validar, purga bloqueada")
+        result["drive"] = (2, "Archivos cotejados. Falta validar la restauración")
     return result
 
 
@@ -364,11 +364,12 @@ def metrics_text(r, count=None, details=False):
         if count < 1:
             return "Indica el total de recintos. Ejemplo /metricas 100"
         live = count * monthly * 3
-        extra = max(0, live - r["held"]) + live
+        extra = 2 * live + r["held"]
         add = max(0, math.ceil((extra - r["margin"]) / 0.8))
         lines = [
             f"{count} recintos · 90 días",
-            f"Datos ≈ {live:.1f} GB · " + (f"ampliar disco en {add} GB" if add else "caben con respaldo"),
+            f"Datos nuevos ≈ {live:.1f} GB · "
+            + (f"ampliar disco en {add} GB" if add else "caben con respaldo"),
         ]
         if peak:
             lines.append(f"Pico estimado ≈ {math.ceil(count*peak/n)} solicitudes/min")

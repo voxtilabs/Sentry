@@ -1,6 +1,6 @@
 # Respaldos de PostgreSQL y de la evidencia fotográfica
 
-> En Dokploy, la copia cifrada en Drive y la retención se coordinan desde [Operación de SentryCore](../services/operations/README.md). Este documento describe el contenedor postgres-backup por separado.
+> En Dokploy, la copia cifrada en Drive y su verificación se coordinan desde [Operación de SentryCore](../services/operations/README.md). Este documento describe el contenedor postgres-backup por separado.
 
 Issue #24 / #224. Respaldo diario automático, **copia fuera del VPS**, **cifrado de datos** (OpenSSL, age, GPG), **verificación de integridad SHA-256**, retención de 30 días, restore documentado y una prueba de restore que **corre sola todas las semanas** y termina arrancando la API contra la base restaurada.
 

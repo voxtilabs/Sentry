@@ -58,9 +58,7 @@ def report(db, now, mem_total):
         origin=data[0]["ts"],
         window=now - data[0]["ts"],
     )
-    info["capacity"] = max(
-        0, int(min(info["margin"], (info["margin"] + info["held"]) / 2) / (info["per_month"] * 3))
-    )
+    info["capacity"] = max(0, int(((info["margin"] - info["held"]) / 2) / (info["per_month"] * 3)))
     info["observed_days"] = 0
     history = db.execute("SELECT * FROM daily ORDER BY day DESC LIMIT 31").fetchall()
     if len(history) >= 8:
