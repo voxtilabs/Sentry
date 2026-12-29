@@ -27,6 +27,8 @@ upload(){
        --zip-compression-level=0 --keep-time=30D --throttle-upload=12MB --asynchronous-upload-limit=1 --number-of-retries=7 --retry-delay=30s --retry-with-exponential-backoff=true >"$channel.upload.log" 2>&1
     "$cli" test "$target" all --version=0 --full-remote-verification=true "${params[@]}" "$db" \
        --throttle-download=16MB >"$channel.verify.log" 2>&1
+    "$cli" find "$target" '*' "${params[@]}" --no-local-db=true --version=0 >"$channel.files" 2>&1
+    grep -Fq "$image " "$channel.files"
     sha256sum --quiet -c "$manifest"
     cp "$manifest" "$channel.ok.tmp"
     mv "$channel.ok.tmp" "$channel.ok"
@@ -67,6 +69,10 @@ if (( ${#existing[@]} == 1 ));then
         exit 0
     fi
     # Only rotate our own previously verified copy on this dedicated volume.
+    if ! grep -Fq "$img " VM200.files 2>/dev/null;then
+        "$cli" find googledrive://SentryCore/VM200 '*' "${params[@]}" --no-local-db=true --version=0 >VM200.files 2>&1
+        grep -Fq "$img " VM200.files
+    fi
     sha256sum --quiet --check VM200.ok
     unlink "$img"
     unlink "$img.sha256"

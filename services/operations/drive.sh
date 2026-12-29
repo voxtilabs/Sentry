@@ -15,21 +15,25 @@ test "$(findmnt -no FSTYPE /dev/shm)" = tmpfs
 size=$(restic stats --mode restore-size --json "$id" | python3 -c 'import sys,json;print(json.load(sys.stdin)["total_size"])')
 free=$(df -B1 --output=avail /dev/shm | tail -1)
 mem=$(awk '/MemAvailable:/ {print $2}' /proc/meminfo)
-if (( size<1 || free<size+1610612736 || mem*1024<size+6442450944 ));then
+if (( size<1 || free<2*size+1610612736 || mem*1024<2*size+4294967296 ));then
     echo "Sin memoria disponible para el ensayo aislado" >&2
     exit 1
 fi
 src=/dev/shm/sc-snapshot
 mkdir -m700 "$src"
-root=$(mktemp -d /dev/shm/sc-restore.XXXXXX)
+root=
+scratch=
 cleanup(){
-   if [[ -d "$src" && ! -L "$src" ]];then find "$src" -depth -delete;fi
-   if [[ "$root" == /dev/shm/sc-restore.?????? ]];then find "$root" -depth -delete;fi
+    local path
+    for path in "$root" "$scratch" "$src";do
+        [[ "$path" == /dev/shm/sc-restore.?????? || "$path" == /dev/shm/sc-tmp.?????? || "$path" == /dev/shm/sc-snapshot ]] || continue
+        if [[ -d "$path" && ! -L "$path" ]];then find "$path" -depth -delete || echo "Revisar temporal" >&2;fi
+    done
 }
 trap cleanup EXIT
-export TMPDIR=$src.tmp
-mkdir -m700 "$TMPDIR"
-trap 'cleanup; find "$TMPDIR" -depth -delete' EXIT
+root=$(mktemp -d /dev/shm/sc-restore.XXXXXX)
+scratch=$(mktemp -d /dev/shm/sc-tmp.XXXXXX)
+export TMPDIR=$scratch
 restic restore "$id" --verify --quiet --target "$src"
 printf '%s\n' "$id" >"$src/snapshot.id"
 (cd "$src"; find . -type f -print0 |LC_ALL=C sort -z |xargs -0 sha256sum) >"$s/manifest.tmp"
