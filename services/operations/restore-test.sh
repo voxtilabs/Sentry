@@ -27,11 +27,7 @@ trap cleanup EXIT
 if [[ -z "${2:-}" ]];then
     restic restore "$1" --verify --quiet --target "$root"
 else
-    if [[ "${SC_VERIFIED_SOURCE:-}" == duplicati-drive ]];then
-        cmp "$state/transport.ok" "$root/snapshot.id"
-    else
-        cmp "$state/local.ok" "$root/snapshot.id"
-    fi
+    cmp "$state/transport.ok" "$root/snapshot.id"
 fi
 dump=$root$state/stage
 (cd "$dump" && sha256sum --check voxia.sha256)
@@ -44,23 +40,5 @@ docker exec "$name" psql -U voxia -X -v ON_ERROR_STOP=1 -c "CREATE ROLE voxia_ap
 docker exec -i "$name" pg_restore -U voxia -d voxia --exit-on-error --no-owner <"$dump/voxia.dump"
 docker exec "$name" psql -U voxia -XAtc 'SELECT count(*) FROM patrols'
 docker exec "$name" psql -U voxia -v ON_ERROR_STOP=1 -XAtc 'SELECT storage_path,size_bytes,sha256 FROM scan_photos UNION ALL SELECT storage_path,size_bytes,sha256 FROM event_photos' > "$root/photos"
-python3 -c '
-import sys,pathlib,hashlib
-root=pathlib.Path(sys.argv[1])
-invalid=0
-for line in sys.stdin:
-    path,size,digest=line.strip().split("|")
-    f=(root/path).resolve()
-    if not f.is_relative_to(root) or not f.is_file() or f.stat().st_size!=int(size) or hashlib.file_digest(f.open("rb"),"sha256").hexdigest()!=digest:
-        print("Foto no recuperable",digest[:10],flush=True)
-        invalid+=1
-print("Fotos con diferencias",invalid)
-pathlib.Path(sys.argv[2]).write_text(str(invalid))' "$root/var/lib/docker/volumes/compose-bypass-virtual-monitor-vg5ssj_evidence_data/_data" "$root/invalid" <"$root/photos"
-if test -f /opt/sentrycore-ops/retention.py; then
-    python3 -B /opt/sentrycore-ops/retention.py --test "$name" "$root" "$1"
-fi
-if [ "$(cat "$root/invalid")" != 0 ]; then
-    echo "Prueba de restauración con diferencias. Sin autorización para depurar producción." >&2
-    exit 3
-fi
-echo "Restauración íntegra"
+python3 -B /opt/sentrycore-ops/audit_evidence.py "$root/var/lib/docker/volumes/compose-bypass-virtual-monitor-vg5ssj_evidence_data/_data" <"$root/photos"
+echo "Recuperación comprobada contra origen y excepciones registradas"

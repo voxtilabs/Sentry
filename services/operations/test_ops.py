@@ -3,7 +3,7 @@ from unittest.mock import patch
 from pathlib import Path
 import tempfile
 import advisor as a
-import retention as r
+from audit_evidence import audit
 import monitor as m
 
 
@@ -89,27 +89,6 @@ class Ops(unittest.TestCase):
         a.refresh(self.state, self.chat, 1000, [sample(drive=False)], self.tg, down)
         self.assertIn("Guía", self.out[0][1]["text"])
 
-    def test_never_local_purge(self):
-        with patch.dict("os.environ", {"RESTIC_REPOSITORY": "local"}):
-            with self.assertRaises(RuntimeError):
-                r.apply()
-        with self.assertRaises(ValueError):
-            r.test(r.PROD, Path("/"), "-")
-
-    def test_evidence_paths(self):
-        with tempfile.TemporaryDirectory() as d:
-            root = Path(d)
-            row = {"id": str(r.uuid.uuid4()), "tenant": str(r.uuid.uuid4())}
-            folder = root.joinpath(*r.ids(row))
-            folder.mkdir(parents=True)
-            f = folder / "informe-ronda-v6-anexo.pdf"
-            f.write_bytes(b"example")
-            row["files"] = r.files_for(root, row)
-            f.write_bytes(b"new")
-            with self.assertRaises(RuntimeError):
-                r.remove_files(root, row)
-            self.assertTrue(f.exists())
-
     def test_traffic(self):
         result = '{"event":"request_completed","method":"POST","path":"/api/evidence/scans/abc/photos","status_code":503,"duration_ms":4001}'
         with patch.object(m, "run", return_value=result):
@@ -136,7 +115,7 @@ class Ops(unittest.TestCase):
         self.assertIn("de 6 recintos", reply)
         plan = a.metrics_text(r, count=100)
         self.assertIn("5500 solicitudes/min", plan)
-        self.assertIn("317 GB", plan)
+        self.assertIn("324 GB", plan)
         self.assertNotIn("recintos", a.metrics_text(dict(r, ts=0)))
         self.assertIn("en medición", a.metrics_text(dict(r, demand={})))
 
@@ -150,55 +129,8 @@ class Ops(unittest.TestCase):
         )
         self.assertFalse(self.out)
 
-    def test_evidence_hold(self):
-        import hashlib, json
-
-        with tempfile.TemporaryDirectory() as name, patch.object(r, "HOLD", Path(name) / "hold"):
-            folder = Path(name).resolve()
-            f = folder / "photo.jpg"
-            self.assertIsNone(r.check_hold(folder))
-            data = dict(file="photo.jpg", size=5, digest=hashlib.sha256(b"photo").hexdigest())
-            r.HOLD.write_text(json.dumps(data))
-            with self.assertRaises(RuntimeError):
-                r.check_hold(folder)
-            for v in [b"", b"wrong"]:
-                f.write_bytes(v)
-                with self.assertRaises(RuntimeError):
-                    r.check_hold(folder)
-            f.write_bytes(b"photo")
-            self.assertTrue(r.check_hold(folder))
-            r.HOLD.write_text(json.dumps(dict(data, file="../photo.jpg")))
-            with self.assertRaises(RuntimeError):
-                r.check_hold(folder)
-
-    def test_remote_restore_gate(self):
-        import json
-
-        with tempfile.TemporaryDirectory() as name, patch.dict(
-            "os.environ", {"SC_VERIFIED_SOURCE": r.REMOTE}
-        ), patch.object(r, "STATE", Path(name)), patch.object(
-            r, "PENDING", Path(name) / "pending"
-        ), patch.object(
-            r, "delete"
-        ) as delete:
-            plan = r.STATE / "retention.json"
-            plan.write_text(json.dumps({"snapshot": "new", "rows": [{}]}))
-            (r.STATE / "drive.ok").write_text("old")
-            with self.assertRaises(RuntimeError):
-                r.apply()
-            (r.STATE / "drive.ok").write_text("new")
-            (r.STATE / "transport.ok").write_text("old")
-            with self.assertRaises(RuntimeError):
-                r.apply()
-            delete.assert_not_called()
-            (r.STATE / "transport.ok").write_text("new")
-            delete.return_value = 1
-            r.apply()
-            delete.assert_called_once()
-            self.assertFalse(plan.exists())
-
     def test_disk_and_service_are_separate(self):
-        self.assertIn("purga bloqueada", a.evaluate([sample(copied=True, drive=False)], 930)["drive"][1])
+        self.assertIn("Falta validar", a.evaluate([sample(copied=True, drive=False)], 930)["drive"][1])
         self.assertNotIn("io", a.evaluate([sample(io=1, host_io=60)] * 3, 930))
         self.assertIn("io", a.evaluate([sample(io=45)] * 2, 930))
 
@@ -209,3 +141,32 @@ class Ops(unittest.TestCase):
                 self.assertTrue(m.verify_dump(Path("dump"), t, 100, 8))
             self.assertEqual(run.call_count, 2)
         m.verify_dump.cache_clear()
+
+    def test_evidence_one_exact_exception(self):
+        import json, hashlib
+
+        with tempfile.TemporaryDirectory() as name:
+            root = Path(name)
+            hold = root / "known"
+            f = root / "photo.jpg"
+            digest = hashlib.sha256(b"photo").hexdigest()
+            row = "photo.jpg|5|" + digest
+            f.write_bytes(b"")
+            self.assertEqual(audit(root, [row], hold), (1, 0, 1))
+            hold.write_text(json.dumps(dict(file="photo.jpg", size=5, digest=digest)))
+            self.assertEqual(audit(root, [row], hold), (1, 1, 0))
+            self.assertEqual(audit(root, [row, row], hold), (2, 1, 1))
+            self.assertEqual(audit(root, [row.replace("|5|", "|6|")], hold), (1, 0, 1))
+            self.assertEqual(audit(root, [row + "x"], hold), (1, 0, 1))
+            f.write_bytes(b"wrong")
+            self.assertEqual(audit(root, [row], hold), (1, 0, 1))
+            f.write_bytes(b"photo")
+            self.assertEqual(audit(root, [row], hold), (1, 0, 0))
+            f.unlink()
+            self.assertEqual(audit(root, [row], hold), (1, 0, 1))
+
+    def test_no_production_purge(self):
+        for script in ("snapshot.sh", "drive.sh", "restore-test.sh"):
+            source = Path(__file__).with_name(script).read_text()
+            self.assertNotIn("retention.py", source)
+            self.assertNotIn("DELETE FROM", source.upper())

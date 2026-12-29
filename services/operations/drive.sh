@@ -19,6 +19,12 @@ if (( size<1 || free<2*size+1610612736 || mem*1024<2*size+4294967296 ));then
     echo "Sin memoria disponible para el ensayo aislado" >&2
     exit 1
 fi
+if [[ "${1:-}" == --verify-only ]];then
+    exec 9>"$s/snapshot.lock"
+    flock -n 9 || exit 75
+    test -s "$s/manifest.tmp"
+    cmp "$s/local.ok" "$s/transport.ok"
+fi
 src=/dev/shm/sc-snapshot
 mkdir -m700 "$src"
 root=
@@ -34,13 +40,15 @@ trap cleanup EXIT
 root=$(mktemp -d /dev/shm/sc-restore.XXXXXX)
 scratch=$(mktemp -d /dev/shm/sc-tmp.XXXXXX)
 export TMPDIR=$scratch
-restic restore "$id" --verify --quiet --target "$src"
-printf '%s\n' "$id" >"$src/snapshot.id"
-(cd "$src"; find . -type f -print0 |LC_ALL=C sort -z |xargs -0 sha256sum) >"$s/manifest.tmp"
 cli=$d/duplicati/duplicati-cli
 target=googledrive://SentryCore/Operaciones-v1
 args=(--parameters-file="$e/dup.params" --dbpath="$s/operaciones.sqlite")
-"$cli" backup "$target" "$src/" "${args[@]}" --keep-time=30D --dblock-size=64MB --blocksize=256KB --throttle-upload=6MB --asynchronous-upload-limit=1 --number-of-retries=7 --retry-delay=30s --retry-with-exponential-backoff=true >"$s/dup.log" 2>&1
+if [[ "${1:-}" != --verify-only ]];then
+    restic restore "$id" --verify --quiet --target "$src"
+    printf '%s\n' "$id" >"$src/snapshot.id"
+    (cd "$src"; find . -type f -print0 |LC_ALL=C sort -z |xargs -0 sha256sum) >"$s/manifest.tmp"
+    "$cli" backup "$target" "$src/" "${args[@]}" --keep-time=30D --dblock-size=64MB --blocksize=256KB --throttle-upload=6MB --asynchronous-upload-limit=1 --number-of-retries=7 --retry-delay=30s --retry-with-exponential-backoff=true >"$s/dup.log" 2>&1
+fi
 find "$src" -depth -delete
 "$cli" restore "$target" "${args[@]}" --restore-path="$root" --version=0 --throttle-download=10MB --number-of-retries=7 --retry-delay=30s --retry-with-exponential-backoff=true >"$s/restore-drive.log" 2>&1
 (cd "$root";sha256sum --check --quiet "$s/manifest.tmp")
@@ -48,8 +56,6 @@ cmp "$s/local.ok" "$root/snapshot.id"
 printf '%s\n' "$id" >"$s/transport.tmp"
 mv "$s/transport.tmp" "$s/transport.ok"
 echo "Copia de Drive recuperada y cotejada con el origen"
-export SC_VERIFIED_SOURCE=duplicati-drive
 "$d/restore-test.sh" "$id" "$root"
 printf '%s\n' "$id" >"$s/drive.tmp"
 mv "$s/drive.tmp" "$s/drive.ok"
-python3 -B "$d/retention.py" --apply
